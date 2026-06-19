@@ -1,0 +1,19 @@
+{% extends "watcher/base.html" %}
+{% block title %}Shut down · Property Watcher{% endblock %}
+{% block content %}
+  <h1>Shut down Property Watcher?</h1>
+  <p class="sub">This stops the local web server. Scheduled background scrapes
+  (Windows Task Scheduler) are not affected — they run independently.</p>
+
+  <div class="banner warn">
+    Only works when the app was started with the launcher
+    (<code>start_watcher.bat</code>, which runs the server in single-process mode).
+    If you started it manually with <code>runserver</code>, stop it in that terminal instead.
+  </div>
+
+  <form method="post" action="{% url 'watcher:shutdown' %}" style="margin-top:1rem;">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-danger">Yes, shut down the server</button>
+    <a href="{% url 'watcher:matches' %}" class="btn" style="margin-left:0.5rem;">Cancel</a>
+  </form>
+{% endblock %}
