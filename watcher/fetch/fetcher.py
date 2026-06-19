@@ -1,0 +1,90 @@
+"""Platform-agnostic HTTP fetching: honest UA, polite rate limit, retry/backoff.
+
+``Fetcher`` is the bare transport (throttle + retry). ``SiteClient`` binds a
+Fetcher to one Site and enforces that site's robots.txt on every request.
+"""
+import time
+
+import httpx
+
+from .robots import load_robots
+
+# Transient statuses worth a backoff+retry.
+_RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+
+class RobotsDisallowed(Exception):
+    """Raised when a URL is disallowed by the site's robots.txt."""
+
+
+class Fetcher:
+    def __init__(self, user_agent, delay_seconds=5.0, timeout=30.0, max_retries=3):
+        self.user_agent = user_agent
+        self.delay = delay_seconds
+        self.max_retries = max_retries
+        self._client = httpx.Client(
+            headers={"User-Agent": user_agent},
+            timeout=timeout,
+            follow_redirects=True,
+        )
+        self._last_request = 0.0
+
+    def _throttle(self):
+        wait = self.delay - (time.monotonic() - self._last_request)
+        if wait > 0:
+            time.sleep(wait)
+
+    def get(self, url, headers=None, check_robots=True):
+        # check_robots is honored by SiteClient; the bare Fetcher ignores it.
+        self._throttle()
+        last_exc = None
+        for attempt in range(1, self.max_retries + 1):
+            try:
+                resp = self._client.get(url, headers=headers)
+                self._last_request = time.monotonic()
+                if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
+                    time.sleep(self.delay * attempt)
+                    continue
+                return resp
+            except httpx.RequestError as exc:
+                last_exc = exc
+                self._last_request = time.monotonic()
+                if attempt < self.max_retries:
+                    time.sleep(self.delay * attempt)
+        raise last_exc
+
+    def close(self):
+        self._client.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+class SiteClient:
+    """A Fetcher bound to one Site, enforcing its robots.txt every request."""
+
+    def __init__(self, fetcher, site):
+        self.fetcher = fetcher
+        self.site = site
+        self.robots = load_robots(fetcher, site)
+
+    def get(self, url):
+        if not self.robots.allowed(url):
+            raise RobotsDisallowed(url)
+        return self.fetcher.get(url, check_robots=True)
+
+
+def build_fetcher():
+    """Construct a Fetcher from settings.WATCHER policy."""
+    from django.conf import settings
+
+    cfg = settings.WATCHER
+    return Fetcher(
+        user_agent=cfg["USER_AGENT"],
+        delay_seconds=cfg["REQUEST_DELAY_SECONDS"],
+        timeout=cfg["REQUEST_TIMEOUT_SECONDS"],
+        max_retries=cfg["MAX_RETRIES"],
+    )

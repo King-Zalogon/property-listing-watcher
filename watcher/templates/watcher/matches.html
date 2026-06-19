@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="es-ar">
+<head>
+  <meta charset="utf-8">
+  <title>Property Watcher — Matches</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; color: #1a1a1a; }
+    h1 { margin-bottom: 0.25rem; }
+    .sub { color: #666; margin-top: 0; }
+    table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+    th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid #e2e2e2; }
+    th { background: #f5f5f5; }
+    tr:hover td { background: #fafafa; }
+    .alert { background: #fff4e5; border: 1px solid #ffcf99; padding: 0.75rem 1rem;
+             border-radius: 6px; margin: 1rem 0; }
+    .approx { color: #b25e00; font-size: 0.8rem; }
+    .kind { color: #888; font-size: 0.8rem; }
+    .badge { display: inline-block; padding: 0.1rem 0.4rem; border-radius: 4px;
+             font-size: 0.72rem; font-weight: 600; }
+    .badge-new { background: #e3f5e3; color: #1a7f1a; }
+    .badge-up { background: #fde8e8; color: #b22; }
+    .badge-down { background: #e6f0ff; color: #1558d6; }
+    .empty { color: #666; font-style: italic; margin-top: 1.5rem; }
+    a { color: #1558d6; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <h1>Matches</h1>
+  <p class="sub">{{ matches|length }} active listing(s) matching your search criteria.</p>
+
+  {% for h in paused_sites %}
+    <div class="alert">
+      ⚠ <strong>{{ h.site.name }}</strong> is paused (parse anomaly): {{ h.note }}.
+      Scraping is halted for this site until you review it in the admin.
+    </div>
+  {% endfor %}
+
+  {% if matches %}
+    <table>
+      <thead>
+        <tr>
+          <th></th><th>Type</th><th>Neighborhood</th><th>Address</th>
+          <th>Price (USD)</th><th>m²</th><th>Rooms</th>
+          <th>Site</th><th>Listed by</th><th>Source</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in matches %}
+          <tr>
+            <td>
+              {% if m.is_new %}<span class="badge badge-new">NEW</span>{% endif %}
+              {% if m.status == "reserved" %}<span class="badge badge-up">RESERVED</span>{% endif %}
+              {% if m.price_change %}
+                <span class="badge badge-{{ m.price_change.direction }}">
+                  price {{ m.price_change.direction }}
+                  {% if m.price_change.pct %}{{ m.price_change.pct|floatformat:0 }}%{% endif %}
+                </span>
+              {% endif %}
+            </td>
+            <td>{{ m.listing.property_type }}</td>
+            <td>{{ m.listing.neighborhood }}</td>
+            <td>{{ m.listing.address_block }}</td>
+            <td>
+              {% if m.usd_price %}USD {{ m.usd_price|floatformat:0 }}{% else %}—{% endif %}
+              {% if m.converted %}<div class="approx">price converted (approx.)</div>{% endif %}
+            </td>
+            <td>
+              {% if m.observation.match_m2 %}{{ m.observation.match_m2|floatformat:"-2" }}
+                <span class="kind">{{ m.observation.surface_kind }}</span>
+              {% else %}—{% endif %}
+            </td>
+            <td>{% if m.observation.rooms %}{{ m.observation.rooms }}{% else %}—{% endif %}</td>
+            <td>{{ m.listing.site.name }}</td>
+            <td>{{ m.listing.source_agency }}</td>
+            <td><a href="{{ m.listing.canonical_url }}" target="_blank" rel="noopener">View ↗</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">
+      No matching listings right now. For the v1 Villa Urquiza / USD&nbsp;45–80k criteria
+      this can be correct — current stock often sits above the range. That gap is exactly
+      why multiple agencies are watched; criteria are not loosened to manufacture results.
+    </p>
+  {% endif %}
+</body>
+</html>

@@ -1,0 +1,128 @@
+"""Admin = the local human-in-the-loop UI (review, config, selector approval)."""
+from django.contrib import admin
+
+from .models import (
+    DuplicateFlag,
+    Listing,
+    Notification,
+    Observation,
+    SearchCriteria,
+    Site,
+    SiteConfig,
+    SiteHealth,
+)
+
+
+class ObservationInline(admin.TabularInline):
+    model = Observation
+    extra = 0
+    can_delete = False
+    readonly_fields = (
+        "scraped_at",
+        "native_price",
+        "native_currency",
+        "covered_m2",
+        "total_m2",
+        "surface_kind",
+        "rooms",
+        "usd_equivalent",
+        "converted",
+    )
+    fields = readonly_fields
+    ordering = ("-scraped_at",)
+
+
+@admin.register(Site)
+class SiteAdmin(admin.ModelAdmin):
+    list_display = ("name", "platform", "enabled", "base_url")
+    list_filter = ("platform", "enabled")
+    search_fields = ("name", "base_url")
+
+
+@admin.register(Listing)
+class ListingAdmin(admin.ModelAdmin):
+    list_display = (
+        "publication_id",
+        "property_type",
+        "neighborhood",
+        "address_block",
+        "operation_type",
+        "status",
+        "latest_price",
+        "latest_currency",
+        "source_agency",
+        "consecutive_misses",
+        "last_seen",
+    )
+    list_filter = ("status", "operation_type", "property_type", "neighborhood", "site")
+    search_fields = ("publication_id", "address_block", "canonical_url")
+    readonly_fields = ("first_seen", "last_seen", "canonical_url")
+    inlines = [ObservationInline]
+
+
+@admin.register(Observation)
+class ObservationAdmin(admin.ModelAdmin):
+    list_display = (
+        "listing",
+        "scraped_at",
+        "native_price",
+        "native_currency",
+        "usd_equivalent",
+        "covered_m2",
+        "total_m2",
+        "surface_kind",
+        "rooms",
+        "converted",
+    )
+    list_filter = ("native_currency", "converted")
+    date_hierarchy = "scraped_at"
+
+
+@admin.register(DuplicateFlag)
+class DuplicateFlagAdmin(admin.ModelAdmin):
+    list_display = ("listing_a", "listing_b", "status", "created_at", "user_decision_at")
+    list_filter = ("status",)
+
+
+@admin.register(SearchCriteria)
+class SearchCriteriaAdmin(admin.ModelAdmin):
+    list_display = ("name", "enabled", "operation_type", "price_min", "price_max", "m2_min")
+
+
+@admin.register(SiteConfig)
+class SiteConfigAdmin(admin.ModelAdmin):
+    list_display = ("site", "source_type", "selector_origin", "updated_at")
+    list_filter = ("source_type", "selector_origin")
+
+
+@admin.register(Notification)
+class NotificationAdmin(admin.ModelAdmin):
+    list_display = ("kind", "key", "listing", "created_at")
+    list_filter = ("kind",)
+
+
+@admin.register(SiteHealth)
+class SiteHealthAdmin(admin.ModelAdmin):
+    list_display = (
+        "site",
+        "paused",
+        "parse_anomaly",
+        "last_run_at",
+        "last_success_at",
+        "active_count",
+        "reserved_count",
+        "delisted_count",
+    )
+    list_filter = ("paused", "parse_anomaly")
+
+    @admin.display(description="active")
+    def active_count(self, obj):
+        return obj.site.listings.filter(status="active").count()
+
+    @admin.display(description="reserved")
+    def reserved_count(self, obj):
+        return obj.site.listings.filter(status="reserved").count()
+
+    @admin.display(description="delisted")
+    def delisted_count(self, obj):
+        return obj.site.listings.filter(status="delisted").count()

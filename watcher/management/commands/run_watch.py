@@ -1,0 +1,97 @@
+"""Orchestration entrypoint — the target for Windows Task Scheduler.
+
+Fetches the FX rate once, ingests each enabled (non-paused) site, runs cross-site
+duplicate detection, and prints a run summary.
+"""
+from django.core.management.base import BaseCommand
+
+from watcher.models import Site, SiteHealth
+from watcher.services.alerts import run_alerts
+from watcher.services.currency import fetch_fx_rate
+from watcher.services.dedup import find_duplicate_candidates
+from watcher.services.health_alerts import run_operational_alerts
+from watcher.services.ingest import RunReport, ingest_site
+
+
+class Command(BaseCommand):
+    help = "Crawl enabled sites, record observations, detect changes/delistings."
+
+    def add_arguments(self, parser):
+        parser.add_argument("--site", help="Limit to one site by name (substring).")
+        parser.add_argument(
+            "--no-fx", action="store_true", help="Skip FX fetch (ARS not converted)."
+        )
+        parser.add_argument(
+            "--force-paused",
+            action="store_true",
+            help="Also run sites currently paused by a parse anomaly.",
+        )
+        parser.add_argument(
+            "--no-alerts", action="store_true", help="Skip sending notifications this run."
+        )
+
+    def handle(self, *args, **options):
+        fx = None if options["no_fx"] else fetch_fx_rate()
+        if fx is None and not options["no_fx"]:
+            self.stdout.write(self.style.WARNING("FX rate unavailable; ARS not converted this run."))
+        elif fx:
+            stale = " (stale)" if fx.stale else ""
+            self.stdout.write(f"FX: 1 USD = {fx.rate} ARS [{fx.source}{stale}]")
+
+        sites = Site.objects.filter(enabled=True)
+        if options["site"]:
+            sites = sites.filter(name__icontains=options["site"])
+
+        reports = []
+        for site in sites:
+            health = SiteHealth.objects.filter(site=site).first()
+            if health and health.paused and not options["force_paused"]:
+                self.stdout.write(
+                    self.style.WARNING(f"[{site.name}] paused (anomaly) — skipping. Use --force-paused.")
+                )
+                continue
+            try:
+                report = self._run_one(site, fx)
+            except Exception as exc:  # crash -> capture for an operational alert, keep going
+                report = RunReport(site=site)
+                report.error = f"{type(exc).__name__}: {exc}"
+                self.stdout.write(self.style.ERROR(f"[{site.name}] RUN FAILED: {report.error}"))
+            if report is not None:
+                reports.append(report)
+
+        created = find_duplicate_candidates()
+        if created:
+            self.stdout.write(self.style.WARNING(f"{len(created)} new duplicate flag(s) pending review."))
+
+        if not options["no_alerts"]:
+            sent = run_alerts(reports)
+            self.stdout.write(self.style.SUCCESS(f"match alerts sent: {sent}") if sent
+                              else "match alerts: nothing new")
+            ops = run_operational_alerts(reports, fx)
+            self.stdout.write(self.style.WARNING(f"health alerts sent: {ops}") if ops
+                              else "health alerts: no change")
+
+    def _run_one(self, site, fx):
+        report = ingest_site(site, fx=fx)
+        if report.anomaly:
+            self.stdout.write(
+                self.style.ERROR(f"[{site.name}] PARSE ANOMALY — site paused. {report.note}")
+            )
+            return report
+
+        self.stdout.write(self.style.SUCCESS(
+            f"[{site.name}] pages={report.pages_fetched} seen={report.seen} "
+            f"new={len(report.new_listings)} reactivated={len(report.reactivated)} "
+            f"price_changes={len(report.price_changes)} delisted={len(report.delisted)} "
+            f"complete={report.complete}"
+        ))
+        for ch in report.price_changes:
+            pct = f"{ch.pct:+.1f}%" if ch.pct is not None else "n/a"
+            self.stdout.write(
+                f"    price {ch.direction}: {ch.currency} {ch.old_price} -> {ch.new_price} ({pct}) [listing {ch.listing_id}]"
+            )
+        for listing in report.delisted:
+            self.stdout.write(f"    delisted: {listing.publication_id} {listing.address_block}")
+        if report.note:
+            self.stdout.write(f"    note: {report.note}")
+        return report

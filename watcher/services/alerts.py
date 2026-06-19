@@ -1,0 +1,107 @@
+"""Turn this run's results into private alerts — once per event.
+
+Triggers (only for criteria-matching listings):
+  - new match (a matching listing not yet alerted)
+  - price drop on a tracked match
+  - reserved -> active reopen (an opportunity reopening)
+  - a pending DuplicateFlag needing review
+Idempotency is enforced by the Notification table (unique kind+key), so the same
+event never alerts twice across runs.
+"""
+from dataclasses import dataclass
+
+from ..models import DuplicateFlag, ListingStatus, Notification
+from ..notify import AlertItem, build_notifier
+from .matching import all_matches
+
+
+@dataclass
+class _Event:
+    kind: str
+    key: str
+    item: AlertItem
+
+
+def _match_item(match, headline, kind):
+    listing, obs = match.listing, match.observation
+    price = f"USD {match.usd_price:.0f}" if match.usd_price is not None else "price ?"
+    approx = " (approx.)" if match.converted else ""
+    reserved = " [RESERVED]" if match.status == ListingStatus.RESERVED else ""
+    title = f"{headline}: {listing.property_type} · {listing.neighborhood} · {price}{approx}{reserved}"
+    detail = (
+        f"{listing.address_block or '(no address)'} · {obs.match_m2 or '?'} {obs.surface_kind} · "
+        f"rooms {obs.rooms or '?'} · {listing.site.name} · by {listing.source_agency}"
+    )
+    return AlertItem(kind=kind, title=title, detail=detail, url=listing.canonical_url)
+
+
+def reset_stale_new_match(matches):
+    """Drop new_match records for listings no longer matching, so a property that
+    leaves the criteria band and later re-enters alerts again (per-event, not
+    once-ever-per-listing)."""
+    current = {str(m.listing.id) for m in matches}
+    Notification.objects.filter(kind="new_match").exclude(key__in=current).delete()
+
+
+def collect_events(reports, matches=None):
+    """Build the full candidate event list (before idempotency filtering)."""
+    if matches is None:
+        matches = all_matches()
+    reopened_ids = {l.id for r in reports for l in r.reopened}
+    price_drops = {}
+    for r in reports:
+        for ch in r.price_changes:
+            if ch.direction == "down":
+                price_drops[ch.listing_id] = ch
+
+    events = []
+    for match in matches:
+        lid = match.listing.id
+        events.append(_Event("new_match", str(lid), _match_item(match, "NEW MATCH", "new_match")))
+        if lid in price_drops:
+            ch = price_drops[lid]
+            pct = f" {ch.pct:.0f}%" if ch.pct is not None else ""
+            events.append(_Event(
+                "price_drop", f"{lid}:{ch.new_price}",
+                _match_item(match, f"PRICE DROP{pct}", "price_drop"),
+            ))
+        if lid in reopened_ids:
+            events.append(_Event(
+                "reopened", f"{lid}:{match.observation.id}",
+                _match_item(match, "REOPENED (was reserved)", "reopened"),
+            ))
+
+    for flag in DuplicateFlag.objects.filter(status=DuplicateFlag.Status.PENDING):
+        events.append(_Event(
+            "duplicate", str(flag.id),
+            AlertItem(
+                kind="duplicate",
+                title=f"DUPLICATE to review: listings {flag.listing_a_id} ~ {flag.listing_b_id}",
+                detail=flag.match_reason,
+                url="",
+            ),
+        ))
+    return events
+
+
+def _new_events(events):
+    new = []
+    for e in events:
+        if not Notification.objects.filter(kind=e.kind, key=e.key).exists():
+            new.append(e)
+    return new
+
+
+def run_alerts(reports, notifier=None):
+    """Send one notification for all not-yet-alerted events; record them. Returns count."""
+    matches = all_matches()
+    reset_stale_new_match(matches)
+    events = _new_events(collect_events(reports, matches))
+    if not events:
+        return 0
+    notifier = notifier or build_notifier()
+    notifier.send(f"Property Watcher: {len(events)} update(s)", [e.item for e in events])
+    Notification.objects.bulk_create(
+        [Notification(kind=e.kind, key=e.key) for e in events]
+    )
+    return len(events)

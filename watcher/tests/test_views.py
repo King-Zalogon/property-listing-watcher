@@ -1,0 +1,54 @@
+"""The local-only matches page."""
+from decimal import Decimal
+
+import pytest
+
+from watcher.models import (
+    Currency,
+    Listing,
+    Observation,
+    Operation,
+    Platform,
+    SearchCriteria,
+    Site,
+    SiteHealth,
+)
+
+
+@pytest.fixture
+def site(db):
+    return Site.objects.create(name="Hakim", base_url="https://x", platform=Platform.TOKKO)
+
+
+def test_matches_page_renders_empty(client, db):
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert b"No matching listings" in resp.content
+
+
+def test_matches_page_lists_a_match(client, site):
+    SearchCriteria.objects.create(
+        name="vu", neighborhoods=["Villa Urquiza"], operation_type=Operation.SALE,
+        price_currency=Currency.USD, price_min=Decimal("45000"),
+        price_max=Decimal("80000"), m2_min=Decimal("35"),
+    )
+    listing = Listing.objects.create(
+        site=site, publication_id="9", canonical_url="https://x/p/9-depto",
+        operation_type=Operation.SALE, property_type="Departamento",
+        neighborhood="Villa Urquiza", address_block="Calle Falsa 123",
+    )
+    Observation.objects.create(
+        listing=listing, native_price=Decimal("60000"),
+        native_currency=Currency.USD, total_m2=Decimal("47"),
+    )
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert b"<table>" in resp.content
+    assert b"Calle Falsa 123" in resp.content
+    assert b"https://x/p/9-depto" in resp.content  # working source link
+
+
+def test_paused_site_shows_banner(client, site):
+    SiteHealth.objects.create(site=site, paused=True, parse_anomaly=True, note="layout changed")
+    resp = client.get("/")
+    assert b"is paused" in resp.content

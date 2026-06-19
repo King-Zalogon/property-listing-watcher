@@ -1,0 +1,243 @@
+# Property Listing Watcher
+
+A locally-run, single-user tool that watches curated Argentine real-estate
+**agency** websites and surfaces listings matching your search criteria — so you
+stop manually re-checking sites that don't publish on the mass portals.
+
+**Milestone 1** tracks Hakim Propiedades (Tokko) end to end. **Milestone 2** adds
+Mandia Propiedades (Pixel) and cross-site duplicate detection. **Milestone 3**
+adds custom-site support via a config-driven generic adapter, proven on Elite
+Propiedades (WordPress + RealHomes). See `property-watcher-kickstart.md` for the
+full design, guardrails, and roadmap.
+
+## Guardrails (always on)
+
+- **robots.txt respected** every run. (Hakim has none → nothing disallowed.)
+- **Polite rate limit**: ~1 request / 5s per site, honest contactable
+  User-Agent. Configure in `config/settings.py → WATCHER`.
+- **Minimal data only**: source, publication id, URL, type, neighborhood,
+  address block, price+currency, m², rooms, timestamps. No descriptions, photos,
+  or owner/agent contact data. Local-only UI; nothing is republished.
+- **Human-in-the-loop**: duplicates and parse anomalies are flagged for review,
+  never auto-resolved.
+- **Mandia consent**: confirm the owner is fine with periodic gentle access
+  before enabling scheduled runs against Mandia.
+
+## Setup
+
+This project runs in a **conda environment** named `property-watcher`.
+
+```powershell
+conda create -n property-watcher python=3.11 -y
+conda activate property-watcher
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py seed_data          # Hakim + Mandia + v1 criteria
+python manage.py createsuperuser    # for the admin UI
+```
+
+Run `conda activate property-watcher` first in every new shell. All commands
+below assume the env is active. (See `MANUAL.md` for a full task-by-task guide.)
+
+## Use
+
+```powershell
+# Crawl, record observations, detect price changes / delistings, flag dups:
+python manage.py run_watch
+#   --site Hakim        limit to one site (name substring)
+#   --no-fx             skip the ARS->USD rate fetch
+#   --force-paused      also run sites paused by a parse anomaly
+
+# Onboard a new (custom) site — detect platform, dry-run a proposed config:
+python manage.py add_site https://example.com.ar/
+#   prints platform + enumeration count + a parsed sample (zero DB writes)
+#   --save   persist Site + SiteConfig DISABLED; enable in admin after review
+
+# Validate filtering on live data WITHOUT touching stored criteria (read-only):
+python manage.py validate_matches --neighborhood "Villa Urquiza" --no-max-price
+#   prints each match (fields + source link) and a tally of what each rule excluded
+#   flags: --price-min/--price-max/--no-min-price/--no-max-price, --m2-min/--m2-max,
+#          --neighborhood (repeatable), --operation, --currency
+
+# Local UI:
+python manage.py runserver
+#   http://127.0.0.1:8000/        -> "new matches" page
+#   http://127.0.0.1:8000/admin/  -> review listings, criteria, dups, site health
+```
+
+### Alerting
+
+`run_watch` sends a private notification for new matches, price drops, and
+reserved→active reopens — once per event. Configure the backend in `.env`
+(copy `.env.example`):
+
+- **Toast** (`PW_NOTIFIER=toast`, default): a local Windows desktop toast (needs
+  `winotify`). Best when you're at the machine.
+- **Self-email** (`PW_NOTIFIER=email`): a summary to your own inbox via Gmail
+  SMTP using a **Gmail App Password** in `.env` (never committed).
+  **Recommended for Task Scheduler runs**, since toasts need an active session.
+
+Use `run_watch --no-alerts` to skip sending.
+
+### Operational health (making silence trustworthy)
+
+Because *silence means "nothing matched"*, failures must be loud. `run_watch`
+also sends **operational alerts** (distinct subject `⚠ Property Watcher health`):
+a site's crawl crashing, a site **transitioning into paused** (breakage), a site
+**stale** (no successful run in `PW_STALE_HOURS`, default 24), or the **FX rate
+unavailable**. These fire on the *transition into* the failure and **once on
+recovery** — never every run while broken.
+
+```powershell
+python manage.py status     # per-site liveness + counts + match count
+python manage.py heartbeat --force   # positive "still alive" digest
+python manage.py prune_observations  # bounded retention (keep>=N, window)
+```
+
+Enable a periodic positive **heartbeat** with `PW_HEARTBEAT=1` and schedule
+`heartbeat` (e.g. weekly). Its purpose is affirmative proof of life.
+
+> **Inherent limit (read this):** if the machine is off or Task Scheduler never
+> fires, **nothing runs and nothing can self-alert** — not even the failure
+> alerts. The heartbeat's *absence* is then your only signal, so note its cadence
+> (e.g. weekly) and treat missing heartbeats as "investigate". As an external
+> backstop, configure Task Scheduler's own **"on failure"** action / its history
+> and email options, independent of this app.
+
+> **Honest expectation:** with the stored 45–80k / Villa Urquiza criteria, the
+> cheapest Villa Urquiza sale stock across the three agencies is ~USD 83k, so
+> **alerts will be silent until coverage grows or the band is revisited**. That
+> silence is a real signal, not a malfunction. The two levers are both your call:
+> add agencies via `add_site` (more coverage), or deliberately revise the band (a
+> market decision — not loosening to manufacture results). Use `validate_matches`
+> to see the real stock and decide.
+
+### Validating the filter
+
+The stored v1 criteria (Villa Urquiza / sale / ≥35 m² / USD 45–80k) can legitimately
+yield zero matches when stock sits above the band. To confirm the *filtering* is
+correct on real data, use `validate_matches` with ad-hoc overrides — e.g.
+`--neighborhood "Villa Urquiza" --no-max-price` surfaces the full Villa Urquiza
+sale stock across all sites with source links and an exclusion tally. Open a few
+links, confirm parsed fields and inclusion/exclusion look right; the stored
+`SearchCriteria` are never modified by this command.
+
+## How it works
+
+- **Fetcher** (`watcher/fetch/`): robots-aware, rate-limited httpx client with
+  retry/backoff.
+- **Adapters** (one interface, many platforms — `watcher/platforms/`): each
+  parses category result **cards** (most minimal fields are on the card; see
+  *Detail enrichment* for the exception), mapping to a shared `ParsedListing`.
+  - `tokko.py`: enumeration walks `/{category}?p=N` until the
+    `--NoMoreProperties--` sentinel. One adapter covers every Tokko agency site.
+  - `pixel.py`: HTML-only (Pixel has no public API). Enumeration walks
+    `/listing?user_id={id}&purpose=sale&page=N` until no `rel="next"` link. The
+    stable id is the displayed **Código** (not the `/ad/` slug). Sold/reserved
+    badges delist immediately; the publishing agency is captured as
+    `source_agency` (Pixel runs a shared-listings network), defaulting to the
+    site owner.
+  - `generic.py` (`GenericConfigAdapter`): reads a per-site **`SiteConfig.spec`**
+    (enumeration strategy + per-field extraction rules with transforms) and
+    yields the same `ParsedListing` deterministically. One generic mechanism
+    covers any non-platform site; RealHomes (WordPress) ships as a preset
+    (`platforms/presets.py`). Runtime parsing is always selectors/structured
+    data — never an LLM.
+- **Detail enrichment** (opt-in per site via `SiteConfig.spec.detail_fetch`):
+  principle is **no _unnecessary_ detail fetches** — fetch a listing's detail
+  page only where its card lacks a needed *minimal* field, and only on a complete
+  enumeration. Elite/RealHomes cards omit the street address, so it's recovered
+  from the detail page's `<address>` (populating `address_block` +
+  `address_block_key`, which lets Elite join cross-site dedup). Tokko/Pixel cards
+  are complete, so they never detail-fetch.
+- **Onboarding ladder** (`add_site` + `watcher/onboarding/`): to support a new
+  site, climb the cheapest robust rung that yields the minimal fields, stopping
+  early: (1) structured data (REST/JSON-LD/sitemap), (2) platform preset,
+  (3) wrapper induction from one example (`onboarding/induction.py`, no LLM),
+  (4) a *local* LLM via Ollama as a one-time config author
+  (`onboarding/llm.py`). Each rung outputs a stored `SiteConfig`; a human-reviewed
+  dry-run gates enabling. **The app runs with no Ollama installed**, and an LLM
+  is never called during scheduled crawls.
+- **Surface kind** (`Observation.surface_kind`): the card exposes one surface
+  (total built / covered / land); the kind is stored and shown ("47 m² total")
+  so the basis is explicit and comparable.
+- **Cross-site dedup** (`watcher/services/dedup.py`): candidates match on
+  address block + comparable m² (same surface kind) + type + rooms — never
+  price; each creates a *pending* `DuplicateFlag` for human review in admin.
+- **Change tracking** (`watcher/models.py`): each scrape appends an
+  `Observation`; the native price is never overwritten. Price changes diff the
+  newest two observations on the **native amount**. ARS listings are converted
+  to USD via the **blue rate** (not official) and flagged approximate; the filter
+  applies to the converted value.
+- **Delisting** (`watcher/services/changes.py`): a listing is delisted only
+  after N consecutive misses (default 3) **and only on a fully successful
+  enumeration** — a partial crawl never causes false delistings.
+- **Breakage detection** (kickstart §6): if a page returns HTTP 200 with a
+  substantial body but no parseable cards, the site is **paused** and flagged;
+  no garbage is written and no false delistings fire.
+- **Status: active / reserved / delisted.** Only Pixel exposes a badge
+  (`Vendido` → delisted, `Reservado` → reserved); Tokko/RealHomes cards carry no
+  badge, so those listings change status only via the N-miss absence rule. A
+  cleared badge returns a listing to active. **Reserved listings still appear in
+  matches, labeled `RESERVED`** — a reservation can fall through.
+- **Private alerting** (`watcher/notify/`, `services/alerts.py`): after each
+  `run_watch`, fire a private notification for actionable, criteria-matching
+  changes — new matches, price drops, and reserved→active reopens (plus pending
+  duplicates) — **once per event** (idempotency via the `Notification` table).
+  Backends: desktop **toast** (default, local) or **self-email** (opt-in). Alerts
+  are self-notification only; they keep attribution + source links and are never
+  republished. Alert dedup is **per-event** (a second price drop or a re-entry
+  into the band re-alerts; the same event never repeats).
+- **Operational health** (`services/health_alerts.py`): separate, clearly-marked
+  alerts for run crashes, paused sites, staleness, and FX outages (transition-in
+  + once-on-recovery) so *silence stays trustworthy*; plus `status`/`heartbeat`
+  for proof of life and `prune_observations` for bounded history.
+
+## Scheduling on Windows (Task Scheduler)
+
+`run_watch` is a plain management command, so any trigger works. On Windows,
+Task Scheduler is the simplest robust option (no long-running process). For
+unattended runs, set `PW_NOTIFIER=email` in `.env` — desktop toasts need an
+active session, self-email does not.
+
+1. Use the provided `scheduled_run.bat` in the project root (it activates the
+   conda env and runs the crawl), or create your own:
+   ```bat
+   @echo off
+   cd /d "%~dp0"
+   call conda activate property-watcher
+   python manage.py run_watch >> run_watch.log 2>&1
+   ```
+2. Open **Task Scheduler → Create Task**.
+   - *General*: "Property Watcher"; run whether logged on or not.
+   - *Triggers*: New → Daily, **repeat every 8 hours** (≈3×/day; there is no
+     urgency — keep it gentle).
+   - *Actions*: New → Start a program → Program: the full path to
+     `run_watch.bat`. Start in: the project directory.
+   - *Conditions*: start only if a network connection is available.
+3. Test with **Run** in Task Scheduler, then check `run_watch.log`.
+
+## Tests
+
+```powershell
+conda activate property-watcher
+pytest -q
+```
+
+Parser tests run fully offline against saved raw-HTTP fixtures in
+`watcher/tests/fixtures/` (captured with the same httpx client the scraper uses).
+
+## Deferred (later milestones)
+
+JS-rendered / anti-bot sites (Playwright); **live end-to-end validation of the
+generic rungs 3–4** (wrapper induction + local-LLM — built + mocked-tested, but
+need a genuinely bespoke target; Elite is handled at rungs 1–2); covered-precise
+m² filtering (detail-fetch recovers missing *minimal* fields only); and a "needs
+manual price/data check" bucket for `$1`/missing prices and the `m²=0.00`
+source-quirk listings.
+
+**Feature-complete for its scope.** The remaining value is in *operating* the
+tool — deploy it on Task Scheduler, add Villa Urquiza agencies via `add_site`,
+and decide on the ~USD 83k-floor band — not in new features. Reopen the build
+only for a concrete need: a real bespoke site to onboard (which would finally
+validate ladder rungs 3–4), a site that requires JS rendering, or a confirmed bug.

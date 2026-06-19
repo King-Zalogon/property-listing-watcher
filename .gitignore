@@ -1,0 +1,49 @@
+# --- secrets & local config (NEVER commit) ---
+.env
+.claude/settings.local.json
+
+# --- local database & runtime caches ---
+db.sqlite3
+db.sqlite3-journal
+fx_cache.json
+*.log
+run_watch.log
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# --- virtual environments (this project uses a conda env outside the repo) ---
+.venv/
+venv/
+env/
+ENV/
+
+# --- test / tooling caches ---
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# --- Django ---
+/staticfiles/
+/media/
+
+# --- editors / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# --- throwaway recon scripts / scratch fixtures (kept out of history) ---
+_recon_*.py
+_make_fixtures.py
+_check.py
+_venta.html
+_elite_*.html
+_mandia_*.html

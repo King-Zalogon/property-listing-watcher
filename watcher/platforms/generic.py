@@ -1,0 +1,271 @@
+"""Config-driven adapter for non-platform (or preset) sites.
+
+Reads a deterministic ``SiteConfig.spec`` (enumeration strategy + per-field
+extraction rules) and yields the shared ``ParsedListing``. No model is ever
+invoked at runtime — the spec is authored once (preset / induction / LLM) and
+human-reviewed. Two runtime modes: ``selectors`` (CSS) and ``structured``.
+"""
+import re
+from urllib.parse import urljoin
+
+from selectolax.parser import HTMLParser
+
+from ..normalize import (
+    normalize_neighborhood,
+    normalize_operation,
+    parse_m2,
+    parse_price,
+)
+from .base import Adapter, CrawlResult, ParsedListing
+
+_MAX_PAGES = 50
+_MIN_PAGE_BYTES = 5000
+_GENERIC_CITIES = {"capital-federal", "buenos-aires", "gran-buenos-aires", "caba"}
+
+
+# --- field transforms (text -> typed value) ---------------------------------
+
+def _t_price_amount(text):
+    return parse_price(text)[0]
+
+
+def _t_currency(text):
+    return parse_price(text)[1]
+
+
+def _t_first_int(text):
+    m = re.search(r"\d+", text or "")
+    return int(m.group(0)) if m else None
+
+
+def _t_operation(text):
+    for word in re.split(r"[\s\-]+", text or ""):
+        op = normalize_operation(word)
+        if op:
+            return op
+    return ""
+
+
+def _t_type_after_dash(text):
+    if not text:
+        return ""
+    if "-" in text:
+        text = text.split("-", 1)[1]
+    return text.strip(" -").strip()
+
+
+def _t_deslug(text):
+    return (text or "").replace("-", " ").replace("_", " ").strip().title()
+
+
+def _t_neighborhood_from_classes(class_str):
+    cities = re.findall(r"property-city-([a-z0-9\-]+)", class_str or "")
+    candidates = [c for c in cities if c not in _GENERIC_CITIES] or cities
+    if not candidates:
+        return ""
+    return normalize_neighborhood(_t_deslug(candidates[0]))
+
+
+def _t_deslug_neighborhood(text):
+    return normalize_neighborhood(_t_deslug(text))
+
+
+def _t_realhomes_address(text):
+    """'3100, Ladines, Villa Pueyrredón, ...' -> 'Ladines 3100' (street + number).
+
+    Degrades gracefully on malformed input rather than mangling it:
+      * '3100, Ladines, ...'   -> 'Ladines 3100'
+      * 'Echeverría, V. Urq.'  -> 'Echeverría'      (no number -> street only)
+      * 'S/N, Echeverría, ...'  -> 'Echeverría'      (no usable number)
+      * ''                      -> ''
+    """
+    parts = [p.strip() for p in (text or "").split(",") if p.strip()]
+    if not parts:
+        return ""
+    first = parts[0]
+    m = re.match(r"\d+", first)
+    if m:
+        street = parts[1] if len(parts) >= 2 else ""
+        return f"{street} {m.group(0)}".strip()
+    if first.lower() in ("s/n", "sn", "s.n.") or first.lower().startswith("sin n"):
+        return parts[1] if len(parts) >= 2 else ""
+    return first  # no number -> street name only (never concatenated/mangled)
+
+
+_TRANSFORMS = {
+    "price_amount": _t_price_amount,
+    "currency": _t_currency,
+    "m2": parse_m2,
+    "first_int": _t_first_int,
+    "operation": _t_operation,
+    "type_after_dash": _t_type_after_dash,
+    "deslug": _t_deslug,
+    "deslug_neighborhood": _t_deslug_neighborhood,
+    "neighborhood_from_classes": _t_neighborhood_from_classes,
+    "realhomes_address": _t_realhomes_address,
+    "strip": lambda t: (t or "").strip(),
+}
+
+
+def _extract(card, fs, base_url):
+    """Resolve one field spec against a card element."""
+    source = fs.get("source")
+    if source == "const":
+        return fs.get("value")
+    raw = ""
+    if source == "card_attr":
+        raw = card.attributes.get(fs["attr"]) or ""
+    elif source == "selector_text":
+        node = card.css_first(fs["selector"])
+        raw = node.text(separator=" ", strip=True) if node else ""
+    elif source == "selector_attr":
+        node = card.css_first(fs["selector"])
+        raw = (node.attributes.get(fs["attr"]) if node else "") or ""
+    if "regex" in fs:
+        m = re.search(fs["regex"], raw)
+        raw = m.group(1) if m else ""
+    transform = fs.get("transform")
+    value = _TRANSFORMS[transform](raw) if transform else raw
+    if fs.get("absolute_url") and value:
+        value = urljoin(base_url, value)
+    return value
+
+
+class GenericConfigAdapter(Adapter):
+    def __init__(self, site, client, spec=None):
+        super().__init__(site, client)
+        if spec is None:
+            cfg = getattr(site, "config", None)
+            spec = getattr(cfg, "spec", None) or {}
+        self.spec = spec
+        self.platform = site.platform
+
+    def parse_cards(self, html):
+        tree = HTMLParser(html or "")
+        fields = self.spec.get("fields", {})
+        skip = [s.lower() for s in self.spec.get("skip_types", [])]
+        out = []
+        for card in tree.css(self.spec.get("card_selector", "")):
+            pl = self._build(card, fields)
+            if pl is None:
+                continue
+            if skip and any(s in (pl.property_type or "").lower() for s in skip):
+                continue  # developments / excluded types
+            out.append(pl)
+        return out
+
+    def _build(self, card, fields):
+        def field(name):
+            return _extract(card, fields[name], self.site.base_url) if name in fields else None
+
+        pub = field("publication_id")
+        if not pub:
+            return None
+        surface = field("surface_m2")
+        kind = field("surface_kind") or "unknown"
+        covered = surface if kind == "covered" else None
+        total = surface if kind == "total" else None
+        operation = field("operation") or self.spec.get("enumeration", {}).get("operation", "")
+        return ParsedListing(
+            publication_id=str(pub),
+            canonical_url=field("canonical_url") or "",
+            operation_type=operation,
+            property_type=field("property_type") or "",
+            neighborhood=field("neighborhood") or "",
+            address_block=field("address_block") or "",
+            native_price=field("price"),
+            native_currency=field("currency") or "",
+            covered_m2=covered,
+            total_m2=total,
+            surface_kind=kind,
+            rooms=field("rooms"),
+        )
+
+    def _page_url(self, idx, pagination, page):
+        url = urljoin(self.site.base_url, idx)
+        if page == 1 or pagination.get("type") == "none":
+            return url
+        ptype = pagination.get("type")
+        if ptype == "page_path":
+            pattern = pagination.get("pattern", "page/{n}/")
+            return urljoin(self.site.base_url, idx.rstrip("/") + "/" + pattern.format(n=page))
+        if ptype == "query":
+            sep = "&" if "?" in url else "?"
+            return f"{url}{sep}{pagination.get('param', 'page')}={page}"
+        return url
+
+    def crawl(self):
+        result = CrawlResult()
+        seen = set()
+
+        def add(cards):
+            for c in cards:
+                if c.publication_id not in seen:
+                    seen.add(c.publication_id)
+                    result.listings.append(c)
+
+        enum = self.spec.get("enumeration", {})
+        pagination = enum.get("pagination", {"type": "none"})
+        for idx in enum.get("index_urls", []):
+            page = 1
+            while page <= _MAX_PAGES:
+                resp = self.client.get(self._page_url(idx, pagination, page))
+                result.pages_fetched += 1
+                if resp.status_code != 200:
+                    if page == 1:
+                        result.note = f"{idx} page 1 -> HTTP {resp.status_code}"
+                        return result
+                    break  # pagination exhausted
+                cards = self.parse_cards(resp.text)
+                if not cards:
+                    if page == 1 and len(resp.text) > _MIN_PAGE_BYTES:
+                        result.anomaly = True
+                        result.note = f"{idx}: HTTP 200 + substantial body but no cards"
+                        return result
+                    break  # empty page -> end of this index
+                add(cards)
+                if pagination.get("type") == "none":
+                    break
+                page += 1
+        result.complete = True
+
+        # Detail enrichment: only where a card lacks a needed minimal field, and
+        # only on a complete enumeration (no *unnecessary* detail fetches).
+        detail = self.spec.get("detail_fetch") or {}
+        if detail.get("enabled") and result.complete and not result.anomaly:
+            self._enrich(result.listings, detail)
+        return result
+
+    def _enrich(self, listings, detail):
+        targets = detail.get("only_if_missing", [])
+        fields = detail.get("fields", {})
+        for pl in listings:
+            if targets and all(self._has_field(pl, t) for t in targets):
+                continue  # nothing missing -> don't fetch
+            if not pl.canonical_url:
+                continue
+            resp = self.client.get(pl.canonical_url)
+            if resp.status_code != 200:
+                continue
+            body = HTMLParser(resp.text).body
+            if body is None:
+                continue
+            for fname, fs in fields.items():
+                value = _extract(body, fs, self.site.base_url)
+                if value:
+                    self._apply_detail_field(pl, fname, value)
+
+    @staticmethod
+    def _has_field(pl, name):
+        return getattr(pl, name, None) not in (None, "")
+
+    @staticmethod
+    def _apply_detail_field(pl, name, value):
+        if name == "address_block" and not pl.address_block:
+            pl.address_block = value
+        elif name == "covered_m2" and pl.covered_m2 is None:
+            pl.covered_m2 = value
+            if pl.surface_kind in ("", "unknown", "total"):
+                pl.surface_kind = "covered"
+        elif name == "total_m2" and pl.total_m2 is None:
+            pl.total_m2 = value

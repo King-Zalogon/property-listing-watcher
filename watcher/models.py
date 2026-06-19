@@ -1,0 +1,339 @@
+"""Data model for the Property Listing Watcher.
+
+Change tracking is explicit (kickstart §5): a ``Listing`` is the stable identity
+of a property *as published on one site*, and each scrape appends an
+``Observation`` so price changes and delistings can be derived from history.
+The native price is never overwritten; ARS values are converted-and-flagged.
+"""
+from django.db import models
+from django.utils import timezone
+
+
+class Platform(models.TextChoices):
+    TOKKO = "tokko", "Tokko Broker"
+    PIXEL = "pixel", "Pixel Inmobiliario"
+    REALHOMES = "realhomes", "WordPress + RealHomes"
+    WORDPRESS = "wordpress", "WordPress (real estate)"
+    OTHER = "other", "Other / custom"
+
+
+class Operation(models.TextChoices):
+    SALE = "sale", "Venta"
+    RENT = "rent", "Alquiler"
+
+
+class ListingStatus(models.TextChoices):
+    ACTIVE = "active", "Active"
+    RESERVED = "reserved", "Reserved"  # present but reserved (may fall through)
+    DELISTED = "delisted", "Delisted / sold / gone"
+
+
+class Currency(models.TextChoices):
+    USD = "USD", "USD"
+    ARS = "ARS", "ARS"
+
+
+class SurfaceKind(models.TextChoices):
+    """Which surface ``match_m2`` came from — kinds are not interchangeable."""
+
+    TOTAL = "total", "Total built"
+    COVERED = "covered", "Covered"
+    LAND = "land", "Land"
+    UNKNOWN = "unknown", "Unknown"
+
+
+class Site(models.Model):
+    """A watched agency website (one platform, possibly many agencies)."""
+
+    name = models.CharField(max_length=200)
+    base_url = models.URLField()
+    platform = models.CharField(
+        max_length=20, choices=Platform.choices, default=Platform.OTHER
+    )
+    enabled = models.BooleanField(default=True)
+
+    # Politeness override; falls back to settings.WATCHER["REQUEST_DELAY_SECONDS"].
+    request_delay_seconds = models.FloatField(null=True, blank=True)
+
+    # Opt-in only: set ONLY if the agency itself shares its key. Never harvested.
+    tokko_api_key = models.CharField(max_length=200, blank=True)
+
+    # Selectors / enumeration strategy for the future GenericConfigAdapter.
+    site_config = models.JSONField(default=dict, blank=True)
+
+    # robots.txt cache (see fetch/robots.py).
+    robots_checked_at = models.DateTimeField(null=True, blank=True)
+    robots_body = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def delay_seconds(self):
+        from django.conf import settings
+
+        if self.request_delay_seconds is not None:
+            return self.request_delay_seconds
+        return settings.WATCHER["REQUEST_DELAY_SECONDS"]
+
+
+class Listing(models.Model):
+    """Stable identity of a property as published on one site."""
+
+    site = models.ForeignKey(Site, on_delete=models.CASCADE, related_name="listings")
+    publication_id = models.CharField(
+        max_length=64, help_text="Numeric id from the /p/{ID} URL, not the ref code."
+    )
+    canonical_url = models.URLField(max_length=500)
+
+    operation_type = models.CharField(max_length=10, choices=Operation.choices)
+    property_type = models.CharField(max_length=60, blank=True)
+    neighborhood = models.CharField(max_length=120, blank=True)
+    address_block = models.CharField(max_length=200, blank=True)
+    # Canonical, cross-platform key for the address block (accent-folded,
+    # de-abbreviated street + block-rounded number) used for dedup matching.
+    address_block_key = models.CharField(max_length=200, blank=True)
+
+    # Pixel shared-listings network: the agency actually publishing the listing
+    # (defaults to the site owner when not otherwise shown).
+    source_agency = models.CharField(max_length=200, blank=True)
+
+    first_seen = models.DateTimeField(default=timezone.now)
+    last_seen = models.DateTimeField(default=timezone.now)
+    status = models.CharField(
+        max_length=10, choices=ListingStatus.choices, default=ListingStatus.ACTIVE
+    )
+    consecutive_misses = models.PositiveIntegerField(default=0)
+
+    # Convenience cache of the latest observation's native price.
+    latest_price = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    latest_currency = models.CharField(
+        max_length=3, choices=Currency.choices, blank=True
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["site", "publication_id"],
+                name="unique_publication_per_site",
+            )
+        ]
+        indexes = [models.Index(fields=["site", "status"])]
+
+    def __str__(self):
+        return f"{self.property_type} {self.address_block} ({self.publication_id})"
+
+
+class Observation(models.Model):
+    """One scrape of one listing — the unit that enables change detection."""
+
+    listing = models.ForeignKey(
+        Listing, on_delete=models.CASCADE, related_name="observations"
+    )
+    scraped_at = models.DateTimeField(default=timezone.now)
+
+    # Native price exactly as published — NEVER overwritten. Diffs run on this.
+    native_price = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    native_currency = models.CharField(
+        max_length=3, choices=Currency.choices, blank=True
+    )
+
+    covered_m2 = models.DecimalField(
+        max_digits=9, decimal_places=2, null=True, blank=True
+    )
+    total_m2 = models.DecimalField(
+        max_digits=9, decimal_places=2, null=True, blank=True
+    )
+    # Which surface match_m2 reflects (the card exposes one kind), so the basis
+    # is explicit in the UI and comparable for cross-site dedup.
+    surface_kind = models.CharField(
+        max_length=10, choices=SurfaceKind.choices, blank=True
+    )
+    rooms = models.PositiveIntegerField(null=True, blank=True)
+
+    # Derived fields (ARS listings only): convert-and-flag.
+    usd_equivalent = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    fx_rate = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True
+    )
+    fx_rate_source = models.CharField(max_length=80, blank=True)
+    fx_rate_date = models.DateField(null=True, blank=True)
+    converted = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-scraped_at"]
+        indexes = [models.Index(fields=["listing", "-scraped_at"])]
+
+    def __str__(self):
+        return f"{self.listing_id} @ {self.scraped_at:%Y-%m-%d %H:%M}"
+
+    @property
+    def usd_price(self):
+        """Best-available USD figure for filtering: native USD, else converted."""
+        if self.native_currency == Currency.USD:
+            return self.native_price
+        return self.usd_equivalent
+
+    @property
+    def match_m2(self):
+        """Surface used for the covered-m2 criterion (covered, else total built)."""
+        return self.covered_m2 if self.covered_m2 is not None else self.total_m2
+
+
+class DuplicateFlag(models.Model):
+    """A candidate cross-site duplicate awaiting human review (never auto-resolved)."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending review"
+        CONFIRMED = "confirmed", "Confirmed duplicate"
+        REJECTED = "rejected", "Not a duplicate"
+
+    listing_a = models.ForeignKey(
+        Listing, on_delete=models.CASCADE, related_name="dup_flags_a"
+    )
+    listing_b = models.ForeignKey(
+        Listing, on_delete=models.CASCADE, related_name="dup_flags_b"
+    )
+    match_reason = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.PENDING
+    )
+    user_decision_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["listing_a", "listing_b"], name="unique_dup_pair"
+            )
+        ]
+
+    def __str__(self):
+        return f"dup {self.listing_a_id}~{self.listing_b_id} ({self.status})"
+
+
+class SearchCriteria(models.Model):
+    """User search filter (editable in admin)."""
+
+    name = models.CharField(max_length=120, default="My search")
+    enabled = models.BooleanField(default=True)
+
+    # Canonical neighborhood names (normalized); empty = any.
+    neighborhoods = models.JSONField(default=list, blank=True)
+    operation_type = models.CharField(
+        max_length=10, choices=Operation.choices, default=Operation.SALE
+    )
+    price_currency = models.CharField(
+        max_length=3, choices=Currency.choices, default=Currency.USD
+    )
+    price_min = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    price_max = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    m2_min = models.DecimalField(max_digits=9, decimal_places=2, null=True, blank=True)
+    m2_max = models.DecimalField(max_digits=9, decimal_places=2, null=True, blank=True)
+    property_types = models.JSONField(default=list, blank=True)  # empty = any
+    rooms_min = models.PositiveIntegerField(null=True, blank=True)
+    rooms_max = models.PositiveIntegerField(null=True, blank=True)
+
+    class Meta:
+        verbose_name_plural = "Search criteria"
+
+    def __str__(self):
+        return self.name
+
+
+class SiteHealth(models.Model):
+    """Per-site health signal driving breakage detection (kickstart §6)."""
+
+    site = models.OneToOneField(
+        Site, on_delete=models.CASCADE, related_name="health"
+    )
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_success_at = models.DateTimeField(null=True, blank=True)
+    expected_fields_present = models.BooleanField(default=True)
+    parse_anomaly = models.BooleanField(default=False)
+    paused = models.BooleanField(default=False)
+    note = models.TextField(blank=True)
+
+    def __str__(self):
+        state = "paused" if self.paused else "ok"
+        return f"health[{self.site_id}] {state}"
+
+
+class SiteConfig(models.Model):
+    """How to read a non-platform (or preset) site, for GenericConfigAdapter.
+
+    Produced once per site by the onboarding "ladder" (structured data ->
+    preset -> wrapper induction -> local LLM), human-reviewed, then used
+    deterministically at runtime. The LLM is never invoked during crawls.
+    """
+
+    class SourceType(models.TextChoices):
+        STRUCTURED = "structured", "Structured data (REST/JSON-LD/sitemap)"
+        SELECTORS = "selectors", "CSS/XPath selectors"
+
+    class Origin(models.TextChoices):
+        PRESET = "preset", "Platform preset"
+        INDUCED = "induced", "Wrapper induction (from example)"
+        LLM = "llm", "Local LLM proposal"
+        MANUAL = "manual", "Hand-authored"
+
+    site = models.OneToOneField(
+        Site, on_delete=models.CASCADE, related_name="config"
+    )
+    source_type = models.CharField(
+        max_length=12, choices=SourceType.choices, default=SourceType.SELECTORS
+    )
+    selector_origin = models.CharField(
+        max_length=10, choices=Origin.choices, default=Origin.PRESET
+    )
+    # The enumeration strategy + per-field extraction rules (see GenericConfigAdapter).
+    spec = models.JSONField(default=dict)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"config[{self.site_id}] {self.source_type}/{self.selector_origin}"
+
+
+class Notification(models.Model):
+    """Record of an alert already sent, for idempotency (alert each event once)."""
+
+    class Kind(models.TextChoices):
+        NEW_MATCH = "new_match", "New match"
+        PRICE_DROP = "price_drop", "Price drop"
+        REOPENED = "reopened", "Reserved -> active"
+        DUPLICATE = "duplicate", "Duplicate to review"
+        # Operational (health) alerts — distinct from match alerts.
+        RUN_FAILURE = "run_failure", "Run/crawl failed"
+        SITE_PAUSED = "site_paused", "Site paused (anomaly)"
+        STALE = "stale", "Site stale (no recent success)"
+        FX_UNAVAILABLE = "fx_unavailable", "FX rate unavailable"
+
+    listing = models.ForeignKey(
+        Listing, on_delete=models.CASCADE, related_name="notifications", null=True, blank=True
+    )
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    key = models.CharField(max_length=120)  # idempotency key per event
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["kind", "key"], name="unique_notification_event")
+        ]
+
+    def __str__(self):
+        return f"{self.kind}:{self.key}"
