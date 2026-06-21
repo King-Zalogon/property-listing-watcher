@@ -104,9 +104,14 @@ class Listing(models.Model):
     first_seen = models.DateTimeField(default=timezone.now)
     last_seen = models.DateTimeField(default=timezone.now)
     status = models.CharField(
-        max_length=10, choices=ListingStatus.choices, default=ListingStatus.ACTIVE
+        max_length=10, choices=ListingStatus.choices, default=ListingStatus.ACTIVE,
+        help_text="active = available; reserved = held by the agency (can fall "
+                  "through, still shown in matches); delisted = sold or gone.",
     )
-    consecutive_misses = models.PositiveIntegerField(default=0)
+    consecutive_misses = models.PositiveIntegerField(
+        default=0, help_text="Consecutive successful runs this listing was missing; "
+                             "delisted once it reaches the threshold (default 3)."
+    )
 
     # Convenience cache of the latest observation's native price.
     latest_price = models.DecimalField(
@@ -154,7 +159,9 @@ class Observation(models.Model):
     # Which surface match_m2 reflects (the card exposes one kind), so the basis
     # is explicit in the UI and comparable for cross-site dedup.
     surface_kind = models.CharField(
-        max_length=10, choices=SurfaceKind.choices, blank=True
+        max_length=10, choices=SurfaceKind.choices, blank=True,
+        help_text="Which surface the m² figure represents: total built, covered, "
+                  "or land. Sites expose different bases, so it is shown explicitly.",
     )
     rooms = models.PositiveIntegerField(null=True, blank=True)
 
@@ -205,7 +212,10 @@ class DuplicateFlag(models.Model):
     )
     match_reason = models.TextField(blank=True)
     status = models.CharField(
-        max_length=10, choices=Status.choices, default=Status.PENDING
+        max_length=10, choices=Status.choices, default=Status.PENDING,
+        help_text="pending = needs your review; confirmed = same property listed on "
+                  "both sites; rejected = not actually a duplicate. Set this after "
+                  "comparing the two listings via their source links.",
     )
     user_decision_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

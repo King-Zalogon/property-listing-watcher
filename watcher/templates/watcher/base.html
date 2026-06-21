@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="es-ar">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Property Watcher{% endblock %}</title>
+  <style>
+    :root {
+      --ink: #1a1f29; --muted: #6b7280; --line: #e5e7eb; --bg: #f7f8fa;
+      --card: #ffffff; --brand: #1558d6; --brand-ink: #0b3ea0;
+      --ok-bg:#e7f6ea; --ok-ink:#1a7f37; --warn-bg:#fff4e5; --warn-ink:#b25e00;
+      --bad-bg:#fdecec; --bad-ink:#b42318; --info-bg:#e8f0ff; --info-ink:#1558d6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      color: var(--ink); background: var(--bg); margin: 0; line-height: 1.5;
+    }
+    header.app {
+      display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
+      padding: 0.75rem 1.5rem; background: var(--card); border-bottom: 1px solid var(--line);
+    }
+    header.app .brand { font-weight: 700; font-size: 1.05rem; }
+    header.app nav { display: flex; gap: 1rem; margin-left: auto; align-items: center; }
+    header.app nav a { color: var(--brand); text-decoration: none; font-size: 0.9rem; }
+    header.app nav a:hover { text-decoration: underline; }
+    header.app nav a.danger { color: var(--bad-ink); }
+    main { max-width: 1100px; margin: 1.5rem auto; padding: 0 1.5rem; }
+    h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+    .sub { color: var(--muted); margin-top: 0; }
+    table { border-collapse: collapse; width: 100%; margin-top: 1rem; background: var(--card);
+            border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    th, td { text-align: left; padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--line);
+             font-size: 0.9rem; vertical-align: top; }
+    th { background: #f0f2f5; font-weight: 600; white-space: nowrap; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #fafbfc; }
+    a { color: var(--brand); }
+    .banner { padding: 0.75rem 1rem; border-radius: 8px; margin: 0.75rem 0; font-size: 0.92rem; }
+    .banner.warn { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid #ffd9a8; }
+    .banner.bad  { background: var(--bad-bg);  color: var(--bad-ink);  border: 1px solid #f6c4bf; }
+    .banner a { color: inherit; font-weight: 600; }
+    .badge { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 999px;
+             font-size: 0.72rem; font-weight: 700; letter-spacing: .02em; }
+    .badge-new  { background: var(--ok-bg);  color: var(--ok-ink); }
+    .badge-up   { background: var(--bad-bg); color: var(--bad-ink); }
+    .badge-down { background: var(--info-bg);color: var(--info-ink); }
+    .badge-reserved { background: var(--warn-bg); color: var(--warn-ink); }
+    .approx { color: var(--warn-ink); font-size: 0.78rem; }
+    .kind { color: var(--muted); font-size: 0.78rem; }
+    .empty { color: var(--muted); font-style: italic; margin-top: 1.5rem; }
+    /* dotted underline marks a hover-for-help term (native title tooltip) */
+    .help { border-bottom: 1px dotted var(--muted); cursor: help; }
+    .btn { display:inline-block; padding:0.5rem 0.9rem; border-radius:6px; border:1px solid var(--line);
+            background:var(--card); color:var(--ink); text-decoration:none; cursor:pointer; font-size:0.9rem; }
+    .btn-danger { background: var(--bad-ink); color:#fff; border-color: var(--bad-ink); }
+    footer.app { max-width:1100px; margin: 2rem auto; padding: 0 1.5rem; color: var(--muted); font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <header class="app">
+    <span class="brand">🏠 Property Watcher</span>
+    <nav>
+      <a href="{% url 'watcher:matches' %}">Matches</a>
+      <a href="/admin/">Admin</a>
+      <a class="danger" href="{% url 'watcher:shutdown' %}" title="Stop the local server (only works when started via the launcher)">Shut down</a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="app">
+    Local-only, single-user tool. Data is for personal use; source links point back to the original listings.
+  </footer>
+</body>
+</html>

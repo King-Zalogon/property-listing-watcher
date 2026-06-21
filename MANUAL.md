@@ -1,0 +1,242 @@
+# Property Watcher — User Manual
+
+A task-by-task guide for daily use. For the design overview and architecture, see
+`README.md`. Every command below has been verified against the current code.
+
+The tool runs in a **conda environment named `property-watcher`**. In any terminal,
+activate it first:
+
+```powershell
+conda activate property-watcher
+```
+
+If you use the double-click launcher (below), you don't need a terminal at all for
+everyday use.
+
+---
+
+## 1. First-time setup (once)
+
+1. Open **Anaconda Prompt** in the project folder and create the environment:
+   ```powershell
+   conda create -n property-watcher python=3.11 -y
+   conda activate property-watcher
+   pip install -r requirements.txt
+   ```
+2. Create the database and load the starting site/criteria:
+   ```powershell
+   python manage.py migrate
+   python manage.py seed_data        # Hakim + Mandia + the v1 Villa Urquiza criteria
+   ```
+3. Create your admin login (for the review screens):
+   ```powershell
+   python manage.py createsuperuser
+   ```
+4. *(Optional)* Set up email alerts: copy `.env.example` to `.env` and fill in a
+   **Gmail App Password** (see section 7). `.env` is never committed.
+
+---
+
+## 2. Daily use after a reboot
+
+**Start the app (no terminal needed):**
+1. Double-click **`start_watcher.bat`** in the project folder.
+2. A small console window opens; your browser opens to the **Matches** page once
+   the server is ready.
+3. Leave the console window open while you use the app.
+
+**View matches:** the page that opens (http://127.0.0.1:8000/) lists active
+listings that match your saved criteria, with a **View ↗** link to each original
+listing. Badges: **NEW** (first seen last run), **RESERVED** (held but shown),
+**up/down %** (price changed). Hover the dotted-underlined terms for help.
+
+**Run a scrape manually** (normally the scheduler does this — see section 8):
+```powershell
+conda activate property-watcher
+python manage.py run_watch
+#   --site Hakim     only one site (name substring)
+#   --no-fx          skip the ARS->USD rate fetch
+#   --no-alerts      don't send notifications this run
+```
+
+**Check it's healthy:**
+```powershell
+python manage.py status
+```
+Shows each site's enabled/paused state, last run, last success, listing counts,
+and the current match count. (See section 9 to interpret it.)
+
+**Stop the app:** click **Shut down** in the top-right of any page → confirm.
+You'll see "safe to close this tab". Or just close the launcher console window.
+
+---
+
+## 3. Adding a site
+
+1. **Dry-run** (looks only, writes nothing) — confirm it parses correctly:
+   ```powershell
+   python manage.py add_site https://www.example.com.ar/
+   ```
+   It prints the detected platform, how many listings it enumerated, and a sample
+   of parsed fields with source links. Open a couple of links and check the parsed
+   price/type/neighborhood look right.
+2. **Save it** (created **disabled** so nothing runs until you've reviewed it):
+   ```powershell
+   python manage.py add_site https://www.example.com.ar/ --save
+   ```
+3. **Enable it**: open Admin → **Sites**, click the site, tick **Enabled**, save.
+4. (Recommended) confirm you're comfortable scraping it / have any needed consent
+   before letting the scheduler hit it repeatedly.
+
+> If `add_site` reports it couldn't build a config (an unusual custom site), the
+> output tells you what's missing. That's the onboarding "ladder" — most
+> Argentine agency sites are Tokko, Pixel, or WordPress/RealHomes and work
+> automatically.
+
+---
+
+## 4. Editing your search criteria
+
+Admin → **Search criteria** → click your criteria row. Fields, in plain language:
+
+| Field | Meaning |
+|-------|---------|
+| **Enabled** | Untick to ignore this criteria set. |
+| **Neighborhoods** | List of canonical names, e.g. `["Villa Urquiza"]`. Must match the normalized name shown on the matches page. |
+| **Operation type** | `sale` or `rent`. |
+| **Price currency** | Comparison currency (USD). ARS listings are auto-converted. |
+| **Price min / max** | USD bounds. The 45 000 floor also drops `$1`/placeholder listings. Leave max blank for "no upper limit". |
+| **m2 min / max** | Floor-area bounds in m². |
+| **Property types** | Empty = any; otherwise a list like `["Departamento","PH"]`. |
+| **Rooms min / max** | Optional room-count bounds. |
+
+Changes take effect on the next page load / next `run_watch` — no restart needed.
+
+**To preview the effect without changing the saved criteria**, use the read-only
+validator (great for sanity-checking):
+```powershell
+python manage.py validate_matches --neighborhood "Villa Urquiza" --no-max-price
+#   also: --price-min / --price-max / --no-min-price / --m2-min / --m2-max / --operation
+```
+It prints what matches, with links, plus a tally of how many listings each rule
+excluded. It never edits your stored criteria.
+
+---
+
+## 5. Reviewing duplicate flags (same property on two sites)
+
+When the same property appears on two different agencies, the tool raises a
+**pending duplicate flag** for you to judge (it never auto-merges).
+
+1. Admin → **Duplicate flags** → open a **pending** row.
+2. Read **match reason** and open both listings' source links to compare.
+3. Set **status**:
+   - **confirmed** — it's genuinely the same property on both sites.
+   - **rejected** — they're different (coincidental similar address/size).
+4. Save. The hover help on the status field explains each option.
+
+(With only the three current sites, flags are rare — they appear when coverage
+overlaps.)
+
+---
+
+## 6. Alerts — what fires and when
+
+After each `run_watch`, you get a **private** notification (to you only) when
+something actionable happens — never for "nothing changed":
+
+- a **new** listing matches your criteria,
+- a **price drop** on a listing you're already matching,
+- a **reserved → active** reopening (an opportunity coming back),
+- a pending **duplicate** to review.
+
+Each event alerts **once** (a second, different price drop alerts again; the same
+one doesn't). Normal quiet operation = nothing matched, which is expected when
+stock sits above your band.
+
+---
+
+## 7. Alert delivery: toast vs. email
+
+Set the backend in `.env` (copy from `.env.example`):
+
+- **`PW_NOTIFIER=toast`** (default): a Windows desktop pop-up. Best when you're at
+  the machine.
+- **`PW_NOTIFIER=email`**: emails a summary to yourself. **Use this for scheduled
+  runs**, since toasts need you to be logged in.
+  1. Create a Gmail **App Password**: https://myaccount.google.com/apppasswords
+  2. In `.env` set `PW_NOTIFIER=email`, `PW_SMTP_USER`, `PW_SMTP_PASSWORD` (the app
+     password), `PW_ALERT_TO`.
+
+**Heartbeat** (proof of life): with `PW_HEARTBEAT=1`, the `heartbeat` command sends
+a positive "still alive, N listings tracked, K matches" digest. Schedule it (e.g.
+weekly) so that, even with no matches, you get periodic confirmation it's running:
+```powershell
+python manage.py heartbeat        # honors PW_HEARTBEAT; add --force to send regardless
+```
+
+---
+
+## 8. Automatic scraping (Windows Task Scheduler)
+
+So scrapes run on their own a few times a day:
+
+1. Open **Task Scheduler → Create Task**.
+2. **General**: name it "Property Watcher".
+3. **Triggers**: Daily, repeat every 8 hours (gentle; there's no urgency).
+4. **Actions**: Start a program → point it at **`scheduled_run.bat`** in the
+   project folder (it activates the env and logs to `run_watch.log`).
+5. **Conditions**: start only if a network connection is available.
+6. Click **Run** once to test, then check `run_watch.log`.
+
+For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
+
+> **Limit to understand:** if the PC is off or the task never fires, *nothing
+> runs and nothing can alert you* — not even failure alerts. That's why the
+> heartbeat matters: if you stop receiving the weekly heartbeat, investigate. You
+> can also enable Task Scheduler's own "on failure" email/history as a backstop.
+
+---
+
+## 9. Troubleshooting
+
+**Read `python manage.py status` first.** Each site shows `enabled`, `paused`,
+`last_run`, `last_success`, and counts.
+
+- **A site shows `paused=True`** — its layout probably changed and the scraper
+  couldn't parse it (breakage detection paused it so it won't record garbage).
+  The matches page also shows a red banner. Fix: check the site in a browser; if
+  its structure changed, the adapter/config needs updating. To retry once you
+  believe it's fine: `python manage.py run_watch --site <name> --force-paused`.
+  You'll also have received a "PAUSED" health alert, and a "RESUMED" one when it
+  recovers.
+
+- **A site is "stale"** (no `last_success` for >24h) — it's been failing or
+  disabled. You'll get a health alert on the transition. Check `last_run` vs
+  `last_success`: if runs are happening but not succeeding, look at
+  `run_watch.log`.
+
+- **"FX rate unavailable" alert** — the blue/MEP rate source was unreachable; ARS
+  listings are converting on a stale/last-known rate (USD listings are
+  unaffected). It self-clears with a "restored" alert when the source returns.
+
+- **No matches ever** — usually correct: the cheapest Villa Urquiza sale stock is
+  currently above the 80k cap. Confirm with
+  `validate_matches --neighborhood "Villa Urquiza" --no-max-price`. The levers are
+  adding agencies (section 3) or revising the band (section 4) — not loosening to
+  manufacture results.
+
+- **Launcher says "Something is already listening on 127.0.0.1:8000"** — the app
+  is already running (open http://127.0.0.1:8000/) or another program uses that
+  port. Shut down the existing one first.
+
+- **Shut down button didn't stop it** — it only works when started via
+  `start_watcher.bat` (single-process mode). If you ran `runserver` yourself,
+  stop it with Ctrl+C in that terminal.
+
+- **The DB got big** — bound observation history (keeps recent + a window,
+  never the latest):
+  ```powershell
+  python manage.py prune_observations --dry-run   # preview
+  python manage.py prune_observations             # apply
+  ```
