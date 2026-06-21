@@ -4,73 +4,162 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Property Watcher{% endblock %}</title>
+  <!-- Apply saved theme before paint to avoid a flash. Default (no pref) = dark. -->
+  <script>(function(){try{var t=localStorage.getItem('pw-theme');if(t){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
   <style>
+    /* ---- Design tokens: DARK is the default (defined on :root) ---- */
     :root {
-      --ink: #1a1f29; --muted: #6b7280; --line: #e5e7eb; --bg: #f7f8fa;
-      --card: #ffffff; --brand: #1558d6; --brand-ink: #0b3ea0;
-      --ok-bg:#e7f6ea; --ok-ink:#1a7f37; --warn-bg:#fff4e5; --warn-ink:#b25e00;
-      --bad-bg:#fdecec; --bad-ink:#b42318; --info-bg:#e8f0ff; --info-ink:#1558d6;
+      --bg-0:#0f141a; --bg-1:#161c24; --bg-2:#1e2630; --bg-3:#27313d;
+      --text-0:#e7edf3; --text-1:#9fb0c0; --text-2:#6f7f8e;
+      --border:#2a333f; --border-strong:#3a4654;
+      --accent:#5b9dff; --accent-ink:#bcd6ff; --accent-bg:#13294a;
+      --ok-bg:#13331f; --ok-ink:#79e0a3;
+      --warn-bg:#3a2a10; --warn-ink:#f3c374;
+      --danger-bg:#3a1b1b; --danger-ink:#f3938a;
+      --shadow:0 1px 2px rgba(0,0,0,.4), 0 2px 8px rgba(0,0,0,.25);
+      --radius:10px;
     }
-    * { box-sizing: border-box; }
+    /* ---- Light variant (opt-in via the toggle; same token names) ---- */
+    :root[data-theme="light"] {
+      --bg-0:#f6f7f9; --bg-1:#ffffff; --bg-2:#f0f2f5; --bg-3:#e7ebf0;
+      --text-0:#161c24; --text-1:#566370; --text-2:#8a97a3;
+      --border:#e3e7ec; --border-strong:#cdd4dc;
+      --accent:#1558d6; --accent-ink:#0b3ea0; --accent-bg:#e8f0ff;
+      --ok-bg:#e7f6ea; --ok-ink:#1a7f37;
+      --warn-bg:#fff4e5; --warn-ink:#b25e00;
+      --danger-bg:#fdecec; --danger-ink:#b42318;
+      --shadow:0 1px 2px rgba(16,24,40,.06), 0 2px 8px rgba(16,24,40,.06);
+    }
+    * { box-sizing:border-box; }
+    html,body { margin:0; }
     body {
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      color: var(--ink); background: var(--bg); margin: 0; line-height: 1.5;
+      font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+      background:var(--bg-0); color:var(--text-0); line-height:1.5;
+      -webkit-font-smoothing:antialiased;
     }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    code { background:var(--bg-2); padding:.1rem .35rem; border-radius:4px; font-size:.85em; }
+
+    /* ---- Header / nav ---- */
     header.app {
-      display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
-      padding: 0.75rem 1.5rem; background: var(--card); border-bottom: 1px solid var(--line);
+      position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:.5rem 1rem;
+      flex-wrap:wrap; padding:.7rem 1.25rem; background:var(--bg-1);
+      border-bottom:1px solid var(--border);
     }
-    header.app .brand { font-weight: 700; font-size: 1.05rem; }
-    header.app nav { display: flex; gap: 1rem; margin-left: auto; align-items: center; }
-    header.app nav a { color: var(--brand); text-decoration: none; font-size: 0.9rem; }
-    header.app nav a:hover { text-decoration: underline; }
-    header.app nav a.danger { color: var(--bad-ink); }
-    main { max-width: 1100px; margin: 1.5rem auto; padding: 0 1.5rem; }
-    h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
-    .sub { color: var(--muted); margin-top: 0; }
-    table { border-collapse: collapse; width: 100%; margin-top: 1rem; background: var(--card);
-            border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-    th, td { text-align: left; padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--line);
-             font-size: 0.9rem; vertical-align: top; }
-    th { background: #f0f2f5; font-weight: 600; white-space: nowrap; }
-    tr:last-child td { border-bottom: none; }
-    tr:hover td { background: #fafbfc; }
-    a { color: var(--brand); }
-    .banner { padding: 0.75rem 1rem; border-radius: 8px; margin: 0.75rem 0; font-size: 0.92rem; }
-    .banner.warn { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid #ffd9a8; }
-    .banner.bad  { background: var(--bad-bg);  color: var(--bad-ink);  border: 1px solid #f6c4bf; }
-    .banner a { color: inherit; font-weight: 600; }
-    .badge { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 999px;
-             font-size: 0.72rem; font-weight: 700; letter-spacing: .02em; }
-    .badge-new  { background: var(--ok-bg);  color: var(--ok-ink); }
-    .badge-up   { background: var(--bad-bg); color: var(--bad-ink); }
-    .badge-down { background: var(--info-bg);color: var(--info-ink); }
-    .badge-reserved { background: var(--warn-bg); color: var(--warn-ink); }
-    .approx { color: var(--warn-ink); font-size: 0.78rem; }
-    .kind { color: var(--muted); font-size: 0.78rem; }
-    .empty { color: var(--muted); font-style: italic; margin-top: 1.5rem; }
-    /* dotted underline marks a hover-for-help term (native title tooltip) */
-    .help { border-bottom: 1px dotted var(--muted); cursor: help; }
-    .btn { display:inline-block; padding:0.5rem 0.9rem; border-radius:6px; border:1px solid var(--line);
-            background:var(--card); color:var(--ink); text-decoration:none; cursor:pointer; font-size:0.9rem; }
-    .btn-danger { background: var(--bad-ink); color:#fff; border-color: var(--bad-ink); }
-    footer.app { max-width:1100px; margin: 2rem auto; padding: 0 1.5rem; color: var(--muted); font-size: 0.8rem; }
+    header.app .brand { font-weight:700; font-size:1.02rem; margin-right:.5rem; }
+    header.app nav { display:flex; gap:.25rem; flex-wrap:wrap; }
+    header.app nav a {
+      color:var(--text-1); padding:.35rem .6rem; border-radius:8px; font-size:.9rem;
+    }
+    header.app nav a:hover { background:var(--bg-2); color:var(--text-0); text-decoration:none; }
+    header.app nav a.active { background:var(--accent-bg); color:var(--accent-ink); }
+    header.app nav a.danger:hover { background:var(--danger-bg); color:var(--danger-ink); }
+    header.app .spacer { margin-left:auto; }
+    .theme-toggle {
+      background:var(--bg-2); color:var(--text-1); border:1px solid var(--border);
+      border-radius:8px; padding:.35rem .55rem; cursor:pointer; font-size:.9rem;
+    }
+    .theme-toggle:hover { color:var(--text-0); border-color:var(--border-strong); }
+
+    main { max-width:1120px; margin:1.5rem auto; padding:0 1.25rem; }
+    h1 { margin:0 0 .25rem; font-size:1.5rem; letter-spacing:-.01em; }
+    h2 { font-size:1.1rem; margin:1.5rem 0 .5rem; }
+    .sub { color:var(--text-1); margin-top:0; }
+
+    /* ---- Cards & tables ---- */
+    .card { background:var(--bg-1); border:1px solid var(--border); border-radius:var(--radius);
+            box-shadow:var(--shadow); padding:1rem 1.1rem; margin:1rem 0; }
+    .table-wrap { overflow-x:auto; border:1px solid var(--border); border-radius:var(--radius);
+                  background:var(--bg-1); box-shadow:var(--shadow); margin-top:1rem; }
+    table { border-collapse:collapse; width:100%; min-width:640px; }
+    th,td { text-align:left; padding:.6rem .8rem; border-bottom:1px solid var(--border);
+            font-size:.9rem; vertical-align:top; }
+    th { background:var(--bg-2); font-weight:600; color:var(--text-1); white-space:nowrap;
+         position:sticky; top:0; }
+    tr:last-child td { border-bottom:none; }
+    tbody tr:hover td { background:var(--bg-2); }
+
+    /* ---- Badges / banners ---- */
+    .badge { display:inline-block; padding:.12rem .5rem; border-radius:999px; font-size:.72rem;
+             font-weight:700; letter-spacing:.02em; }
+    .badge-new{background:var(--ok-bg);color:var(--ok-ink);}
+    .badge-up{background:var(--danger-bg);color:var(--danger-ink);}
+    .badge-down{background:var(--accent-bg);color:var(--accent-ink);}
+    .badge-reserved{background:var(--warn-bg);color:var(--warn-ink);}
+    .banner { padding:.75rem 1rem; border-radius:var(--radius); margin:.75rem 0; font-size:.92rem;
+              border:1px solid transparent; }
+    .banner.ok{background:var(--ok-bg);color:var(--ok-ink);border-color:var(--border);}
+    .banner.warn{background:var(--warn-bg);color:var(--warn-ink);border-color:var(--border-strong);}
+    .banner.bad{background:var(--danger-bg);color:var(--danger-ink);border-color:var(--border-strong);}
+    .banner a{color:inherit;font-weight:700;}
+    .approx{color:var(--warn-ink);font-size:.78rem;}
+    .kind{color:var(--text-2);font-size:.78rem;}
+    .muted{color:var(--text-1);}
+    .empty{color:var(--text-1);font-style:italic;margin-top:1.5rem;}
+    .help{border-bottom:1px dotted var(--text-2);cursor:help;}
+
+    /* ---- Forms & buttons ---- */
+    label.field{display:block;margin:.85rem 0;}
+    label.field > span{display:block;font-size:.85rem;color:var(--text-1);margin-bottom:.25rem;}
+    input[type=text],input[type=number],input[type=email],select,textarea{
+      width:100%;max-width:420px;background:var(--bg-2);color:var(--text-0);
+      border:1px solid var(--border-strong);border-radius:8px;padding:.5rem .6rem;font-size:.92rem;}
+    input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px;}
+    .row2{display:flex;gap:1rem;flex-wrap:wrap;}
+    .row2 > label.field{flex:1;min-width:160px;}
+    .btn{display:inline-block;padding:.5rem .9rem;border-radius:8px;border:1px solid var(--border-strong);
+         background:var(--bg-2);color:var(--text-0);cursor:pointer;font-size:.9rem;text-decoration:none;}
+    .btn:hover{background:var(--bg-3);text-decoration:none;}
+    .btn-primary{background:var(--accent);border-color:var(--accent);color:#fff;}
+    .btn-ok{background:var(--ok-bg);border-color:var(--border-strong);color:var(--ok-ink);}
+    .btn-danger{background:var(--danger-bg);border-color:var(--border-strong);color:var(--danger-ink);}
+    .inline-form{display:inline;}
+
+    footer.app{max-width:1120px;margin:2.5rem auto 1.5rem;padding:0 1.25rem;
+               color:var(--text-2);font-size:.8rem;}
+
+    @media (max-width:640px){
+      main{margin:1rem auto;padding:0 .9rem;}
+      header.app{padding:.6rem .9rem;}
+      h1{font-size:1.3rem;}
+      th,td{padding:.5rem .6rem;}
+    }
   </style>
 </head>
 <body>
   <header class="app">
     <span class="brand">🏠 Property Watcher</span>
     <nav>
-      <a href="{% url 'watcher:matches' %}">Matches</a>
+      <a href="{% url 'watcher:matches' %}" class="{% if active == 'matches' %}active{% endif %}">Matches</a>
+      <a href="{% url 'watcher:criteria' %}" class="{% if active == 'criteria' %}active{% endif %}">Criteria</a>
+      <a href="{% url 'watcher:duplicates' %}" class="{% if active == 'duplicates' %}active{% endif %}">Duplicates</a>
+      <a href="{% url 'watcher:sites' %}" class="{% if active == 'sites' %}active{% endif %}">Sites</a>
+      <a href="{% url 'watcher:settings' %}" class="{% if active == 'settings' %}active{% endif %}">Settings</a>
       <a href="/admin/">Admin</a>
-      <a class="danger" href="{% url 'watcher:shutdown' %}" title="Stop the local server (only works when started via the launcher)">Shut down</a>
+      <a href="{% url 'watcher:shutdown' %}" class="danger" title="Stop the local server (only when started via the launcher)">Shut down</a>
     </nav>
+    <span class="spacer"></span>
+    <button class="theme-toggle" type="button" onclick="pwToggleTheme()" title="Switch light / dark" aria-label="Toggle theme">🌓 Theme</button>
   </header>
   <main>
+    {% if messages %}
+      {% for m in messages %}
+        <div class="banner {% if m.tags == 'error' %}bad{% elif m.tags == 'warning' %}warn{% else %}ok{% endif %}">{{ m }}</div>
+      {% endfor %}
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
   <footer class="app">
     Local-only, single-user tool. Data is for personal use; source links point back to the original listings.
   </footer>
+  <script>
+    function pwToggleTheme(){
+      var cur = document.documentElement.getAttribute('data-theme') || 'dark';
+      var next = cur === 'light' ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', next);
+      try { localStorage.setItem('pw-theme', next); } catch(e){}
+    }
+  </script>
 </body>
 </html>

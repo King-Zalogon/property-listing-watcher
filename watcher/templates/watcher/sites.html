@@ -1,0 +1,47 @@
+{% extends "watcher/base.html" %}
+{% block title %}Sites · Property Watcher{% endblock %}
+{% block content %}
+  <h1>Sites</h1>
+  <p class="sub">Watched agency sites and their health. Toggle a site on/off here.</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Site</th><th>Platform</th><th>Enabled</th>
+          <th><span class="help" title="Paused after a parse anomaly: the page loaded but no listings could be read.">Paused</span></th>
+          <th>Last run</th><th>Last success</th>
+          <th>Active</th><th>Reserved</th><th>Delisted</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+          <tr>
+            <td>{{ r.site.name }}</td>
+            <td>{{ r.site.platform }}</td>
+            <td>{% if r.site.enabled %}<span class="badge badge-new">on</span>{% else %}<span class="muted">off</span>{% endif %}</td>
+            <td>{% if r.health.paused %}<span class="badge badge-up">paused</span>{% else %}—{% endif %}</td>
+            <td class="muted">{{ r.health.last_run_at|default:"never" }}</td>
+            <td class="muted">{{ r.health.last_success_at|default:"never" }}</td>
+            <td>{{ r.active }}</td><td>{{ r.reserved }}</td><td>{{ r.delisted }}</td>
+            <td>
+              <form method="post" class="inline-form">
+                {% csrf_token %}
+                <input type="hidden" name="site_id" value="{{ r.site.pk }}">
+                {% if r.site.enabled %}
+                  <button class="btn btn-danger" type="submit" title="Stop crawling this site">Disable</button>
+                {% else %}
+                  <button class="btn btn-ok" type="submit" title="Resume crawling this site">Enable</button>
+                {% endif %}
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="sub" style="margin-top:1rem;">
+    Add a new site from a terminal: <code>python manage.py add_site &lt;url&gt; --save</code>,
+    then enable it here. (In-app add-site is on the roadmap.)
+  </p>
+{% endblock %}
