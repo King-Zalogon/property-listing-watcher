@@ -28,10 +28,13 @@ everyday use.
    python manage.py migrate
    python manage.py seed_data        # Hakim + Mandia + the v1 Villa Urquiza criteria
    ```
-3. Create your admin login (for the review screens):
+3. **Create your login (required for the admin and the in-app control panel):**
    ```powershell
    python manage.py createsuperuser
    ```
+   Choose your own username/password. Without this you cannot reach `/admin/` or
+   the Criteria/Duplicates/Sites/Settings pages. To change it later:
+   `python manage.py changepassword <username>`.
 4. *(Optional)* Set up email alerts: copy `.env.example` to `.env` and fill in a
    **Gmail App Password** (see section 7). `.env` is never committed.
 
@@ -49,6 +52,12 @@ everyday use.
 listings that match your saved criteria, with a **View ↗** link to each original
 listing. Badges: **NEW** (first seen last run), **RESERVED** (held but shown),
 **up/down %** (price changed). Hover the dotted-underlined terms for help.
+
+**Control panel & theme:** the top nav has **Matches · Criteria · Duplicates ·
+Sites · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
+default; your choice is remembered). Matches is public; the other panel pages ask
+you to log in (the superuser from setup) the first time. The UI is responsive —
+it works from your phone on the same network too.
 
 **Run a scrape manually** (normally the scheduler does this — see section 8):
 ```powershell
@@ -84,7 +93,8 @@ You'll see "safe to close this tab". Or just close the launcher console window.
    ```powershell
    python manage.py add_site https://www.example.com.ar/ --save
    ```
-3. **Enable it**: open Admin → **Sites**, click the site, tick **Enabled**, save.
+3. **Enable it**: open the **Sites** page (top nav) and click **Enable** on that
+   site (or Admin → Sites → tick Enabled).
 4. (Recommended) confirm you're comfortable scraping it / have any needed consent
    before letting the scheduler hit it repeatedly.
 
@@ -97,7 +107,9 @@ You'll see "safe to close this tab". Or just close the launcher console window.
 
 ## 4. Editing your search criteria
 
-Admin → **Search criteria** → click your criteria row. Fields, in plain language:
+Open the **Criteria** page in the top nav (in-app, no admin needed) — or
+Admin → **Search criteria**. On save you get a message listing exactly what
+changed (e.g. "Price max: 80000 → 90000"). Fields, in plain language:
 
 | Field | Meaning |
 |-------|---------|
@@ -128,12 +140,11 @@ excluded. It never edits your stored criteria.
 When the same property appears on two different agencies, the tool raises a
 **pending duplicate flag** for you to judge (it never auto-merges).
 
-1. Admin → **Duplicate flags** → open a **pending** row.
-2. Read **match reason** and open both listings' source links to compare.
-3. Set **status**:
-   - **confirmed** — it's genuinely the same property on both sites.
-   - **rejected** — they're different (coincidental similar address/size).
-4. Save. The hover help on the status field explains each option.
+1. Open the **Duplicates** page in the top nav — pending flags show both listings
+   side by side with their source links (or use Admin → Duplicate flags).
+2. Open both source links to compare.
+3. Click **Confirm duplicate** (same property on both sites) or **Not a
+   duplicate** (coincidental similarity). The flag then drops off the list.
 
 (With only the three current sites, flags are rare — they appear when coverage
 overlaps.)

@@ -84,6 +84,9 @@ USE_TZ = True
 STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Control-panel pages reuse the admin login (single-user, local).
+LOGIN_URL = "/admin/login/"
+
 # ---------------------------------------------------------------------------
 # Watcher policy (guardrails live here so they are easy to audit / tune)
 # ---------------------------------------------------------------------------
