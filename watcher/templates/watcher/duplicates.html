@@ -1,0 +1,37 @@
+{% extends "watcher/base.html" %}
+{% block title %}Duplicates · Property Watcher{% endblock %}
+{% block content %}
+  <h1>Duplicate flags</h1>
+  <p class="sub">Possible same-property listings across sites. You decide — nothing is auto-merged.</p>
+
+  {% if pairs %}
+    {% for p in pairs %}
+      <div class="card">
+        <div class="muted" style="font-size:.82rem;margin-bottom:.5rem;">
+          Flag #{{ p.flag.pk }} — {{ p.flag.match_reason }}
+        </div>
+        <div class="row2">
+          {% for side in p.sides %}
+            <div style="flex:1;min-width:240px;border:1px solid var(--border);border-radius:8px;padding:.6rem .75rem;">
+              <strong>{{ side.listing.property_type }}</strong> · {{ side.listing.neighborhood }}<br>
+              <span class="muted">{{ side.listing.address_block|default:"(no address)" }}</span><br>
+              {{ side.price }} · {{ side.m2 }}<br>
+              <span class="muted">{{ side.listing.site.name }}</span> ·
+              <a href="{{ side.listing.canonical_url }}" target="_blank" rel="noopener">source ↗</a>
+            </div>
+          {% endfor %}
+        </div>
+        <form method="post" style="margin-top:.75rem;">
+          {% csrf_token %}
+          <input type="hidden" name="flag_id" value="{{ p.flag.pk }}">
+          <button class="btn btn-ok" name="decision" value="confirm"
+                  title="These are the same property on both sites">Confirm duplicate</button>
+          <button class="btn btn-danger" name="decision" value="reject"
+                  title="These are actually different properties">Not a duplicate</button>
+        </form>
+      </div>
+    {% endfor %}
+  {% else %}
+    <p class="empty">No pending duplicate flags. (They appear when the same property is found on two sites.)</p>
+  {% endif %}
+{% endblock %}
