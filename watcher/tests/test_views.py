@@ -51,4 +51,17 @@ def test_matches_page_lists_a_match(client, site):
 def test_paused_site_shows_banner(client, site):
     SiteHealth.objects.create(site=site, paused=True, parse_anomaly=True, note="layout changed")
     resp = client.get("/")
-    assert b"is paused" in resp.content
+    assert b"paused (parse anomaly)" in resp.content
+    assert b"layout changed" in resp.content
+
+
+def test_shutdown_confirm_and_post(client, db):
+    # GET shows the confirmation page (no server kill).
+    resp = client.get("/shutdown/")
+    assert resp.status_code == 200
+    assert b"Shut down Property Watcher" in resp.content
+    # POST renders the "stopping" page (the actual os._exit runs in a daemon
+    # thread after a delay, so the test process is unaffected here).
+    resp = client.post("/shutdown/")
+    assert resp.status_code == 200
+    assert b"safe to close" in resp.content
