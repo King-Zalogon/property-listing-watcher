@@ -1,0 +1,58 @@
+{% extends "watcher/base.html" %}
+{% block title %}Criteria · Property Watcher{% endblock %}
+{% block content %}
+  <h1>Search criteria</h1>
+  <p class="sub">Edit what counts as a match. Changes apply on the next page load / run.</p>
+
+  {% if form %}
+  <form method="post" class="card" style="max-width:640px;">
+    {% csrf_token %}
+    {% if form.non_field_errors %}<div class="banner bad">{{ form.non_field_errors }}</div>{% endif %}
+
+    <label class="field">
+      <span><input type="checkbox" name="enabled" {% if form.enabled.value %}checked{% endif %}> Enabled</span>
+    </label>
+
+    <label class="field">
+      <span>Neighborhoods <span class="help" title="Comma-separated canonical names; must match how the matches page shows them.">(?)</span></span>
+      {{ form.neighborhoods }}
+      {% if form.neighborhoods.errors %}<div class="banner bad">{{ form.neighborhoods.errors }}</div>{% endif %}
+    </label>
+
+    <div class="row2">
+      <label class="field"><span>Operation</span>{{ form.operation_type }}</label>
+      <label class="field"><span>Price currency</span>{{ form.price_currency }}</label>
+    </div>
+
+    <div class="row2">
+      <label class="field"><span>Price min</span>{{ form.price_min }}</label>
+      <label class="field">
+        <span>Price max <span class="help" title="Leave blank for no upper limit.">(?)</span></span>
+        {{ form.price_max }}{% if form.price_max.errors %}<div class="banner bad">{{ form.price_max.errors }}</div>{% endif %}
+      </label>
+    </div>
+
+    <div class="row2">
+      <label class="field"><span>m² min</span>{{ form.m2_min }}</label>
+      <label class="field"><span>m² max</span>{{ form.m2_max }}{% if form.m2_max.errors %}<div class="banner bad">{{ form.m2_max.errors }}</div>{% endif %}</label>
+    </div>
+
+    <label class="field">
+      <span>Property types <span class="help" title="Comma-separated; blank = any type.">(?)</span></span>
+      {{ form.property_types }}
+    </label>
+
+    <div class="row2">
+      <label class="field"><span>Rooms min</span>{{ form.rooms_min }}</label>
+      <label class="field"><span>Rooms max</span>{{ form.rooms_max }}{% if form.rooms_max.errors %}<div class="banner bad">{{ form.rooms_max.errors }}</div>{% endif %}</label>
+    </div>
+
+    <div style="margin-top:1rem;">
+      <button type="submit" class="btn btn-primary">Save changes</button>
+      <a href="{% url 'watcher:matches' %}" class="btn">Cancel</a>
+    </div>
+  </form>
+  {% else %}
+    <p class="empty">No criteria to edit yet.</p>
+  {% endif %}
+{% endblock %}

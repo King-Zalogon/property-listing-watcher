@@ -1,38 +1,139 @@
-"""Local-only UI: the "new matches" page + a graceful shutdown control."""
+"""Local-only UI: matches page, in-app control panel, and graceful shutdown."""
 import os
 import threading
 import time
 
-from django.shortcuts import render
+from django.conf import settings as dj_settings
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 
-from .models import SiteHealth
+from .forms import SearchCriteriaForm
+from .models import (
+    DuplicateFlag,
+    ListingStatus,
+    SearchCriteria,
+    Site,
+    SiteHealth,
+)
 from .services.matching import all_matches
 
 
 def matches_view(request):
     matches = all_matches()
     paused_sites = SiteHealth.objects.filter(paused=True).select_related("site")
-    return render(
-        request,
-        "watcher/matches.html",
-        {"matches": matches, "paused_sites": paused_sites},
-    )
+    return render(request, "watcher/matches.html",
+                  {"active": "matches", "matches": matches, "paused_sites": paused_sites})
 
+
+@login_required
+def criteria_view(request):
+    criteria = SearchCriteria.objects.order_by("id").first()
+    if criteria is None:
+        messages.warning(request, "No search criteria exist yet. Run "
+                                  "`python manage.py seed_data` or add one in admin.")
+        return render(request, "watcher/criteria.html", {"active": "criteria", "form": None})
+
+    if request.method == "POST":
+        form = SearchCriteriaForm(request.POST)
+        if form.is_valid():
+            changes = form.apply(criteria)
+            if changes:
+                messages.success(request, "Saved. " + " · ".join(changes))
+            else:
+                messages.info(request, "No changes to save.")
+            return redirect("watcher:criteria")
+    else:
+        form = SearchCriteriaForm(initial=SearchCriteriaForm.initial_from(criteria))
+    return render(request, "watcher/criteria.html",
+                  {"active": "criteria", "form": form, "criteria": criteria})
+
+
+def _listing_card(listing):
+    obs = listing.observations.first()
+    return {
+        "listing": listing,
+        "price": (f"{obs.native_currency} {obs.native_price:.0f}"
+                  if obs and obs.native_price is not None else "—"),
+        "usd": obs.usd_price if obs else None,
+        "m2": (f"{obs.match_m2} {obs.surface_kind}"
+               if obs and obs.match_m2 is not None else "—"),
+    }
+
+
+@login_required
+def duplicates_view(request):
+    if request.method == "POST":
+        flag = get_object_or_404(DuplicateFlag, pk=request.POST.get("flag_id"))
+        decision = request.POST.get("decision")
+        if decision == "confirm":
+            flag.status = DuplicateFlag.Status.CONFIRMED
+        elif decision == "reject":
+            flag.status = DuplicateFlag.Status.REJECTED
+        else:
+            messages.error(request, "Unknown action.")
+            return redirect("watcher:duplicates")
+        flag.user_decision_at = timezone.now()
+        flag.save(update_fields=["status", "user_decision_at"])
+        messages.success(request, f"Flag #{flag.pk} marked {flag.get_status_display()}.")
+        return redirect("watcher:duplicates")
+
+    flags = (DuplicateFlag.objects.filter(status=DuplicateFlag.Status.PENDING)
+             .select_related("listing_a__site", "listing_b__site"))
+    pairs = [{"flag": f, "sides": [_listing_card(f.listing_a), _listing_card(f.listing_b)]}
+             for f in flags]
+    return render(request, "watcher/duplicates.html", {"active": "duplicates", "pairs": pairs})
+
+
+@login_required
+def sites_view(request):
+    if request.method == "POST":
+        site = get_object_or_404(Site, pk=request.POST.get("site_id"))
+        site.enabled = not site.enabled
+        site.save(update_fields=["enabled"])
+        messages.success(request, f"{site.name} {'enabled' if site.enabled else 'disabled'}.")
+        return redirect("watcher:sites")
+
+    rows = []
+    for site in Site.objects.all().select_related("health"):
+        rows.append({
+            "site": site,
+            "health": getattr(site, "health", None),
+            "active": site.listings.filter(status=ListingStatus.ACTIVE).count(),
+            "reserved": site.listings.filter(status=ListingStatus.RESERVED).count(),
+            "delisted": site.listings.filter(status=ListingStatus.DELISTED).count(),
+        })
+    return render(request, "watcher/sites.html", {"active": "sites", "rows": rows})
+
+
+@login_required
+def settings_view(request):
+    w = dj_settings.WATCHER
+    cfg = {
+        "notifier": w["NOTIFIER"],
+        "alert_to": w["ALERT_TO"],
+        "smtp_host": w["SMTP_HOST"],
+        "smtp_configured": bool(w["SMTP_USER"] and w["SMTP_PASSWORD"]),
+        "stale_hours": w["STALE_HOURS"],
+        "fx_stale_days": w["FX_STALE_DAYS"],
+        "heartbeat": w["HEARTBEAT_ENABLED"],
+        "delist_after": w["DELIST_AFTER_MISSES"],
+        "request_delay": w["REQUEST_DELAY_SECONDS"],
+        "user_agent": w["USER_AGENT"],
+    }
+    return render(request, "watcher/settings.html", {"active": "settings", "cfg": cfg})
+
+
+# --- graceful shutdown (unchanged from Prompt #7) ---------------------------
 
 def _stop_server_soon():
-    """Stop the dev server shortly after the response is flushed.
-
-    The launcher runs `runserver --noreload`, so this is a single process and
-    os._exit reliably stops it (no reloader child to respawn it). The brief
-    delay lets the confirmation page reach the browser first.
-    """
     time.sleep(1.0)
     os._exit(0)
 
 
 def shutdown_view(request):
-    """GET shows a confirmation; POST stops the local server."""
     if request.method == "POST":
         threading.Thread(target=_stop_server_soon, daemon=True).start()
         return render(request, "watcher/shutdown_done.html")
-    return render(request, "watcher/shutdown_confirm.html")
+    return render(request, "watcher/shutdown_confirm.html", {"active": ""})
