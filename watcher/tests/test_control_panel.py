@@ -142,3 +142,16 @@ def test_settings_readonly_hides_secret(admin_client, db, settings):
     assert resp.status_code == 200
     assert b"supersecret" not in resp.content
     assert b"configured" in resp.content
+
+
+def test_settings_shows_real_values(admin_client, db, settings):
+    settings.WATCHER = {
+        **dj_settings.WATCHER, "NOTIFIER": "email", "STALE_HOURS": 24,
+        "FX_STALE_DAYS": 3, "HEARTBEAT_ENABLED": True,
+    }
+    body = admin_client.get("/settings/").content.decode()
+    assert "Self-email" in body                 # human-readable notifier
+    assert "24 h" in body                        # staleness threshold value
+    assert "older than 3 days" in body           # FX-unavailable threshold value
+    assert "enabled" in body                     # heartbeat state
+    assert "Cadence is set by your Windows Task Scheduler" in body  # cadence clarified

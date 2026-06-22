@@ -107,14 +107,24 @@ def sites_view(request):
     return render(request, "watcher/sites.html", {"active": "sites", "rows": rows})
 
 
+_NOTIFIER_LABELS = {
+    "toast": "Desktop toast (local pop-up)",
+    "email": "Self-email (Gmail SMTP)",
+    "none": "Disabled",
+}
+
+
 @login_required
 def settings_view(request):
     w = dj_settings.WATCHER
+    notifier = w["NOTIFIER"]
     cfg = {
-        "notifier": w["NOTIFIER"],
+        "notifier": notifier,
+        "notifier_label": _NOTIFIER_LABELS.get(notifier, notifier),
         "alert_to": w["ALERT_TO"],
         "smtp_host": w["SMTP_HOST"],
         "smtp_configured": bool(w["SMTP_USER"] and w["SMTP_PASSWORD"]),
+        "uses_email": notifier == "email",
         "stale_hours": w["STALE_HOURS"],
         "fx_stale_days": w["FX_STALE_DAYS"],
         "heartbeat": w["HEARTBEAT_ENABLED"],
