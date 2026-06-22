@@ -3,32 +3,42 @@
 {% block content %}
   <h1>Settings</h1>
   <p class="sub">Current configuration (read-only). These live in <code>.env</code> /
-  Django settings; editing them in-app is on the roadmap. Secrets are never shown.</p>
+  Django settings; editing them in-app is on the roadmap. The email password is
+  never displayed.</p>
 
-  <div class="card" style="max-width:640px;">
+  <div class="card" style="max-width:680px;">
     <h2>Alerts</h2>
     <table>
       <tbody>
-        <tr><th>Notifier</th><td>{{ cfg.notifier }}</td></tr>
+        <tr><th>Notifier</th><td>{{ cfg.notifier_label }} <span class="muted">({{ cfg.notifier }})</span></td></tr>
         <tr><th>Alert recipient</th><td>{{ cfg.alert_to }}</td></tr>
         <tr><th>SMTP host</th><td>{{ cfg.smtp_host }}</td></tr>
         <tr><th>Email credentials</th>
-            <td>{% if cfg.smtp_configured %}<span class="badge badge-new">configured</span>{% else %}<span class="muted">not set</span>{% endif %}</td></tr>
-        <tr><th>Heartbeat</th><td>{% if cfg.heartbeat %}enabled{% else %}disabled{% endif %}</td></tr>
+            <td>{% if cfg.smtp_configured %}<span class="badge badge-new">configured</span>{% else %}<span class="muted">not set</span>{% endif %}
+            {% if cfg.uses_email and not cfg.smtp_configured %}
+              <span class="approx">— email notifier selected but credentials are missing</span>
+            {% endif %}</td></tr>
+        <tr><th>Heartbeat</th>
+            <td>{% if cfg.heartbeat %}<span class="badge badge-new">enabled</span>{% else %}<span class="muted">disabled</span>{% endif %}
+            <div class="kind">Cadence is set by your Windows Task Scheduler trigger for the
+            <code>heartbeat</code> command (e.g. weekly), not stored in the app.</div></td></tr>
       </tbody>
     </table>
   </div>
 
-  <div class="card" style="max-width:640px;">
+  <div class="card" style="max-width:680px;">
     <h2>Operational</h2>
     <table>
       <tbody>
-        <tr><th>Stale threshold</th><td>{{ cfg.stale_hours }} h</td></tr>
-        <tr><th>FX stale threshold</th><td>{{ cfg.fx_stale_days }} days</td></tr>
+        <tr><th>Staleness alert</th><td>after no successful run for {{ cfg.stale_hours }} h</td></tr>
+        <tr><th>FX-unavailable alert</th><td>when the blue/MEP rate is older than {{ cfg.fx_stale_days }} days</td></tr>
         <tr><th>Delist after</th><td>{{ cfg.delist_after }} consecutive misses</td></tr>
-        <tr><th>Request delay</th><td>{{ cfg.request_delay }} s / site</td></tr>
+        <tr><th>Request delay</th><td>{{ cfg.request_delay }} s / site (rate limit)</td></tr>
         <tr><th>User-Agent</th><td class="muted">{{ cfg.user_agent }}</td></tr>
       </tbody>
     </table>
   </div>
+
+  <p class="sub">To change any of these, edit <code>.env</code> (see <code>.env.example</code>)
+  or <code>config/settings.py</code> and restart. In-app editing is on the roadmap.</p>
 {% endblock %}
