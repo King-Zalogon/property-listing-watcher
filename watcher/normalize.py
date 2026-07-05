@@ -22,7 +22,9 @@ NEIGHBORHOOD_ALIASES = {
 
 _OPERATION_MAP = {
     "venta": Operation.SALE,
+    "ventas": Operation.SALE,
     "alquiler": Operation.RENT,
+    "alquileres": Operation.RENT,
     "alquiler temporario": Operation.RENT,
 }
 

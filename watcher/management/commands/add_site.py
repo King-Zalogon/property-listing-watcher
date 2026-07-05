@@ -18,11 +18,8 @@ from django.core.management.base import BaseCommand, CommandError
 from watcher.fetch.fetcher import SiteClient, build_fetcher
 from watcher.models import Platform, Site, SiteConfig, SiteHealth
 from watcher.platforms.detector import detect_platform
-from watcher.platforms.generic import GenericConfigAdapter
-from watcher.platforms.pixel import PixelAdapter
 from watcher.platforms.presets import preset_for
-from watcher.platforms.tokko import TokkoAdapter
-from watcher.platforms.xintel import XintelAdapter
+from watcher.platforms.registry import resolve_adapter
 from watcher.services import crawl_lock
 
 _XINTEL_INM_RE = re.compile(r"""['"]inm['"]\s*:\s*['"]([A-Za-z0-9]+)['"]""")
@@ -140,26 +137,20 @@ class Command(BaseCommand):
 
     def _build_adapter(self, site, client, platform, spec, html):
         site_config_override = None
-        if spec is not None:
-            return GenericConfigAdapter(site, client, spec=spec), site_config_override
-        if platform == Platform.TOKKO:
-            return TokkoAdapter(site, client), site_config_override
-        if platform == Platform.PIXEL:
+        if spec is None and platform == Platform.PIXEL:
             m = re.search(r"user_id=(\d+)", html)
             if not m:
                 return None, site_config_override
             site_config_override = {"user_id": m.group(1)}
             site.site_config = site_config_override
-            return PixelAdapter(site, client), site_config_override
-        if platform == Platform.XINTEL:
+        elif spec is None and platform == Platform.XINTEL:
             inm_m = _XINTEL_INM_RE.search(html)
             key_m = _XINTEL_APIKEY_RE.search(html)
             if not inm_m or not key_m:
                 return None, site_config_override
             site_config_override = {"inm": inm_m.group(1), "apiK": key_m.group(1)}
             site.site_config = site_config_override
-            return XintelAdapter(site, client), site_config_override
-        return None, site_config_override
+        return resolve_adapter(site, client, spec=spec), site_config_override
 
     def _report_unsupported(self, platform, html):
         has_jsonld = "application/ld+json" in html
