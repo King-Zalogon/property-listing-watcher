@@ -13,13 +13,10 @@ from ..models import (
     Listing,
     ListingStatus,
     Observation,
-    Platform,
     SiteHealth,
 )
 from ..normalize import address_block_key
-from ..platforms.generic import GenericConfigAdapter
-from ..platforms.pixel import PixelAdapter
-from ..platforms.tokko import TokkoAdapter
+from ..platforms.registry import resolve_adapter
 from .changes import apply_delisting, detect_price_change
 
 
@@ -40,17 +37,12 @@ class RunReport:
 
 
 def build_adapter(site, client):
-    if site.platform == Platform.TOKKO:
-        return TokkoAdapter(site, client)
-    if site.platform == Platform.PIXEL:
-        return PixelAdapter(site, client)
-    # Everything else (realhomes / wordpress / other) is config-driven, provided
-    # a reviewed SiteConfig exists for the site.
-    if getattr(site, "config", None) is not None:
-        return GenericConfigAdapter(site, client)
-    raise NotImplementedError(
-        f"No adapter for platform '{site.platform}' and no SiteConfig present"
-    )
+    adapter = resolve_adapter(site, client)
+    if adapter is None:
+        raise NotImplementedError(
+            f"No adapter for platform '{site.platform}' and no SiteConfig present"
+        )
+    return adapter
 
 
 def _status_for(availability):

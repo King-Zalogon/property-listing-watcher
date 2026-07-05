@@ -12,10 +12,8 @@ from django.core.management.base import BaseCommand, CommandError
 from watcher.fetch.fetcher import SiteClient, build_fetcher
 from watcher.models import Platform, Site, SiteConfig, SiteHealth
 from watcher.platforms.detector import detect_platform
-from watcher.platforms.generic import GenericConfigAdapter
-from watcher.platforms.pixel import PixelAdapter
 from watcher.platforms.presets import preset_for
-from watcher.platforms.tokko import TokkoAdapter
+from watcher.platforms.registry import resolve_adapter
 
 
 class Command(BaseCommand):
@@ -64,18 +62,13 @@ class Command(BaseCommand):
 
     def _build_adapter(self, site, client, platform, spec, html):
         used_user_id = None
-        if spec is not None:
-            return GenericConfigAdapter(site, client, spec=spec), used_user_id
-        if platform == Platform.TOKKO:
-            return TokkoAdapter(site, client), used_user_id
-        if platform == Platform.PIXEL:
+        if spec is None and platform == Platform.PIXEL:
             m = re.search(r"user_id=(\d+)", html)
             if not m:
                 return None, used_user_id
             used_user_id = m.group(1)
             site.site_config = {"user_id": used_user_id}
-            return PixelAdapter(site, client), used_user_id
-        return None, used_user_id
+        return resolve_adapter(site, client, spec=spec), used_user_id
 
     def _report_unsupported(self, platform, html):
         has_jsonld = "application/ld+json" in html

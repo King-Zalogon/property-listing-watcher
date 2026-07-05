@@ -10,6 +10,8 @@ def detect_platform(html):
         return Platform.PIXEL
     if "wp-content/themes/realhomes" in low or "themes/realhomes" in low:
         return Platform.REALHOMES
+    if "themes/houzez" in low:
+        return Platform.HOUZEZ
     if 'name="generator" content="wordpress' in low:
         return Platform.WORDPRESS
     return Platform.OTHER

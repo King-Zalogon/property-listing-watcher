@@ -58,7 +58,9 @@ class TokkoAdapter(Adapter):
     def parse_cards(self, html):
         tree = HTMLParser(html or "")
         listings = []
-        for li in tree.css("li[prop-id]"):
+        # Different Tokko theme skins render the card as different tags (Hakim:
+        # <li prop-id>, Laurenzano: <div prop-id>) -- match the attribute alone.
+        for li in tree.css("[prop-id]"):
             listing = self._parse_card(li)
             if listing is not None:
                 listings.append(listing)
