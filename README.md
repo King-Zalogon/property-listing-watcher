@@ -66,6 +66,15 @@ python manage.py add_site https://example.com.ar/
 #   prints platform + enumeration count + a parsed sample (zero DB writes)
 #   --save   persist Site + SiteConfig DISABLED; enable in admin after review
 
+# Onboard a whole batch of reconnaissance-cleared candidates at once:
+python manage.py add_sites_batch --config batch_candidates.yaml
+#   per-candidate status: added / dry-run-ok / needs-review / rejected / skipped
+#   --auto-approve   persist Site + SiteConfig DISABLED for candidates that pass
+#                    all gates (robots.txt, platform/preset resolution, a clean
+#                    dry-run crawl); never overrides a robots.txt disallow, and
+#                    never auto-escalates past onboarding rung 2 (wrapper
+#                    induction / local LLM stay human-reviewed)
+
 # Validate filtering on live data WITHOUT touching stored criteria (read-only):
 python manage.py validate_matches --neighborhood "Villa Urquiza" --no-max-price
 #   prints each match (fields + source link) and a tally of what each rule excluded
@@ -163,9 +172,12 @@ links, confirm parsed fields and inclusion/exclusion look right; the stored
   from the detail page's `<address>` (populating `address_block` +
   `address_block_key`, which lets Elite join cross-site dedup). Tokko/Pixel cards
   are complete, so they never detail-fetch.
-- **Onboarding ladder** (`add_site` + `watcher/onboarding/`): to support a new
-  site, climb the cheapest robust rung that yields the minimal fields, stopping
-  early: (1) structured data (REST/JSON-LD/sitemap), (2) platform preset,
+- **Onboarding ladder** (`add_site` / `add_sites_batch` + `watcher/onboarding/`):
+  to support a new site, climb the cheapest robust rung that yields the minimal
+  fields, stopping early: (1) structured data (REST/JSON-LD/sitemap),
+  (2) platform preset — RealHomes, Houzez, and Mapaprop are all reusable across
+  multiple agencies (`watcher/platforms/presets.py`); one-off custom sites get
+  a hand-authored per-host spec instead (`watcher/platforms/site_specs.py`),
   (3) wrapper induction from one example (`onboarding/induction.py`, no LLM),
   (3b) automatic config synthesis with no example (`onboarding/synth.py`): finds
   the listing cards and fields on the catalog page and validates the spec by

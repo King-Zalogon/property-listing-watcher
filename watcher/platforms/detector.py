@@ -12,6 +12,8 @@ def detect_platform(html):
         return Platform.REALHOMES
     if "xintelapi.com.ar" in low:
         return Platform.XINTEL
+    if "themes/houzez" in low:
+        return Platform.HOUZEZ
     if 'name="generator" content="wordpress' in low:
         return Platform.WORDPRESS
     return Platform.OTHER

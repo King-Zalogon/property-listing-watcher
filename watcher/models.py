@@ -13,6 +13,7 @@ class Platform(models.TextChoices):
     TOKKO = "tokko", "Tokko Broker"
     PIXEL = "pixel", "Pixel Inmobiliario"
     REALHOMES = "realhomes", "WordPress + RealHomes"
+    HOUZEZ = "houzez", "WordPress + Houzez"
     WORDPRESS = "wordpress", "WordPress (real estate)"
     XINTEL = "xintel", "Xintel"
     OTHER = "other", "Other / custom"
