@@ -20,13 +20,19 @@ def site(db):
     return Site.objects.create(name="Hakim", base_url="https://x", platform=Platform.TOKKO)
 
 
-def test_matches_page_renders_empty(client, db):
+def test_matches_page_requires_login(client, db):
     resp = client.get("/")
+    assert resp.status_code == 302
+    assert resp.url.startswith("/admin/login/")
+
+
+def test_matches_page_renders_empty(admin_client, db):
+    resp = admin_client.get("/")
     assert resp.status_code == 200
     assert b"No matching listings" in resp.content
 
 
-def test_matches_page_lists_a_match(client, site):
+def test_matches_page_lists_a_match(admin_client, site):
     SearchCriteria.objects.create(
         name="vu", neighborhoods=["Villa Urquiza"], operation_type=Operation.SALE,
         price_currency=Currency.USD, price_min=Decimal("45000"),
@@ -41,14 +47,14 @@ def test_matches_page_lists_a_match(client, site):
         listing=listing, native_price=Decimal("60000"),
         native_currency=Currency.USD, total_m2=Decimal("47"),
     )
-    resp = client.get("/")
+    resp = admin_client.get("/")
     assert resp.status_code == 200
     assert b"<table>" in resp.content
     assert b"Calle Falsa 123" in resp.content
     assert b"https://x/p/9-depto" in resp.content  # working source link
 
 
-def test_matches_page_shows_cost_per_m2_column(client, site):
+def test_matches_page_shows_cost_per_m2_column(admin_client, site):
     SearchCriteria.objects.create(
         name="vu", neighborhoods=["Villa Urquiza"], operation_type=Operation.SALE,
         price_currency=Currency.USD, price_min=Decimal("45000"),
@@ -63,15 +69,15 @@ def test_matches_page_shows_cost_per_m2_column(client, site):
         listing=listing, native_price=Decimal("65000"),
         native_currency=Currency.USD, total_m2=Decimal("48.87"), surface_kind="total",
     )
-    resp = client.get("/")
+    resp = admin_client.get("/")
     assert b"Cost/m\xc2\xb2" in resp.content  # column header
     assert b"USD 1330/m\xc2\xb2" in resp.content  # 65000 / 48.87 ~= 1330
     assert b'<span class="kind">total</span>' in resp.content
 
 
-def test_paused_site_shows_banner(client, site):
+def test_paused_site_shows_banner(admin_client, site):
     SiteHealth.objects.create(site=site, paused=True, parse_anomaly=True, note="layout changed")
-    resp = client.get("/")
+    resp = admin_client.get("/")
     assert b"paused (parse anomaly)" in resp.content
     assert b"layout changed" in resp.content
 

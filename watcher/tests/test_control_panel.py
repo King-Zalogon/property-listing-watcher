@@ -39,13 +39,11 @@ def _form_data(**over):
 # --- auth ---
 
 def test_control_pages_require_login(client, criteria):
-    for url in ("/criteria/", "/duplicates/", "/sites/", "/settings/"):
+    # Prompt #10 Part C: the matches page now requires login too (previously
+    # public) -- included alongside the other control-panel pages.
+    for url in ("/", "/criteria/", "/duplicates/", "/sites/", "/settings/"):
         resp = client.get(url)
         assert resp.status_code == 302 and "/admin/login/" in resp["Location"], url
-
-
-def test_matches_page_is_public(client, db):
-    assert client.get("/").status_code == 200
 
 
 # --- criteria (D2) ---

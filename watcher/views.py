@@ -20,6 +20,7 @@ from .models import (
 from .services.matching import all_matches
 
 
+@login_required
 def matches_view(request):
     matches = all_matches()
     paused_sites = SiteHealth.objects.filter(paused=True).select_related("site")
