@@ -11,6 +11,7 @@ from collections import Counter
 from django.core.management.base import BaseCommand
 
 from watcher.models import Currency, Listing, ListingStatus, Operation, SearchCriteria
+from watcher.normalize import compute_cost_per_m2
 from watcher.services.matching import exclusion_reason
 
 
@@ -81,15 +82,20 @@ class Command(BaseCommand):
             else:
                 tally[reason] += 1
 
-        matches.sort(key=lambda m: (m[1].usd_price is None, m[1].usd_price or 0))
+        matches.sort(key=lambda m: (
+            compute_cost_per_m2(m[1].usd_price, m[1].match_m2) is None,
+            compute_cost_per_m2(m[1].usd_price, m[1].match_m2) or 0,
+        ))
         self.stdout.write(self.style.SUCCESS(f"\n{len(matches)} match(es):"))
         for listing, obs in matches:
             price = f"USD {obs.usd_price:.0f}" if obs.usd_price is not None else "—"
             approx = " (approx.)" if obs.converted else ""
             m2 = f"{obs.match_m2 or '—'} {obs.surface_kind}"
+            cost_per_m2 = compute_cost_per_m2(obs.usd_price, obs.match_m2)
+            cost = (f"USD {cost_per_m2:.0f}/m² {obs.surface_kind}" if cost_per_m2 is not None else "—")
             flag = " [RESERVED]" if listing.status == ListingStatus.RESERVED else ""
             self.stdout.write(
-                f"  {listing.operation_type}{flag} | {price}{approx} | {listing.property_type} | "
+                f"  {listing.operation_type}{flag} | {price}{approx} | {cost} | {listing.property_type} | "
                 f"{listing.neighborhood} | {listing.address_block or '(no address)'} | "
                 f"{m2} | rooms={obs.rooms} | {listing.site.name} | by {listing.source_agency}\n"
                 f"      {listing.canonical_url}"

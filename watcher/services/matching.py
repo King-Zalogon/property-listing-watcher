@@ -7,6 +7,7 @@ floor is honored via ``price_min`` (kickstart §5).
 from dataclasses import dataclass
 
 from ..models import Currency, Listing, ListingStatus, SearchCriteria
+from ..normalize import compute_cost_per_m2
 from .changes import detect_price_change
 
 
@@ -16,6 +17,7 @@ class Match:
     observation: object
     usd_price: object
     converted: bool  # True -> show "price converted (approx.)"
+    cost_per_m2: object = None     # derived at render time (Prompt #10b)
     is_new: bool = False           # first observation -> new since last run
     price_change: object = None    # PriceChange or None (UI-only delta)
     status: str = ""               # active / reserved (reserved is labeled)
@@ -93,13 +95,23 @@ def matches_for(criteria):
                     observation=obs,
                     usd_price=obs.usd_price,
                     converted=bool(obs.converted),
+                    # Derived at render time from the current observation, not
+                    # the stored field -- always reflects usd_price/match_m2
+                    # as shown, regardless of whether cost_per_m2 was backfilled.
+                    cost_per_m2=compute_cost_per_m2(obs.usd_price, obs.match_m2),
                     is_new=listing.observations.count() == 1,
                     price_change=detect_price_change(listing),
                     status=listing.status,
                 )
             )
-    results.sort(key=lambda m: (m.usd_price is None, m.usd_price or 0))
+    _sort_by_cost_per_m2(results)
     return results
+
+
+def _sort_by_cost_per_m2(matches):
+    # Lowest cost/m² first (best value first); null cost/m² sorts last, not
+    # first -- stable sort so ties keep their prior relative order.
+    matches.sort(key=lambda m: (m.cost_per_m2 is None, m.cost_per_m2 or 0))
 
 
 def all_matches():
@@ -111,4 +123,7 @@ def all_matches():
             if m.listing.id not in seen:
                 seen.add(m.listing.id)
                 out.append(m)
+    # Re-sort after merging: matches_for's per-criteria order doesn't hold
+    # once multiple enabled criteria are interleaved.
+    _sort_by_cost_per_m2(out)
     return out
