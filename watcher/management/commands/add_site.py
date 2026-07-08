@@ -1,9 +1,15 @@
 """Onboard a new site: detect platform, propose a SiteConfig, dry-run it live
-(zero DB writes) so the user can validate parsing, then optionally persist the
-Site + SiteConfig **disabled** for review.
+(zero DB writes) so the user can validate parsing, then either persist the
+Site + SiteConfig **disabled** for manual review, or (if a clean run passes
+every auto-approve gate) persist it already **enabled**.
 
-    python manage.py add_site https://elitepropiedades.com.ar/        # dry-run
-    python manage.py add_site https://elitepropiedades.com.ar/ --save # persist (disabled)
+    python manage.py add_site https://elitepropiedades.com.ar/                 # dry-run
+    python manage.py add_site https://elitepropiedades.com.ar/ --save          # persist (disabled)
+    python manage.py add_site https://elitepropiedades.com.ar/ --auto-approve  # persist+enable if gates pass
+
+--auto-approve only ever skips the manual "review then enable" step. It never
+bypasses robots.txt (SiteClient enforces it on every request regardless of
+flags) or the rate limiter, and it never touches an already-existing Site.
 """
 import re
 
@@ -17,16 +23,32 @@ from watcher.platforms.pixel import PixelAdapter
 from watcher.platforms.presets import preset_for
 from watcher.platforms.tokko import TokkoAdapter
 
+# Fields (besides a real price) counted for auto-approve gate 4's "at least
+# 3 other populated minimal fields" fallback, when the price is null/Consultar.
+_OTHER_MINIMAL_FIELDS = (
+    "property_type", "neighborhood", "address_block", "covered_m2", "total_m2", "rooms",
+)
+
 
 class Command(BaseCommand):
-    help = "Detect a site's platform, dry-run a proposed config, optionally persist it disabled."
+    help = "Detect a site's platform, dry-run a proposed config, optionally persist it (disabled, or enabled if --auto-approve gates pass)."
 
     def add_arguments(self, parser):
         parser.add_argument("base_url")
         parser.add_argument("--name", help="Site name (defaults to the host).")
         parser.add_argument("--save", action="store_true", help="Persist Site+SiteConfig (disabled).")
+        parser.add_argument(
+            "--auto-approve", action="store_true",
+            help="Persist Site+SiteConfig and enable immediately, but only if the dry-run "
+                 "passes every quality gate (known platform, complete enumeration, >=1 "
+                 "listing, at least one listing with real minimal fields). Writes nothing "
+                 "on gate failure.",
+        )
 
     def handle(self, *args, **options):
+        if options["save"] and options["auto_approve"]:
+            raise CommandError("Use either --save or --auto-approve, not both.")
+
         base_url = options["base_url"].rstrip("/")
         if Site.objects.filter(base_url__in=(base_url, base_url + "/")).exists():
             raise CommandError(f"A site with base_url {base_url} already exists.")
@@ -55,10 +77,18 @@ class Command(BaseCommand):
             result = adapter.crawl()
             self._print_dry_run(result)
 
-            if options["save"]:
-                self._persist(site, spec, platform, used_user_id)
+            if options["auto_approve"]:
+                self._handle_auto_approve(site, spec, platform, used_user_id, result)
+            elif options["save"]:
+                self._persist(site, spec, used_user_id, enabled=False)
+                self.stdout.write(self.style.SUCCESS(
+                    f"\nSaved '{site.name}' DISABLED. Review in admin, then set enabled=True to crawl."
+                ))
             else:
-                self.stdout.write("\nDry-run only (no DB writes). Re-run with --save to persist (disabled).")
+                self.stdout.write(
+                    "\nDry-run only (no DB writes). Re-run with --save to persist (disabled), "
+                    "or --auto-approve to persist+enable if the quality gates pass."
+                )
         finally:
             fetcher.close()
 
@@ -108,8 +138,59 @@ class Command(BaseCommand):
         if result.note:
             self.stdout.write(f"  note: {result.note}")
 
-    def _persist(self, site, spec, platform, used_user_id):
-        site.enabled = False  # new sites stay disabled until reviewed
+    # --- --auto-approve ------------------------------------------------------
+
+    def _handle_auto_approve(self, site, spec, platform, used_user_id, result):
+        failures = self._gate_failures(platform, result)
+        if failures:
+            self.stdout.write(self.style.ERROR("\nAuto-approve gates failed (nothing written):"))
+            for reason in failures:
+                self.stdout.write(f"  - {reason}")
+            return
+        self._persist(site, spec, used_user_id, enabled=True)
+        self.stdout.write(self.style.SUCCESS(
+            f"\nAuto-approved and enabled: {site.name} — {len(result.listings)} listings, platform={platform}"
+        ))
+
+    def _gate_failures(self, platform, result):
+        """Return every failing gate's reason; empty list == all gates pass."""
+        failures = []
+        if platform == Platform.OTHER:
+            failures.append(
+                "gate 1 (known platform): platform is 'other' -- unknown platforms always "
+                "require manual review, never auto-enabled"
+            )
+        if not result.complete:
+            failures.append(
+                "gate 2 (complete enumeration): crawl did not reach the complete-enumeration "
+                f"signal (note: {result.note or 'none'})"
+            )
+        if len(result.listings) < 1:
+            failures.append("gate 3 (listing count): zero listings parsed")
+        elif not any(self._listing_has_real_minimal_fields(pl) for pl in result.listings):
+            failures.append(
+                "gate 4 (real minimal fields): no parsed listing has a non-null "
+                "publication_id + canonical_url plus either a real price or >=3 other "
+                "populated minimal fields"
+            )
+        return failures
+
+    @staticmethod
+    def _listing_has_real_minimal_fields(pl):
+        if not pl.publication_id or not pl.canonical_url:
+            return False
+        if pl.native_price is not None:
+            return True
+        # Consultar/null price is acceptable if the parser is clearly working
+        # otherwise -- at least 3 other minimal fields must be populated.
+        populated = sum(
+            1 for name in _OTHER_MINIMAL_FIELDS
+            if getattr(pl, name, None) not in (None, "")
+        )
+        return populated >= 3
+
+    def _persist(self, site, spec, used_user_id, enabled):
+        site.enabled = enabled
         if used_user_id:
             site.site_config = {"user_id": used_user_id}
         site.save()
@@ -121,6 +202,3 @@ class Command(BaseCommand):
                 selector_origin=SiteConfig.Origin.PRESET,
                 spec=spec,
             )
-        self.stdout.write(self.style.SUCCESS(
-            f"\nSaved '{site.name}' DISABLED. Review in admin, then set enabled=True to crawl."
-        ))
