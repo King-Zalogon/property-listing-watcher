@@ -48,6 +48,27 @@ def test_matches_page_lists_a_match(client, site):
     assert b"https://x/p/9-depto" in resp.content  # working source link
 
 
+def test_matches_page_shows_cost_per_m2_column(client, site):
+    SearchCriteria.objects.create(
+        name="vu", neighborhoods=["Villa Urquiza"], operation_type=Operation.SALE,
+        price_currency=Currency.USD, price_min=Decimal("45000"),
+        price_max=Decimal("80000"), m2_min=Decimal("35"),
+    )
+    listing = Listing.objects.create(
+        site=site, publication_id="9", canonical_url="https://x/p/9-depto",
+        operation_type=Operation.SALE, property_type="Departamento",
+        neighborhood="Villa Urquiza", address_block="Calle Falsa 123",
+    )
+    Observation.objects.create(
+        listing=listing, native_price=Decimal("65000"),
+        native_currency=Currency.USD, total_m2=Decimal("48.87"), surface_kind="total",
+    )
+    resp = client.get("/")
+    assert b"Cost/m\xc2\xb2" in resp.content  # column header
+    assert b"USD 1330/m\xc2\xb2" in resp.content  # 65000 / 48.87 ~= 1330
+    assert b'<span class="kind">total</span>' in resp.content
+
+
 def test_paused_site_shows_banner(client, site):
     SiteHealth.objects.create(site=site, paused=True, parse_anomaly=True, note="layout changed")
     resp = client.get("/")
