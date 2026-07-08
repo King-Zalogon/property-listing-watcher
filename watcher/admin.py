@@ -26,6 +26,7 @@ class ObservationInline(admin.TabularInline):
         "surface_kind",
         "rooms",
         "usd_equivalent",
+        "cost_per_m2",
         "converted",
     )
     fields = readonly_fields
@@ -71,6 +72,7 @@ class ObservationAdmin(admin.ModelAdmin):
         "covered_m2",
         "total_m2",
         "surface_kind",
+        "cost_per_m2",
         "rooms",
         "converted",
     )

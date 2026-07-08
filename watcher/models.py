@@ -165,6 +165,15 @@ class Observation(models.Model):
     )
     rooms = models.PositiveIntegerField(null=True, blank=True)
 
+    # USD per m² of whichever surface match_m2 reflects (Prompt #10b). Stored
+    # at ingest time so historical trends can be queried without recomputing;
+    # the matches view derives its own copy at render time regardless (see
+    # normalize.compute_cost_per_m2 -- the single source of truth for the
+    # formula). Null whenever usd_price or match_m2 is missing/non-positive.
+    cost_per_m2 = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+
     # Derived fields (ARS listings only): convert-and-flag.
     usd_equivalent = models.DecimalField(
         max_digits=14, decimal_places=2, null=True, blank=True

@@ -70,6 +70,20 @@ def parse_m2(text):
         return None
 
 
+def compute_cost_per_m2(usd_price, m2):
+    """(usd_price, m2) -> Decimal|None: USD per m² of whichever surface ``m2``
+    represents (Prompt #10b). Null if either input is missing or non-positive
+    -- never divide by zero, never store a nonsense (negative/zero-denominator)
+    value. Rounded to 2 decimal places so the stored field and the render-time
+    derivation always agree.
+    """
+    if usd_price is None or m2 is None:
+        return None
+    if usd_price <= 0 or m2 <= 0:
+        return None
+    return (usd_price / m2).quantize(Decimal("0.01"))
+
+
 def parse_rooms(text):
     """Pure integer -> int, else None (expensas '$ 60.000' / 'Este' yield None)."""
     if not text:
