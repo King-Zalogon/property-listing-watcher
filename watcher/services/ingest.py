@@ -16,7 +16,7 @@ from ..models import (
     Platform,
     SiteHealth,
 )
-from ..normalize import address_block_key
+from ..normalize import address_block_key, compute_cost_per_m2
 from ..platforms.generic import GenericConfigAdapter
 from ..platforms.pixel import PixelAdapter
 from ..platforms.tokko import TokkoAdapter
@@ -128,6 +128,12 @@ def _create_observation(listing, pl, fx):
         obs.fx_rate_source = fx.source
         obs.fx_rate_date = fx.as_of
         obs.converted = True
+
+    # cost_per_m2 (Prompt #10b): usd_equivalent for ARS-converted listings,
+    # native price if already USD; divided by whichever surface match_m2
+    # reflects. usd_price/match_m2 are pure properties of the fields set
+    # above, so this needs no extra DB round-trip.
+    obs.cost_per_m2 = compute_cost_per_m2(obs.usd_price, obs.match_m2)
     obs.save()
 
     listing.latest_price = pl.native_price
