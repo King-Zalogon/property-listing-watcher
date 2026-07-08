@@ -186,7 +186,11 @@ class Observation(models.Model):
     converted = models.BooleanField(default=False)
 
     class Meta:
-        ordering = ["-scraped_at"]
+        # "-id" is a tie-breaker: two Observation.objects.create() calls in
+        # quick succession (e.g. back-to-back in a test) can land on an
+        # identical scraped_at timestamp, making "newest first" ambiguous
+        # without a secondary key -- Prompt #10 Part B.
+        ordering = ["-scraped_at", "-id"]
         indexes = [models.Index(fields=["listing", "-scraped_at"])]
 
     def __str__(self):
