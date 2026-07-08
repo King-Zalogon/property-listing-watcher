@@ -3,11 +3,16 @@
 A task-by-task guide for daily use. For the design overview and architecture, see
 `README.md`. Every command below has been verified against the current code.
 
-The tool runs in a **conda environment named `property-watcher`**. In any terminal,
-activate it first:
+The tool runs in a **conda environment named `property-watcher`**, installed via
+**Miniconda at `C:\Users\Gin\miniconda3`** (not Anaconda — the bat files and this
+manual both point at that exact path; if you ever move this project to a
+different machine or Windows username, every path below needs updating, in
+`start_watcher.bat`, `scheduled_run.bat`, and `setup.bat`).
+
+In any terminal, activate it first:
 
 ```powershell
-conda activate property-watcher
+C:\Users\Gin\miniconda3\condabin\conda.bat activate property-watcher
 ```
 
 If you use the double-click launcher (below), you don't need a terminal at all for
@@ -17,24 +22,31 @@ everyday use.
 
 ## 1. First-time setup (once)
 
-1. Open **Anaconda Prompt** in the project folder and create the environment:
+**Run `setup.bat`** (double-click it in the project folder). It creates the
+`property-watcher` conda environment, installs dependencies, runs migrations, and
+prompts you to create your admin login — all in one step. Safe to re-run later
+(it skips env creation if it already exists).
+
+Equivalent manual steps, if you'd rather run them yourself:
+
+1. Create the environment:
    ```powershell
-   conda create -n property-watcher python=3.11 -y
-   conda activate property-watcher
-   pip install -r requirements.txt
+   C:\Users\Gin\miniconda3\condabin\conda.bat create -n property-watcher python=3.11 -y
+   C:\Users\Gin\miniconda3\envs\property-watcher\python.exe -m pip install -r requirements.txt
    ```
 2. Create the database and load the starting site/criteria:
    ```powershell
    python manage.py migrate
    python manage.py seed_data        # Hakim + Mandia + the v1 Villa Urquiza criteria
    ```
-3. **Create your login (required for the admin and the in-app control panel):**
+3. **Create your login (required for the admin and the in-app control panel,
+   including the Matches page):**
    ```powershell
    python manage.py createsuperuser
    ```
    Choose your own username/password. Without this you cannot reach `/admin/` or
-   the Criteria/Duplicates/Sites/Settings pages. To change it later:
-   `python manage.py changepassword <username>`.
+   any control-panel page. To change it later: `python manage.py changepassword
+   <username>`.
 4. *(Optional)* Set up email alerts: copy `.env.example` to `.env` and fill in a
    **Gmail App Password** (see section 7). `.env` is never committed.
 
@@ -55,13 +67,15 @@ listing. Badges: **NEW** (first seen last run), **RESERVED** (held but shown),
 
 **Control panel & theme:** the top nav has **Matches · Criteria · Duplicates ·
 Sites · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
-default; your choice is remembered). Matches is public; the other panel pages ask
-you to log in (the superuser from setup) the first time. The UI is responsive —
-it works from your phone on the same network too.
+default; your choice is remembered). Every page, including Matches, asks you to
+log in (the superuser from setup) the first time. The UI is responsive — it
+works from your phone on the same network too.
 
-**Run a scrape manually** (normally the scheduler does this — see section 8):
+**Run a scrape manually:** click **Run now** next to a site (or **Run all** at
+the top) on the **Sites** page — no terminal needed. See section 3a. Or from a
+terminal (normally the scheduler does this — see section 8):
 ```powershell
-conda activate property-watcher
+C:\Users\Gin\miniconda3\condabin\conda.bat activate property-watcher
 python manage.py run_watch
 #   --site Hakim     only one site (name substring)
 #   --no-fx          skip the ARS->USD rate fetch
@@ -102,6 +116,22 @@ You'll see "safe to close this tab". Or just close the launcher console window.
 > output tells you what's missing. That's the onboarding "ladder" — most
 > Argentine agency sites are Tokko, Pixel, or WordPress/RealHomes and work
 > automatically.
+
+### 3a. Running a scrape from the Sites page (no terminal needed)
+
+Open the **Sites** page (top nav). Each row has a **Run now** button (crawls just
+that site); there's also a **Run all** button at the top (crawls every enabled
+site). Click one and wait a few seconds — the button's request blocks until the
+crawl finishes, then the page reloads with a summary flash message, e.g.
+"Hakim: 70 listings checked, 0 new, 0 price changes".
+
+- If a run takes longer than 90 seconds it's stopped and reported as timed out
+  (check `python manage.py status` or the DB directly if that happens).
+- If a run is already in progress, both buttons show "A run is already in
+  progress" instead of starting a second one on top of it.
+- **This is for on-demand manual checks only.** Automatic periodic runs still
+  happen via `scheduled_run.bat` + Windows Task Scheduler (section 8) — the
+  buttons don't replace that, they're just a convenience for checking right now.
 
 ---
 
