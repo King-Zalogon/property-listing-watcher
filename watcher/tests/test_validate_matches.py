@@ -50,6 +50,14 @@ def test_default_excludes_over_cap(world):
     assert "price_cap: 1" in text
 
 
+def test_output_includes_cost_per_m2(world):
+    out = StringIO()
+    call_command("validate_matches", stdout=out)
+    text = out.getvalue()
+    # "in" listing: USD 60000 / 50 m2 = 1200.00/m2 total
+    assert "USD 1200/m² total" in text
+
+
 def test_no_max_price_surfaces_over_cap(world):
     out = StringIO()
     call_command("validate_matches", "--neighborhood", "Villa Urquiza", "--no-max-price", stdout=out)

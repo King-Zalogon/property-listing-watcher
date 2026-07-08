@@ -1,10 +1,13 @@
 """End-to-end ingest with a fake client: create, observe, price change, delist gate."""
+from datetime import date
 from decimal import Decimal
 
 import pytest
 
-from watcher.models import Listing, ListingStatus, Observation, Platform, Site
-from watcher.services.ingest import ingest_site
+from watcher.models import Currency, Listing, ListingStatus, Observation, Operation, Platform, Site
+from watcher.platforms.base import ParsedListing
+from watcher.services.currency import FxRate
+from watcher.services.ingest import _create_observation, ingest_site
 
 from .conftest import BASE_URL, FakeClient, FakeResponse, fixture
 
@@ -93,3 +96,57 @@ def test_breakage_pauses_site_and_writes_nothing(site):
     site.health.refresh_from_db()
     assert site.health.paused is True
     assert site.health.parse_anomaly is True
+
+
+# --- Prompt #10b: cost_per_m2 stored at ingest time --------------------------
+
+def _pl(pid, **overrides):
+    fields = dict(
+        publication_id=pid, canonical_url=f"https://x/{pid}",
+        operation_type=Operation.SALE, property_type="Departamento",
+        neighborhood="Villa Urquiza", address_block="Giribone 2300",
+        native_price=Decimal("65000"), native_currency=Currency.USD,
+        covered_m2=None, total_m2=Decimal("48.87"), rooms=2,
+    )
+    fields.update(overrides)
+    return ParsedListing(**fields)
+
+
+def _listing(site, pid):
+    return Listing.objects.create(
+        site=site, publication_id=pid, canonical_url=f"https://x/{pid}",
+        operation_type=Operation.SALE, property_type="Departamento",
+        neighborhood="Villa Urquiza",
+    )
+
+
+def test_cost_per_m2_stored_for_usd_listing(site):
+    listing = _listing(site, "u1")
+    obs = _create_observation(listing, _pl("u1"), fx=None)
+    # 65000 / 48.87 ~= 1330.06
+    assert obs.cost_per_m2 == Decimal("1330.06")
+
+
+def test_cost_per_m2_stored_for_ars_converted_listing(site):
+    listing = _listing(site, "a1")
+    pl = _pl("a1", native_price=Decimal("78000000"), native_currency=Currency.ARS)
+    fx = FxRate(rate=Decimal("1200"), source="dolarapi/blue", as_of=date.today())
+    obs = _create_observation(listing, pl, fx=fx)
+    assert obs.converted is True
+    # usd_equivalent = 78,000,000 / 1200 = 65000 -> same cost/m2 as the USD case
+    assert obs.usd_equivalent == Decimal("65000.00")
+    assert obs.cost_per_m2 == Decimal("1330.06")
+
+
+def test_cost_per_m2_null_when_price_missing(site):
+    listing = _listing(site, "n1")
+    pl = _pl("n1", native_price=None)
+    obs = _create_observation(listing, pl, fx=None)
+    assert obs.cost_per_m2 is None
+
+
+def test_cost_per_m2_null_when_m2_zero_no_zero_division(site):
+    listing = _listing(site, "z1")
+    pl = _pl("z1", total_m2=Decimal("0"))
+    obs = _create_observation(listing, pl, fx=None)  # must not raise
+    assert obs.cost_per_m2 is None

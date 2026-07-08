@@ -89,6 +89,34 @@ def test_wrong_neighborhood_excluded(site, criteria):
     assert matches_for(criteria) == []
 
 
+def test_cost_per_m2_lowest_first_nulls_last(site, criteria):
+    # criteria has no m2_max/rooms constraints beyond the fixture's, so a
+    # listing with total_m2=None still matches (m2_min check only applies to
+    # match_m2 when set) -- exercising the "null cost/m2 sorts last" rule.
+    cheaper = _listing(site, pid="cheap")   # USD 46000 / 46 m2 ~= 1000/m2
+    Observation.objects.create(
+        listing=cheaper, native_price=Decimal("46000"),
+        native_currency=Currency.USD, total_m2=Decimal("46"),
+    )
+    pricier = _listing(site, pid="pricier")  # USD 80000 / 40 m2 = 2000/m2
+    Observation.objects.create(
+        listing=pricier, native_price=Decimal("80000"),
+        native_currency=Currency.USD, total_m2=Decimal("40"),
+    )
+    no_m2 = _listing(site, pid="no-m2")  # matches (m2_min only enforced if set)
+    Observation.objects.create(
+        listing=no_m2, native_price=Decimal("50000"), native_currency=Currency.USD,
+    )
+    criteria.m2_min = None  # let the null-m2 listing through to test the sort
+
+    matches = matches_for(criteria)
+    ids = [m.listing.publication_id for m in matches]
+    assert ids == ["cheap", "pricier", "no-m2"]
+    assert matches[0].cost_per_m2 == Decimal("1000.00")
+    assert matches[1].cost_per_m2 == Decimal("2000.00")
+    assert matches[2].cost_per_m2 is None
+
+
 def test_ars_converted_value_matches_and_is_flagged(site, criteria):
     listing = _listing(site, pid="6")
     # Native ARS, converted to USD 60k -> within range; flagged approximate.
