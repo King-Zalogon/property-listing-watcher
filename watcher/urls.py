@@ -9,6 +9,7 @@ urlpatterns = [
     path("criteria/", views.criteria_view, name="criteria"),
     path("duplicates/", views.duplicates_view, name="duplicates"),
     path("sites/", views.sites_view, name="sites"),
+    path("sites/run/", views.run_site_view, name="run_site"),
     path("settings/", views.settings_view, name="settings"),
     path("shutdown/", views.shutdown_view, name="shutdown"),
 ]

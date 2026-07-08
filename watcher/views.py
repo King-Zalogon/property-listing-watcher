@@ -17,6 +17,7 @@ from .models import (
     Site,
     SiteHealth,
 )
+from .services.manual_run import is_running, run_now
 from .services.matching import all_matches
 
 
@@ -105,7 +106,32 @@ def sites_view(request):
             "reserved": site.listings.filter(status=ListingStatus.RESERVED).count(),
             "delisted": site.listings.filter(status=ListingStatus.DELISTED).count(),
         })
-    return render(request, "watcher/sites.html", {"active": "sites", "rows": rows})
+    return render(request, "watcher/sites.html", {"active": "sites", "rows": rows, "run_in_progress": is_running()})
+
+
+@login_required
+def run_site_view(request):
+    """"Run now" (one site) / "Run all" (all enabled sites) from the Sites
+    page -- a synchronous subprocess call to run_watch (Prompt #11 Part C).
+    Manual, on-demand only; scheduled_run.bat + Task Scheduler remain the
+    automatic path."""
+    if request.method != "POST":
+        return redirect("watcher:sites")
+
+    site_id = request.POST.get("site_id")
+    if site_id:
+        site = get_object_or_404(Site, pk=site_id)
+        label = site.name
+        result = run_now(site_name=site.name)
+    else:
+        label = "All sites"
+        result = run_now(site_name=None)
+
+    if result.ok:
+        messages.success(request, f"{label} — {result.message}")
+    else:
+        messages.error(request, f"{label} — {result.message}")
+    return redirect("watcher:sites")
 
 
 _NOTIFIER_LABELS = {
