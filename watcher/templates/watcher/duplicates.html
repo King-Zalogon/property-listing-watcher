@@ -7,12 +7,12 @@
   {% if pairs %}
     {% for p in pairs %}
       <div class="card">
-        <div class="muted" style="font-size:.82rem;margin-bottom:.5rem;">
+        <div class="muted flag-meta">
           Flag #{{ p.flag.pk }} — {{ p.flag.match_reason }}
         </div>
         <div class="row2">
           {% for side in p.sides %}
-            <div style="flex:1;min-width:240px;border:1px solid var(--border);border-radius:8px;padding:.6rem .75rem;">
+            <div class="compare-panel">
               <strong>{{ side.listing.property_type }}</strong> · {{ side.listing.neighborhood }}<br>
               <span class="muted">{{ side.listing.address_block|default:"(no address)" }}</span><br>
               {{ side.price }} · {{ side.m2 }}<br>
@@ -21,7 +21,7 @@
             </div>
           {% endfor %}
         </div>
-        <form method="post" style="margin-top:.75rem;">
+        <form method="post" class="form-block-space">
           {% csrf_token %}
           <input type="hidden" name="flag_id" value="{{ p.flag.pk }}">
           <button class="btn btn-ok" name="decision" value="confirm"
