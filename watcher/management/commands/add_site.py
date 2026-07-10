@@ -22,6 +22,10 @@ from watcher.platforms.generic import GenericConfigAdapter
 from watcher.platforms.pixel import PixelAdapter
 from watcher.platforms.presets import preset_for
 from watcher.platforms.tokko import TokkoAdapter
+from watcher.platforms.xintel import XintelAdapter
+
+_XINTEL_INM_RE = re.compile(r"""['"]inm['"]\s*:\s*['"]([A-Za-z0-9]+)['"]""")
+_XINTEL_APIKEY_RE = re.compile(r"""['"]apiK['"]\s*:\s*['"]([A-Za-z0-9]+)['"]""")
 
 # Fields (besides a real price) counted for auto-approve gate 4's "at least
 # 3 other populated minimal fields" fallback, when the price is null/Consultar.
@@ -69,7 +73,7 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f"platform={platform}"))
 
             spec = preset_for(platform)
-            adapter, used_user_id = self._build_adapter(site, client, platform, spec, resp.text)
+            adapter, site_config_override = self._build_adapter(site, client, platform, spec, resp.text)
             if adapter is None:
                 self._report_unsupported(platform, resp.text)
                 return
@@ -78,9 +82,9 @@ class Command(BaseCommand):
             self._print_dry_run(result)
 
             if options["auto_approve"]:
-                self._handle_auto_approve(site, spec, platform, used_user_id, result)
+                self._handle_auto_approve(site, spec, platform, site_config_override, result)
             elif options["save"]:
-                self._persist(site, spec, used_user_id, enabled=False)
+                self._persist(site, spec, site_config_override, enabled=False)
                 self.stdout.write(self.style.SUCCESS(
                     f"\nSaved '{site.name}' DISABLED. Review in admin, then set enabled=True to crawl."
                 ))
@@ -93,19 +97,27 @@ class Command(BaseCommand):
             fetcher.close()
 
     def _build_adapter(self, site, client, platform, spec, html):
-        used_user_id = None
+        site_config_override = None
         if spec is not None:
-            return GenericConfigAdapter(site, client, spec=spec), used_user_id
+            return GenericConfigAdapter(site, client, spec=spec), site_config_override
         if platform == Platform.TOKKO:
-            return TokkoAdapter(site, client), used_user_id
+            return TokkoAdapter(site, client), site_config_override
         if platform == Platform.PIXEL:
             m = re.search(r"user_id=(\d+)", html)
             if not m:
-                return None, used_user_id
-            used_user_id = m.group(1)
-            site.site_config = {"user_id": used_user_id}
-            return PixelAdapter(site, client), used_user_id
-        return None, used_user_id
+                return None, site_config_override
+            site_config_override = {"user_id": m.group(1)}
+            site.site_config = site_config_override
+            return PixelAdapter(site, client), site_config_override
+        if platform == Platform.XINTEL:
+            inm_m = _XINTEL_INM_RE.search(html)
+            key_m = _XINTEL_APIKEY_RE.search(html)
+            if not inm_m or not key_m:
+                return None, site_config_override
+            site_config_override = {"inm": inm_m.group(1), "apiK": key_m.group(1)}
+            site.site_config = site_config_override
+            return XintelAdapter(site, client), site_config_override
+        return None, site_config_override
 
     def _report_unsupported(self, platform, html):
         has_jsonld = "application/ld+json" in html
@@ -140,14 +152,14 @@ class Command(BaseCommand):
 
     # --- --auto-approve ------------------------------------------------------
 
-    def _handle_auto_approve(self, site, spec, platform, used_user_id, result):
+    def _handle_auto_approve(self, site, spec, platform, site_config_override, result):
         failures = self._gate_failures(platform, result)
         if failures:
             self.stdout.write(self.style.ERROR("\nAuto-approve gates failed (nothing written):"))
             for reason in failures:
                 self.stdout.write(f"  - {reason}")
             return
-        self._persist(site, spec, used_user_id, enabled=True)
+        self._persist(site, spec, site_config_override, enabled=True)
         self.stdout.write(self.style.SUCCESS(
             f"\nAuto-approved and enabled: {site.name} — {len(result.listings)} listings, platform={platform}"
         ))
@@ -189,10 +201,10 @@ class Command(BaseCommand):
         )
         return populated >= 3
 
-    def _persist(self, site, spec, used_user_id, enabled):
+    def _persist(self, site, spec, site_config_override, enabled):
         site.enabled = enabled
-        if used_user_id:
-            site.site_config = {"user_id": used_user_id}
+        if site_config_override:
+            site.site_config = site_config_override
         site.save()
         SiteHealth.objects.get_or_create(site=site)
         if spec is not None:
