@@ -19,10 +19,10 @@
       <thead>
         <tr>
           <th>Status</th><th>Type</th><th>Neighborhood</th><th>Address</th>
-          <th>Price (USD)</th>
-          <th><span class="help" title="USD price divided by the m² figure shown in the next column. Sorted lowest-first by default (best value first); listings with no cost/m² sort last.">Cost/m²</span></th>
-          <th><span class="help" title="Floor area. 'total' = total built area; 'covered' = covered area; 'land' = lot size. The kind is shown because sites expose different bases.">m²</span></th>
-          <th>Rooms</th><th>Site</th>
+          <th class="num">Price (USD)</th>
+          <th class="num"><span class="help" title="USD price divided by the m² figure shown in the next column. Sorted lowest-first by default (best value first); listings with no cost/m² sort last.">Cost/m²</span></th>
+          <th class="num"><span class="help" title="Floor area. 'total' = total built area; 'covered' = covered area; 'land' = lot size. The kind is shown because sites expose different bases.">m²</span></th>
+          <th class="num">Rooms</th><th>Site</th>
           <th><span class="help" title="The agency actually publishing the listing. On shared-listing networks this can differ from the site it was found on.">Listed by</span></th>
           <th>Source</th>
         </tr>
@@ -42,22 +42,22 @@
             <td>{{ m.listing.property_type }}</td>
             <td>{{ m.listing.neighborhood }}</td>
             <td>{{ m.listing.address_block|default:"—" }}</td>
-            <td>
+            <td class="num">
               {% if m.usd_price %}USD {{ m.usd_price|floatformat:0 }}{% else %}—{% endif %}
               {% if m.converted %}<div class="approx help" title="This listing is priced in ARS; the USD figure is converted at the blue/MEP rate and is approximate. Verify on the source.">price converted (approx.)</div>{% endif %}
             </td>
-            <td>
+            <td class="num">
               {% if m.cost_per_m2 %}USD {{ m.cost_per_m2|floatformat:0 }}/m²
                 <span class="kind">{{ m.observation.surface_kind }}</span>
               {% else %}—{% endif %}
               {% if m.cost_per_m2 and m.converted %}<div class="approx help" title="Derived from the ARS-converted (approximate) USD price.">approx.</div>{% endif %}
             </td>
-            <td>
+            <td class="num">
               {% if m.observation.match_m2 %}{{ m.observation.match_m2|floatformat:"-2" }}
                 <span class="kind">{{ m.observation.surface_kind }}</span>
               {% else %}—{% endif %}
             </td>
-            <td>{% if m.observation.rooms %}{{ m.observation.rooms }}{% else %}—{% endif %}</td>
+            <td class="num">{% if m.observation.rooms %}{{ m.observation.rooms }}{% else %}—{% endif %}</td>
             <td>{{ m.listing.site.name }}</td>
             <td>{{ m.listing.source_agency }}</td>
             <td><a href="{{ m.listing.canonical_url }}" target="_blank" rel="noopener">View ↗</a></td>
