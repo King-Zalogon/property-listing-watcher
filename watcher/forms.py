@@ -33,6 +33,16 @@ class SearchCriteriaForm(forms.Form):
     rooms_min = forms.IntegerField(required=False, min_value=0, label="Rooms min")
     rooms_max = forms.IntegerField(required=False, min_value=0, label="Rooms max")
 
+    # Cross-field (min <= max) errors land on these three; wire aria-describedby
+    # to the error container the template always renders next to each field
+    # (Section 6.1). Django 5+ sets aria-invalid on bound fields automatically.
+    _ERROR_LINKED_FIELDS = ("price_max", "m2_max", "rooms_max")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name in self._ERROR_LINKED_FIELDS:
+            self.fields[name].widget.attrs["aria-describedby"] = f"id_{name}_error"
+
     # fields displayed/handled as comma-separated lists
     LIST_FIELDS = ("neighborhoods", "property_types")
     # (label, attr) pairs in display order, for the change summary

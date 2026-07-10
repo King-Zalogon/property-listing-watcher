@@ -11,9 +11,9 @@
     <div class="banner bad">A run is already in progress — please wait for it to finish before starting another.</div>
   {% endif %}
 
-  <form method="post" action="{% url 'watcher:run_site' %}" class="inline-form" style="margin-bottom:1rem;">
+  <form method="post" action="{% url 'watcher:run_site' %}" class="inline-form form-block-space">
     {% csrf_token %}
-    <button class="btn btn-ok" type="submit" title="Run every enabled site now" {% if run_in_progress %}disabled{% endif %}>Run all</button>
+    <button class="btn btn-primary" type="submit" title="Run every enabled site now" {% if run_in_progress %}disabled{% endif %}>▶ Run all</button>
   </form>
 
   <div class="table-wrap">
@@ -23,7 +23,7 @@
           <th>Site</th><th>Platform</th><th>Enabled</th>
           <th><span class="help" title="Paused after a parse anomaly: the page loaded but no listings could be read.">Paused</span></th>
           <th>Last run</th><th>Last success</th>
-          <th>Active</th><th>Reserved</th><th>Delisted</th><th></th><th></th>
+          <th class="num">Active</th><th class="num">Reserved</th><th class="num">Delisted</th><th></th><th></th>
         </tr>
       </thead>
       <tbody>
@@ -35,7 +35,7 @@
             <td>{% if r.health.paused %}<span class="badge badge-up">paused</span>{% else %}—{% endif %}</td>
             <td class="muted">{{ r.health.last_run_at|default:"never" }}</td>
             <td class="muted">{{ r.health.last_success_at|default:"never" }}</td>
-            <td>{{ r.active }}</td><td>{{ r.reserved }}</td><td>{{ r.delisted }}</td>
+            <td class="num">{{ r.active }}</td><td class="num">{{ r.reserved }}</td><td class="num">{{ r.delisted }}</td>
             <td>
               <form method="post" class="inline-form">
                 {% csrf_token %}
@@ -59,7 +59,7 @@
       </tbody>
     </table>
   </div>
-  <p class="sub" style="margin-top:1rem;">
+  <p class="sub mt-space-4">
     Add a new site from a terminal: <code>python manage.py add_site &lt;url&gt; --save</code>,
     then enable it here. (In-app add-site is on the roadmap.)
   </p>

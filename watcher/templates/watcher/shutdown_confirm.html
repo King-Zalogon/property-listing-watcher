@@ -11,9 +11,9 @@
     If you started it manually with <code>runserver</code>, stop it in that terminal instead.
   </div>
 
-  <form method="post" action="{% url 'watcher:shutdown' %}" style="margin-top:1rem;">
+  <form method="post" action="{% url 'watcher:shutdown' %}" class="mt-space-4">
     {% csrf_token %}
     <button type="submit" class="btn btn-danger">Yes, shut down the server</button>
-    <a href="{% url 'watcher:matches' %}" class="btn" style="margin-left:0.5rem;">Cancel</a>
+    <a href="{% url 'watcher:matches' %}" class="btn ml-space-2">Cancel</a>
   </form>
 {% endblock %}
