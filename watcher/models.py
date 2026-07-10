@@ -14,6 +14,7 @@ class Platform(models.TextChoices):
     PIXEL = "pixel", "Pixel Inmobiliario"
     REALHOMES = "realhomes", "WordPress + RealHomes"
     WORDPRESS = "wordpress", "WordPress (real estate)"
+    XINTEL = "xintel", "Xintel"
     OTHER = "other", "Other / custom"
 
 
