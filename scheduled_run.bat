@@ -6,13 +6,14 @@ REM ===================================================================
 setlocal
 cd /d "%~dp0"
 
-REM Confirmed Miniconda install path for this machine. If you ever move
-REM this project to a different machine or Windows username, update this
-REM path (and re-point the Task Scheduler trigger if the folder moved too).
-set "PYEXE=C:\Users\Gin\miniconda3\envs\property-watcher\python.exe"
+REM Auto-detects this machine's Miniconda/Anaconda install (see
+REM _env_locate.bat -- edit its MINICONDA_BASE_OVERRIDE line if
+REM auto-detection ever fails on a given machine). If the project folder
+REM moves, re-point the Task Scheduler trigger at the new location too.
+call "%~dp0_env_locate.bat"
 
 if not exist "%PYEXE%" (
-  echo [%date% %time%] property-watcher env not found at %PYEXE% -- run setup.bat once >> run_watch.log
+  echo [%date% %time%] property-watcher env not found ^(PYEXE=%PYEXE%^) -- run setup.bat once >> run_watch.log
   exit /b 1
 )
 
