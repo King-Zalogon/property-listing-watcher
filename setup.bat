@@ -9,13 +9,12 @@ REM ===================================================================
 setlocal
 cd /d "%~dp0"
 
-set "CONDABAT=C:\Users\Gin\miniconda3\condabin\conda.bat"
-set "PYEXE=C:\Users\Gin\miniconda3\envs\property-watcher\python.exe"
-
-if not exist "%CONDABAT%" (
-  echo [!] Could not find conda at %CONDABAT%
-  echo     If Miniconda is installed somewhere else on this machine, edit
-  echo     this file's CONDABAT line to match.
+call "%~dp0_env_locate.bat"
+if errorlevel 1 (
+  echo [!] Could not auto-detect a Miniconda/Anaconda install on this machine.
+  echo     Edit the MINICONDA_BASE_OVERRIDE line near the top of _env_locate.bat
+  echo     to point at your install's base directory ^(the folder containing
+  echo     condabin\conda.bat^), then re-run this script.
   pause
   exit /b 1
 )
