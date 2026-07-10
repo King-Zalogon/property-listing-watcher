@@ -20,6 +20,7 @@ from ..normalize import address_block_key, compute_cost_per_m2
 from ..platforms.generic import GenericConfigAdapter
 from ..platforms.pixel import PixelAdapter
 from ..platforms.tokko import TokkoAdapter
+from ..platforms.xintel import XintelAdapter
 from .changes import apply_delisting, detect_price_change
 
 
@@ -44,6 +45,8 @@ def build_adapter(site, client):
         return TokkoAdapter(site, client)
     if site.platform == Platform.PIXEL:
         return PixelAdapter(site, client)
+    if site.platform == Platform.XINTEL:
+        return XintelAdapter(site, client)
     # Everything else (realhomes / wordpress / other) is config-driven, provided
     # a reviewed SiteConfig exists for the site.
     if getattr(site, "config", None) is not None:
