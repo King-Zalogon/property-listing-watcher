@@ -3,11 +3,17 @@
 A task-by-task guide for daily use. For the design overview and architecture, see
 `README.md`. Every command below has been verified against the current code.
 
-The tool runs in a **conda environment named `property-watcher`**, installed via
-**Miniconda at `C:\Users\Gin\miniconda3`** (not Anaconda — the bat files and this
-manual both point at that exact path; if you ever move this project to a
-different machine or Windows username, every path below needs updating, in
-`start_watcher.bat`, `scheduled_run.bat`, and `setup.bat`).
+The tool runs in a **conda environment named `property-watcher`**. On this
+machine that's Miniconda at `C:\Users\Gin\miniconda3`, but the `.bat` files
+**auto-detect** the conda install on whichever machine they run on (see
+`_env_locate.bat`) — you shouldn't normally need to edit a path by hand. If
+you're setting up a **second machine** (e.g. a laptop), skip to
+**["Setting up a new machine"](#10-setting-up-a-new-machine)** below instead of
+following section 1 verbatim — it covers the parts that differ (cloning, a
+fresh `.env`, and the single-active-scheduler rule). This project runs on
+**native Windows on each machine, not WSL2** — see
+`docs/MULTI_DEVICE_WORKFLOW.md` §2's project-specific override note if you're
+coordinating work across machines with Claude.
 
 In any terminal, activate it first:
 
@@ -220,6 +226,21 @@ python manage.py heartbeat        # honors PW_HEARTBEAT; add --force to send reg
 
 ## 8. Automatic scraping (Windows Task Scheduler)
 
+> **If you run this on more than one machine (desktop + laptop): only ONE
+> machine should have this Task Scheduler job active at a time.** Each
+> machine has its own independent `db.sqlite3` (git-ignored, never synced) —
+> they are separate databases, not a shared one. If both machines' schedulers
+> are enabled simultaneously, `run_watch` fires from both at overlapping
+> times: it hits the same sites redundantly (wasting rate-limit budget for no
+> benefit, since SQLite doesn't support concurrent writers from different
+> machines safely even if the DB file were ever shared — which it should not
+> be). Pick one machine as "the scheduled one"; the other is for development,
+> or for a manually-triggered **Run now** (Sites page, section 3a) — that's
+> safe from either machine since it's an on-demand, human-initiated action,
+> not a standing schedule. Making matches visible across both machines (e.g. a
+> shared DB backend) is a future architecture question, not something this
+> project does today.
+
 So scrapes run on their own a few times a day:
 
 1. Open **Task Scheduler → Create Task**.
@@ -281,3 +302,58 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
   python manage.py prune_observations --dry-run   # preview
   python manage.py prune_observations             # apply
   ```
+
+---
+
+## 10. Setting up a new machine
+
+This project runs on **native Windows on each machine** (not WSL2 — see the
+note at the top of this manual and `docs/MULTI_DEVICE_WORKFLOW.md` §2). Each
+machine gets its own local clone, its own named conda environment, and its
+own local `db.sqlite3` — nothing is shared or synced automatically.
+
+1. **Clone the repo:**
+   ```powershell
+   git clone https://github.com/King-Zalogon/property-listing-watcher.git
+   ```
+2. **Run `setup.bat`** (double-click it in the cloned folder). It auto-detects
+   your Miniconda/Anaconda install (checks `%USERPROFILE%\miniconda3`,
+   `%USERPROFILE%\anaconda3`, a couple of other common locations, then falls
+   back to `conda info --base` if `conda` is on PATH), creates the
+   `property-watcher` conda environment, installs dependencies from
+   `requirements.txt`, runs migrations, and prompts you to create an admin
+   login.
+3. **Copy `.env.example` to `.env`** and fill in your own values (SMTP
+   credentials if you want email alerts, etc.). `.env` is **not** committed —
+   it's per-machine and must be created fresh on every machine; there is
+   nothing to copy from the other machine.
+4. **Adjust the conda path only if auto-detection failed.** Setup will tell
+   you plainly if it couldn't find a conda install — in that case, open
+   `_env_locate.bat` in the project root and set the
+   `MINICONDA_BASE_OVERRIDE` line (near the top of the file) to your
+   install's base directory, e.g.:
+   ```bat
+   set "MINICONDA_BASE_OVERRIDE=D:\tools\miniconda3"
+   ```
+   That's the **only** line that should ever need a manual edit — every other
+   path in the `.bat` files is already relative to the project folder
+   (`cd /d "%~dp0"`) and needs no changes regardless of where you clone the
+   repo or what your Windows username is.
+5. **Verify:**
+   ```powershell
+   python manage.py status
+   python manage.py run_watch
+   ```
+   `status` should show your sites (seeded by `setup.bat`'s migrate step, or
+   already present if you inherited a populated DB some other way);
+   `run_watch` should complete without errors and report a listing count.
+6. **Task Scheduler — read this before enabling it:** set up
+   `scheduled_run.bat` under Windows Task Scheduler (section 8) **only if this
+   is meant to be the scheduled machine**. Per section 8's warning: only ONE
+   machine should ever have the schedule active. If the other machine already
+   has it running, use this one for development and manual **Run now** checks
+   only (Sites page, section 3a) — don't also enable the schedule here.
+
+That's the whole list — there's no `environment.yml` to keep in sync and no
+shared `$PROJECTS_DIR`; `requirements.txt` plus the auto-detecting `.bat`
+files are the entire portability story for this project.

@@ -9,7 +9,10 @@ Mandia Propiedades (Pixel) and cross-site duplicate detection. **Milestone 3**
 adds custom-site support via a config-driven generic adapter, proven on Elite
 Propiedades (WordPress + RealHomes). See `property-watcher-kickstart.md` for the
 full design, guardrails, and roadmap. UI/UX/accessibility/performance work
-follows `docs/WEB_APP_DESIGN_STANDARDS.md`.
+follows `docs/WEB_APP_DESIGN_STANDARDS.md`. Working across more than one
+machine (desktop + laptop)? See `docs/MULTI_DEVICE_WORKFLOW.md` and
+`MANUAL.md`'s ["Setting up a new machine"](MANUAL.md#10-setting-up-a-new-machine)
+section — this project runs on native Windows on each machine, not WSL2.
 
 ## Guardrails (always on)
 
