@@ -139,6 +139,25 @@ crawl finishes, then the page reloads with a summary flash message, e.g.
   happen via `scheduled_run.bat` + Windows Task Scheduler (section 8) — the
   buttons don't replace that, they're just a convenience for checking right now.
 
+### 3b. The shared candidate list (`sync_agencies`)
+
+A separate **public** repo (`crumpled_paper_thrower`) holds a plain list of
+agency homepage URLs you've noted — `agencies.txt`, nothing else (no scraped
+data, no evaluation). It's just a roster so "have we seen this agency?" is
+answerable from any conversation.
+
+```powershell
+python manage.py sync_agencies              # list new URLs (in the public list, not yet in your DB)
+                                            #   and dry-run each (platform, count) — writes nothing
+python manage.py sync_agencies --auto-approve   # + add/enable ones that pass the add_site quality gates
+python manage.py sync_agencies --push-new       # propose your DB-only sites back to the public list (opens a PR)
+```
+
+Without `--auto-approve` it only *shows* candidates for you to review — you still
+choose which to `add_site --save`. The public list's bar is low ("is an agency
+homepage"), so expect some entries to be unusable; that's why nothing is
+auto-added by default.
+
 ---
 
 ## 4. Editing your search criteria
