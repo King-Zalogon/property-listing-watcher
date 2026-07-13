@@ -87,6 +87,25 @@ def test_no_new_candidates_reports_nothing(seeded, monkeypatch):
     assert called == []  # add_site never invoked
 
 
+def test_network_failure_on_one_candidate_does_not_abort_the_batch(seeded, monkeypatch):
+    # A DNS failure / connection error surfaces from call_command as a raw
+    # exception, not a CommandError -- confirm the loop catches it and still
+    # reaches the remaining candidates instead of crashing the whole run.
+    _patch_fetch(monkeypatch, {"https://broken.com.ar", "https://new2.com.ar"})
+    calls = []
+
+    def fake_call_command(name, *a, **k):
+        calls.append((name, a))
+        if a and a[0] == "https://broken.com.ar":
+            raise ConnectionError("[Errno 11001] getaddrinfo failed")
+
+    monkeypatch.setattr(f"{MODULE}.call_command", fake_call_command)
+    call_command("sync_agencies", "--list-url", "http://x", "--delay", "0")
+
+    invoked = sorted(a[0] for (name, a) in calls if name == "add_site")
+    assert invoked == ["https://broken.com.ar", "https://new2.com.ar"]
+
+
 def test_auto_approve_passes_flag_to_add_site(seeded, monkeypatch):
     _patch_fetch(monkeypatch, {"https://new1.com.ar"})
     calls = []
