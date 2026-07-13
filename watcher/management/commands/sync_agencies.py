@@ -76,7 +76,9 @@ class Command(BaseCommand):
             try:
                 # Reuse add_site verbatim: dry-run (default) or gated auto-approve.
                 call_command("add_site", *args, stdout=self.stdout, stderr=self.stderr)
-            except CommandError as exc:
+            except Exception as exc:
+                # A single bad candidate (DNS failure, timeout, TLS error, etc.)
+                # must not take down the rest of the batch -- report and move on.
                 self.stdout.write(self.style.ERROR(f"  skipped: {exc}"))
 
         if not opts["auto_approve"]:
