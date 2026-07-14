@@ -5,6 +5,7 @@ duplicate detection, and prints a run summary.
 """
 from django.core.management.base import BaseCommand
 
+from watcher.fetch.fetcher import build_fetcher
 from watcher.models import Site, SiteHealth
 from watcher.services.alerts import run_alerts
 from watcher.services.currency import fetch_fx_rate
@@ -43,21 +44,30 @@ class Command(BaseCommand):
             sites = sites.filter(name__icontains=options["site"])
 
         reports = []
-        for site in sites:
-            health = SiteHealth.objects.filter(site=site).first()
-            if health and health.paused and not options["force_paused"]:
-                self.stdout.write(
-                    self.style.WARNING(f"[{site.name}] paused (anomaly) — skipping. Use --force-paused.")
-                )
-                continue
-            try:
-                report = self._run_one(site, fx)
-            except Exception as exc:  # crash -> capture for an operational alert, keep going
-                report = RunReport(site=site)
-                report.error = f"{type(exc).__name__}: {exc}"
-                self.stdout.write(self.style.ERROR(f"[{site.name}] RUN FAILED: {report.error}"))
-            if report is not None:
-                reports.append(report)
+        # ONE fetcher for the whole run: its >=5s throttle then spans every
+        # request across ALL sites, not just within one site's pagination. This
+        # keeps requests to a shared third-party backend (e.g. Xintel's
+        # xintelapi.com.ar, used by multiple agencies) >=5s apart at the
+        # boundary between two agencies too — the hard cross-agency rule.
+        fetcher = build_fetcher()
+        try:
+            for site in sites:
+                health = SiteHealth.objects.filter(site=site).first()
+                if health and health.paused and not options["force_paused"]:
+                    self.stdout.write(
+                        self.style.WARNING(f"[{site.name}] paused (anomaly) — skipping. Use --force-paused.")
+                    )
+                    continue
+                try:
+                    report = self._run_one(site, fx, fetcher)
+                except Exception as exc:  # crash -> capture for an operational alert, keep going
+                    report = RunReport(site=site)
+                    report.error = f"{type(exc).__name__}: {exc}"
+                    self.stdout.write(self.style.ERROR(f"[{site.name}] RUN FAILED: {report.error}"))
+                if report is not None:
+                    reports.append(report)
+        finally:
+            fetcher.close()
 
         created = find_duplicate_candidates()
         if created:
@@ -71,8 +81,8 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING(f"health alerts sent: {ops}") if ops
                               else "health alerts: no change")
 
-    def _run_one(self, site, fx):
-        report = ingest_site(site, fx=fx)
+    def _run_one(self, site, fx, fetcher):
+        report = ingest_site(site, fx=fx, fetcher=fetcher)
         if report.anomaly:
             self.stdout.write(
                 self.style.ERROR(f"[{site.name}] PARSE ANOMALY — site paused. {report.note}")
