@@ -132,6 +132,33 @@ def test_run_watch_skips_disabled_site(admin_client, db):
     assert Observation.objects.count() == 0
 
 
+def test_run_watch_shares_one_fetcher_across_sites(db, monkeypatch):
+    # One fetcher must span the whole run so its >=5s throttle applies across
+    # sites (the hard cross-agency rule for the shared xintelapi.com.ar host).
+    from watcher.management.commands import run_watch as rw
+    from watcher.services.ingest import RunReport
+
+    Site.objects.create(name="A", base_url="https://a", platform=Platform.TOKKO, enabled=True)
+    Site.objects.create(name="B", base_url="https://b", platform=Platform.PIXEL, enabled=True)
+
+    class FakeFetcher:
+        closed = False
+        def close(self):
+            self.closed = True
+
+    the_fetcher = FakeFetcher()
+    monkeypatch.setattr(rw, "build_fetcher", lambda: the_fetcher)
+    seen = []
+    monkeypatch.setattr(rw, "ingest_site",
+                        lambda site, fx=None, fetcher=None, client=None: seen.append(fetcher) or RunReport(site=site))
+
+    call_command("run_watch", "--no-fx", "--no-alerts")
+
+    assert len(seen) == 2
+    assert seen[0] is the_fetcher and seen[1] is the_fetcher  # same instance both sites
+    assert the_fetcher.closed is True                          # closed once at the end
+
+
 # --- settings (D5) ---
 
 def test_settings_readonly_hides_secret(admin_client, db, settings):
