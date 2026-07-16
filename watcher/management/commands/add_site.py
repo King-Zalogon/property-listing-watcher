@@ -34,6 +34,15 @@ _OTHER_MINIMAL_FIELDS = (
 )
 
 
+def _host_variants(base_url):
+    """Both host forms of a base URL (apex + www), with and without a slash."""
+    if "://www." in base_url:
+        other = base_url.replace("://www.", "://", 1)
+    else:
+        other = base_url.replace("://", "://www.", 1)
+    return [base_url, base_url + "/", other, other + "/"]
+
+
 class Command(BaseCommand):
     help = "Detect a site's platform, dry-run a proposed config, optionally persist it (disabled, or enabled if --auto-approve gates pass)."
 
@@ -54,7 +63,9 @@ class Command(BaseCommand):
             raise CommandError("Use either --save or --auto-approve, not both.")
 
         base_url = options["base_url"].rstrip("/")
-        if Site.objects.filter(base_url__in=(base_url, base_url + "/")).exists():
+        # Match either host form: the public roster normalizes `www.` away, so a
+        # site stored under its www host must still count as already-known.
+        if Site.objects.filter(base_url__in=_host_variants(base_url)).exists():
             raise CommandError(f"A site with base_url {base_url} already exists.")
 
         host = re.sub(r"^https?://(www\.)?", "", base_url).split("/")[0]
@@ -64,8 +75,7 @@ class Command(BaseCommand):
         try:
             # Transient (unsaved) Site -> robots respected, but no DB writes.
             site = Site(name=name, base_url=base_url, platform=Platform.OTHER)
-            client = SiteClient(fetcher, site)
-            resp = client.get(base_url)
+            resp, base_url, client = self._get_homepage(fetcher, site, base_url)
             if resp.status_code != 200:
                 raise CommandError(f"Homepage returned HTTP {resp.status_code}")
             platform = detect_platform(resp.text)
@@ -95,6 +105,29 @@ class Command(BaseCommand):
                 )
         finally:
             fetcher.close()
+
+    def _get_homepage(self, fetcher, site, base_url):
+        """Fetch the homepage, retrying once on the `www.` host.
+
+        The public roster normalizes URLs by stripping `www.` (stable matching),
+        but plenty of agencies' TLS certs / DNS only cover the www host -- the
+        apex then fails (SSL hostname mismatch / NXDOMAIN) even though the site
+        is perfectly reachable. Retry once with www before giving up, and adopt
+        whichever host actually answers as the site's base_url.
+        """
+        client = SiteClient(fetcher, site)
+        try:
+            return client.get(base_url), base_url, client
+        except Exception as exc:
+            if "://www." in base_url:
+                raise
+            alt = base_url.replace("://", "://www.", 1)
+            self.stdout.write(self.style.WARNING(
+                f"{base_url} unreachable ({type(exc).__name__}); retrying {alt}"
+            ))
+            site.base_url = alt
+            client = SiteClient(fetcher, site)  # robots.txt for the www host
+            return client.get(alt), alt, client
 
     def _build_adapter(self, site, client, platform, spec, html):
         site_config_override = None
