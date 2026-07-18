@@ -6,9 +6,26 @@ floor is honored via ``price_min`` (kickstart §5).
 """
 from dataclasses import dataclass
 
+from django.utils import timezone
+
 from ..models import Currency, Listing, ListingStatus, SearchCriteria
 from ..normalize import compute_cost_per_m2
 from .changes import detect_price_change
+
+
+def days_ago_label(first_seen, now=None):
+    """Human "X days ago" for a first_seen datetime (Prompt #20).
+
+    Computed at render time — no stored age field. Clock skew (a first_seen in
+    the future) reads as "today" rather than a negative count.
+    """
+    now = now or timezone.now()
+    days = (now - first_seen).days
+    if days <= 0:
+        return "today"
+    if days == 1:
+        return "1 day ago"
+    return f"{days} days ago"
 
 
 @dataclass
@@ -21,6 +38,9 @@ class Match:
     is_new: bool = False           # first observation -> new since last run
     price_change: object = None    # PriceChange or None (UI-only delta)
     status: str = ""               # active / reserved (reserved is labeled)
+    first_seen: object = None      # listing.first_seen (Prompt #20)
+    days_ago: str = ""             # "today" / "1 day ago" / "N days ago"
+    seen: bool = False             # user has reviewed this listing (Prompt #20)
 
 
 def exclusion_reason(criteria, listing, obs):
@@ -102,6 +122,9 @@ def matches_for(criteria):
                     is_new=listing.observations.count() == 1,
                     price_change=detect_price_change(listing),
                     status=listing.status,
+                    first_seen=listing.first_seen,
+                    days_ago=days_ago_label(listing.first_seen),
+                    seen=listing.seen,
                 )
             )
     _sort_by_cost_per_m2(results)

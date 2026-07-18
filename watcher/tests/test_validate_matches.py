@@ -71,3 +71,23 @@ def test_read_only_does_not_change_stored_criteria(world):
     stored = SearchCriteria.objects.get(pk=world.pk)
     assert stored.price_max == 80000  # unchanged
     assert stored.price_min == 45000
+
+
+def test_output_includes_first_seen_and_days(world):
+    out = StringIO()
+    call_command("validate_matches", stdout=out)
+    text = out.getvalue()
+    # first_seen defaults to now for freshly-created listings -> "today".
+    assert "first seen" in text
+    assert "(today)" in text
+
+
+def test_seen_marker_reflects_state(world):
+    unseen = StringIO()
+    call_command("validate_matches", stdout=unseen)
+    assert "[ ]" in unseen.getvalue()          # default: not seen
+
+    Listing.objects.filter(publication_id="in").update(seen=True)
+    seen = StringIO()
+    call_command("validate_matches", stdout=seen)
+    assert "[seen]" in seen.getvalue()         # marker flips
