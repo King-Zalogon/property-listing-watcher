@@ -12,7 +12,7 @@ from django.core.management.base import BaseCommand
 
 from watcher.models import Currency, Listing, ListingStatus, Operation, SearchCriteria
 from watcher.normalize import compute_cost_per_m2
-from watcher.services.matching import exclusion_reason
+from watcher.services.matching import days_ago_label, exclusion_reason
 
 
 class Command(BaseCommand):
@@ -94,10 +94,12 @@ class Command(BaseCommand):
             cost_per_m2 = compute_cost_per_m2(obs.usd_price, obs.match_m2)
             cost = (f"USD {cost_per_m2:.0f}/m² {obs.surface_kind}" if cost_per_m2 is not None else "—")
             flag = " [RESERVED]" if listing.status == ListingStatus.RESERVED else ""
+            seen_mark = "[seen]" if listing.seen else "[ ]"
+            first_seen = f"{listing.first_seen:%Y-%m-%d} ({days_ago_label(listing.first_seen)})"
             self.stdout.write(
-                f"  {listing.operation_type}{flag} | {price}{approx} | {cost} | {listing.property_type} | "
+                f"  {seen_mark} {listing.operation_type}{flag} | {price}{approx} | {cost} | {listing.property_type} | "
                 f"{listing.neighborhood} | {listing.address_block or '(no address)'} | "
-                f"{m2} | rooms={obs.rooms} | {listing.site.name} | by {listing.source_agency}\n"
+                f"{m2} | rooms={obs.rooms} | first seen {first_seen} | {listing.site.name} | by {listing.source_agency}\n"
                 f"      {listing.canonical_url}"
             )
 

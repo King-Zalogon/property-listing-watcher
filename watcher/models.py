@@ -113,6 +113,10 @@ class Listing(models.Model):
         default=0, help_text="Consecutive successful runs this listing was missing; "
                              "delisted once it reaches the threshold (default 3)."
     )
+    # User-review flag (Prompt #20): the user has looked at this listing. Purely
+    # a UI convenience — auto-cleared when a genuine price change is detected
+    # (see services/ingest), since a re-priced listing is worth a fresh look.
+    seen = models.BooleanField(default=False)
 
     # Convenience cache of the latest observation's native price.
     latest_price = models.DecimalField(

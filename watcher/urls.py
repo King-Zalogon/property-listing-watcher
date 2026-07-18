@@ -6,6 +6,7 @@ app_name = "watcher"
 
 urlpatterns = [
     path("", views.matches_view, name="matches"),
+    path("matches/seen/", views.toggle_seen_view, name="toggle_seen"),
     path("criteria/", views.criteria_view, name="criteria"),
     path("duplicates/", views.duplicates_view, name="duplicates"),
     path("sites/", views.sites_view, name="sites"),
