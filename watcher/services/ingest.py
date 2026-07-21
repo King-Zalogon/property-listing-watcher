@@ -196,6 +196,12 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
             change = detect_price_change(listing)
             if change:
                 report.price_changes.append(change)
+                # A re-priced listing is worth a fresh look: clear the user's
+                # "seen" flag (Prompt #20). Only on a genuine detected price
+                # change, never on an unchanged re-scrape.
+                if listing.seen:
+                    listing.seen = False
+                    listing.save(update_fields=["seen"])
 
         report.seen = len(seen_ids)
 

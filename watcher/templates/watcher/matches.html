@@ -24,12 +24,14 @@
           <th class="num"><span class="help" title="Floor area. 'total' = total built area; 'covered' = covered area; 'land' = lot size. The kind is shown because sites expose different bases.">m²</span></th>
           <th class="num">Rooms</th><th>Site</th>
           <th><span class="help" title="The agency actually publishing the listing. On shared-listing networks this can differ from the site it was found on.">Listed by</span></th>
+          <th><span class="help" title="When this listing was first observed by the watcher, and how long ago.">First seen</span></th>
           <th>Source</th>
+          <th class="num"><span class="help" title="Tick once you've reviewed a listing. Seen rows are dimmed but stay in the list, in the same cost/m² order. Re-cleared automatically if the price later changes.">Seen</span></th>
         </tr>
       </thead>
       <tbody>
         {% for m in matches %}
-          <tr>
+          <tr{% if m.seen %} class="seen-row"{% endif %}>
             <td>
               {% if m.is_new %}<span class="badge badge-new" title="First seen on the most recent run">NEW</span>{% endif %}
               {% if m.status == "reserved" %}<span class="badge badge-reserved" title="Marked reserved by the agency. Reservations can fall through, so it's still shown.">RESERVED</span>{% endif %}
@@ -60,7 +62,18 @@
             <td class="num">{% if m.observation.rooms %}{{ m.observation.rooms }}{% else %}—{% endif %}</td>
             <td>{{ m.listing.site.name }}</td>
             <td>{{ m.listing.source_agency }}</td>
+            <td class="muted">{{ m.first_seen|date:"Y-m-d" }}<div class="kind">{{ m.days_ago }}</div></td>
             <td><a href="{{ m.listing.canonical_url }}" target="_blank" rel="noopener">View ↗</a></td>
+            <td class="num">
+              <form method="post" action="{% url 'watcher:toggle_seen' %}" class="inline-form">
+                {% csrf_token %}
+                <input type="hidden" name="listing_id" value="{{ m.listing.pk }}">
+                <input type="checkbox" name="seen" onchange="this.form.submit()"
+                       {% if m.seen %}checked{% endif %}
+                       aria-label="Mark {{ m.listing.property_type }} in {{ m.listing.neighborhood }} as seen"
+                       title="Mark as reviewed (persists immediately)">
+              </form>
+            </td>
           </tr>
         {% endfor %}
       </tbody>
