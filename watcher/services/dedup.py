@@ -7,6 +7,8 @@ DuplicateFlag for human review; nothing is auto-resolved (kickstart §3.8, §5).
 """
 from decimal import Decimal
 
+from django.utils import timezone
+
 from ..models import DuplicateFlag, Listing, ListingStatus
 
 M2_TOLERANCE = Decimal("2.0")
@@ -18,6 +20,17 @@ from ..normalize import address_block_key
 def _block_key(listing):
     # Prefer the stored canonical key; fall back to computing it (older rows).
     return listing.address_block_key or address_block_key(listing.address_block)
+
+
+def _is_degenerate_key(key):
+    """A key that carries no real street identity and must never anchor a match.
+
+    Empty, or containing no alphabetic character (e.g. a legacy '0' produced by
+    the pre-Prompt-#21 normalizer, which collapsed every date-named street to
+    that single value). Enforced independently of the normalizer so even a stale
+    stored key can't cause a false duplicate. Two unknowns are not sameness.
+    """
+    return not key or not any(c.isalpha() for c in key)
 
 
 def find_duplicate_candidates():
@@ -51,10 +64,11 @@ def find_duplicate_candidates():
 def _looks_same(a, b):
     if a.property_type.lower() != b.property_type.lower():
         return False
-    # Match on the canonical cross-platform address key; an empty key (e.g. a
-    # site that exposes no street address) can never anchor a duplicate.
+    # Match on the canonical cross-platform address key. A degenerate key on
+    # EITHER side (empty, or street-less like a legacy '0') can never anchor a
+    # duplicate -- decline to compare rather than guess (Prompt #21).
     key_a, key_b = _block_key(a), _block_key(b)
-    if not key_a or key_a != key_b:
+    if _is_degenerate_key(key_a) or _is_degenerate_key(key_b) or key_a != key_b:
         return False
     oa = a.observations.first()
     ob = b.observations.first()
@@ -71,6 +85,30 @@ def _looks_same(a, b):
     if oa.rooms is not None and ob.rooms is not None and oa.rooms != ob.rooms:
         return False
     return True
+
+
+def reject_stale_pending_flags():
+    """Auto-reject PENDING flags the current rule no longer considers duplicates.
+
+    A dedup pass only ever *creates* flags; a fixed key computation (Prompt #21)
+    doesn't retroactively remove flags a prior buggy rule raised. This resolves
+    those: any pending pair that `_looks_same` now rejects is marked REJECTED
+    (the same "Not a duplicate" outcome the user's own review would produce), so
+    understood-and-fixed false positives leave the review queue automatically.
+    Genuine still-matching pairs are left PENDING — human review is preserved.
+    Returns the list of rejected flags.
+    """
+    rejected = []
+    now = timezone.now()
+    for flag in (DuplicateFlag.objects
+                 .filter(status=DuplicateFlag.Status.PENDING)
+                 .select_related("listing_a", "listing_b")):
+        if not _looks_same(flag.listing_a, flag.listing_b):
+            flag.status = DuplicateFlag.Status.REJECTED
+            flag.user_decision_at = now
+            flag.save(update_fields=["status", "user_decision_at"])
+            rejected.append(flag)
+    return rejected
 
 
 def _reason(a, b):
