@@ -12,7 +12,10 @@ from watcher.models import (
     Platform,
     Site,
 )
-from watcher.services.dedup import find_duplicate_candidates
+from watcher.services.dedup import (
+    find_duplicate_candidates,
+    reject_stale_pending_flags,
+)
 
 
 @pytest.fixture
@@ -82,3 +85,89 @@ def test_same_site_pair_not_flagged(two_sites):
     _obs(_listing(hakim, "2"), price="80000", m2="47")
     find_duplicate_candidates()
     assert DuplicateFlag.objects.count() == 0
+
+
+# --- Prompt #21: false-positive regressions ---------------------------------
+
+def test_flag1_date_streets_do_not_match(two_sites):
+    # italsud "25 de Mayo al 700" (Retiro) vs tovado "11 de Septiembre 2800"
+    # (Núñez): both were keyed "0" by the old normalizer and matched on type +
+    # m²(43 vs 45, within tol) + rooms. Different streets -> no flag now.
+    italsud, tovado = two_sites
+    _obs(_listing(italsud, "1", addr="25 de Mayo al 700"), price="69500", m2="43", rooms=2)
+    _obs(_listing(tovado, "2", addr="11 de Septiembre 2800"), price="120000", m2="45", rooms=2)
+    find_duplicate_candidates()
+    assert DuplicateFlag.objects.count() == 0
+
+
+def test_flag2_streetnumber_vs_intersection_do_not_match(two_sites):
+    # pizzino "25 de Mayo al 700" (Retiro) vs tovado "3 de Febrero y Blanco
+    # Encalada" (Belgrano, intersection): both keyed "0" before; now the
+    # intersection is uncomparable ("") and the street-number key differs.
+    pizzino, tovado = two_sites
+    _obs(_listing(pizzino, "1", addr="25 de Mayo al 700"), price="79000", m2="50", rooms=2)
+    _obs(_listing(tovado, "2", addr="3 de Febrero y Blanco Encalada"), price="194000", m2="50", rooms=2)
+    find_duplicate_candidates()
+    assert DuplicateFlag.objects.count() == 0
+
+
+def test_different_intersections_never_flag(two_sites):
+    # Two genuinely different corners, same type/size -> both keys empty
+    # ("cannot compare") -> no flag (they must not collide with each other).
+    a, b = two_sites
+    _obs(_listing(a, "1", addr="3 de Febrero y Blanco Encalada"), price="150000", m2="50")
+    _obs(_listing(b, "2", addr="Cabildo y Juramento"), price="150000", m2="50")
+    find_duplicate_candidates()
+    assert DuplicateFlag.objects.count() == 0
+
+
+def test_degenerate_stored_key_never_matches(two_sites):
+    # Even if a stale legacy "0" key is persisted (pre-#21 rows not yet
+    # backfilled), the dedup guard must decline it on either side.
+    a, b = two_sites
+    la = _listing(a, "1", addr="25 de Mayo al 700"); _obs(la, price="80000", m2="47")
+    lb = _listing(b, "2", addr="11 de Septiembre 2800"); _obs(lb, price="80000", m2="47")
+    Listing.objects.filter(pk__in=[la.pk, lb.pk]).update(address_block_key="0")
+    find_duplicate_candidates()
+    assert DuplicateFlag.objects.count() == 0
+
+
+def test_genuine_duplicate_still_fires_after_fix(two_sites):
+    # Guard against over-correction: a real same-property cross-site pair with a
+    # normal street address must still flag.
+    a, b = two_sites
+    _obs(_listing(a, "1", addr="Av. San Martin 4978", agency="A"), price="80000", m2="47")
+    _obs(_listing(b, "2", addr="San Martín 4955", agency="B"), price="85000", m2="48")
+    created = find_duplicate_candidates()
+    assert len(created) == 1
+
+
+# --- Prompt #21 Part D: retiring stale bug-flags ----------------------------
+
+def test_reject_stale_pending_flags_resolves_false_positive(two_sites):
+    # A pending flag whose listings no longer look like duplicates (their keys
+    # were fixed) is auto-rejected; a genuine one is left pending for review.
+    a, b = two_sites
+    # Stale pair (date streets): create the flag directly, as the old buggy pass
+    # would have, then confirm the recheck rejects it.
+    sa = _listing(a, "1", addr="25 de Mayo al 700"); _obs(sa, price="69500", m2="43", rooms=2)
+    sb = _listing(b, "2", addr="11 de Septiembre 2800"); _obs(sb, price="120000", m2="45", rooms=2)
+    stale = DuplicateFlag.objects.create(
+        listing_a=sa, listing_b=sb, match_reason="legacy 0-key match",
+        status=DuplicateFlag.Status.PENDING,
+    )
+    # Genuine pair (same street) -> must remain pending.
+    ga = _listing(a, "3", addr="Av. San Martin 4978"); _obs(ga, price="80000", m2="47")
+    gb = _listing(b, "4", addr="San Martín 4955"); _obs(gb, price="85000", m2="48")
+    genuine = DuplicateFlag.objects.create(
+        listing_a=ga, listing_b=gb, match_reason="same block",
+        status=DuplicateFlag.Status.PENDING,
+    )
+
+    rejected = reject_stale_pending_flags()
+
+    assert [f.pk for f in rejected] == [stale.pk]
+    stale.refresh_from_db(); genuine.refresh_from_db()
+    assert stale.status == DuplicateFlag.Status.REJECTED
+    assert stale.user_decision_at is not None
+    assert genuine.status == DuplicateFlag.Status.PENDING
