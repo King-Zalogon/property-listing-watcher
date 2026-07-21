@@ -12,6 +12,7 @@ from django.utils import timezone
 from .forms import SearchCriteriaForm
 from .models import (
     DuplicateFlag,
+    Listing,
     ListingStatus,
     SearchCriteria,
     Site,
@@ -27,6 +28,22 @@ def matches_view(request):
     paused_sites = SiteHealth.objects.filter(paused=True).select_related("site")
     return render(request, "watcher/matches.html",
                   {"active": "matches", "matches": matches, "paused_sites": paused_sites})
+
+
+@login_required
+def toggle_seen_view(request):
+    """Persist a listing's "seen" flag from the Matches table (Prompt #20).
+
+    Form-per-row POST (this app has no JS framework): the checkbox auto-submits
+    on change, so the posted presence/absence of ``seen`` is the new state.
+    login_required + CSRF, consistent with the rest of the panel.
+    """
+    if request.method != "POST":
+        return redirect("watcher:matches")
+    listing = get_object_or_404(Listing, pk=request.POST.get("listing_id"))
+    listing.seen = bool(request.POST.get("seen"))
+    listing.save(update_fields=["seen"])
+    return redirect("watcher:matches")
 
 
 @login_required

@@ -133,6 +133,13 @@
          position:sticky; top:0; }
     tr:last-child td { border-bottom:none; }
     tbody tr:hover td { background:var(--bg-2); }
+    /* Reviewed ("seen") matches stay in place (cost/m² sort unchanged) but are
+       dimmed so the eye skips them (Prompt #20). The checkbox stays full-opacity
+       so it's easy to un-tick. */
+    tbody tr.seen-row td { opacity:.45; }
+    tbody tr.seen-row td:last-child { opacity:1; }
+    tbody tr.seen-row:hover td { opacity:.8; }
+    tbody tr.seen-row:hover td:last-child { opacity:1; }
     td.num,th.num { text-align:right; font-variant-numeric:tabular-nums; }
 
     /* ---- Badges / banners ---- */
