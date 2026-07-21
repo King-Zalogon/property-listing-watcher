@@ -132,30 +132,81 @@ _STREET_TYPE_TOKENS = {
     "cnel", "pte", "presidente",
 }
 
+# "Lamarca al 4900" -> the "al" only links street to number; never a name.
+_CONNECTOR_TOKENS = {"al"}
+
+# Intersection / corner references ("Calle A y Calle B", "A esq. B"). These name
+# no single house number, so they cannot be reduced to a comparable
+# street+block. Rather than guess (and collide with other corners), we decline
+# to key them — the same "cannot compare" stance the dedup surface-kind guard
+# takes (Prompt #21). A standalone "y"/"esq"/"esquina" token triggers this.
+_INTERSECTION_TOKENS = {"y", "esq", "esquina"}
+
+
+def _is_name_token(t):
+    """A real street-name word: alphabetic, and not a connector or street-type."""
+    return t.isalpha() and t not in _CONNECTOR_TOKENS and t not in _STREET_TYPE_TOKENS
+
 
 def address_block_key(raw):
     """Canonical cross-platform key for an address block.
 
     Accent-folds, drops a *known* leading street-type/honorific token and the
-    trailing 'al' connector, then keeps the street name + the first number
+    trailing 'al' connector, then keeps the street name + the **house number**
     rounded down to its 100 block, so 'Giribone 2397', 'Av. Giribone 2350' and
-    'AVENIDA GIRIBONE 2300' all collapse to 'giribone 2300'. Returns '' for an
-    empty address.
+    'AVENIDA GIRIBONE 2300' all collapse to 'giribone 2300'.
+
+    The house number is the first number that FOLLOWS a real street-name word —
+    not merely the first digit-run in the string. Argentine streets named after
+    dates begin with a number ('25 de Mayo al 700', '11 de Septiembre 2800'), so
+    the old "first digit" rule mistook the day for the house number, produced an
+    empty street, and rounded the day to block 0 — collapsing every date-named
+    street to a single degenerate key '0' that cross-matched all of them
+    (Prompt #21). Now the leading day stays part of the street and 700/2800 are
+    the numbers used.
+
+    Returns '' (a "cannot compare" sentinel, never matched by dedup) for an
+    empty address, an intersection/corner reference, or anything that reduces to
+    no real street name.
     """
     if not raw:
         return ""
     s = _fold_accents(raw).lower()
-    s = re.sub(r"[.,;]", " ", s)
-    m = re.search(r"\d+", s)
-    number = m.group(0) if m else ""
-    street = s[: m.start()] if m else s
-    tokens = street.split()
-    while tokens and tokens[-1] == "al":  # "Lamarca al 4900" -> "Lamarca"
-        tokens.pop()
-    while tokens and tokens[0] in _STREET_TYPE_TOKENS:  # only known leading tokens
-        tokens.pop(0)
-    street = " ".join(tokens)
+    # Drop a trailing cross-street / locality clause: everything from the first
+    # comma, "e/" (entre) or " entre " onward is secondary context, not the
+    # primary address ("9 de Julio 3900, E/ S. del Estero y Santa Fé").
+    s = re.split(r",|\be/|\bentre\b", s, maxsplit=1)[0]
+    s = re.sub(r"[.,;:º°#]", " ", s)
+    tokens = s.split()
+    if not tokens:
+        return ""
+    # Intersection: no single street number -> decline (empty key).
+    if any(t in _INTERSECTION_TOKENS for t in tokens):
+        return ""
+
+    # House number = first digit-run appearing AFTER a real street-name word.
+    number, house_idx = "", None
+    seen_name = False
+    for i, t in enumerate(tokens):
+        if t.isdigit():
+            if seen_name:
+                number, house_idx = t, i
+                break
+        elif _is_name_token(t):
+            seen_name = True
+
+    street_tokens = tokens[:house_idx] if house_idx is not None else tokens
+    while street_tokens and street_tokens[-1] in _CONNECTOR_TOKENS:  # trailing "al"
+        street_tokens.pop()
+    while street_tokens and street_tokens[0] in _STREET_TYPE_TOKENS:  # leading "av"/"calle"
+        street_tokens.pop(0)
+
+    # No real street name survived (number-only, connector-only, street-type
+    # only) -> degenerate. Two unknowns are not evidence of sameness.
+    if not any(_is_name_token(t) for t in street_tokens):
+        return ""
+    street = " ".join(street_tokens)
     if number:
         block = (int(number) // 100) * 100
-        return f"{street} {block}".strip()
-    return street.strip()
+        return f"{street} {block}"
+    return street

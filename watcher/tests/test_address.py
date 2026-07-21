@@ -52,3 +52,47 @@ def test_giribone_equivalence_block_rounded():
 def test_street_named_like_nothing_is_dropped_wrongly():
     # A street that merely starts with a non-listed word stays intact.
     assert address_block_key("Bolivia 4333, C1419DTQ CABA") == "bolivia 4300"
+
+
+# --- Prompt #21: date-named streets & intersections -------------------------
+
+@pytest.mark.parametrize("raw,expected", [
+    # Date-named streets begin with a number; the leading day is part of the
+    # street name, and the number that FOLLOWS it is the house number. The old
+    # "first digit" rule collapsed all of these to a degenerate "0".
+    ("25 de Mayo al 700", "25 de mayo 700"),
+    ("11 de Septiembre 2800", "11 de septiembre 2800"),
+    ("3 DE FEBRERO al 2800", "3 de febrero 2800"),
+    ("11 de Septiembre 1500", "11 de septiembre 1500"),
+    # Floor/apt suffix after the house number is discarded.
+    ("11 de Septiembre 2919 4º A", "11 de septiembre 2900"),
+    # "Entre" cross-street context is dropped before parsing.
+    ("9 de Julio 3900, E/ S. del Estero y Santa Fé", "9 de julio 3900"),
+])
+def test_date_named_streets_use_the_house_number(raw, expected):
+    assert address_block_key(raw) == expected
+
+
+def test_no_two_date_streets_share_a_key():
+    # The exact Flag #1 pair: different date streets must NOT collapse together.
+    assert address_block_key("25 de Mayo al 700") != address_block_key("11 de Septiembre 2800")
+
+
+@pytest.mark.parametrize("raw", [
+    "3 de Febrero y Blanco Encalada",  # Flag #2's tovado side
+    "82 y Costanera al 100",
+    "Calle 19 e/22 y 20",
+    "15 al 200",                        # number-only, no street name
+])
+def test_intersection_and_streetless_addresses_are_uncomparable(raw):
+    # No single house number / no real street name -> "cannot compare" (empty),
+    # never a degenerate value that could equal another.
+    assert address_block_key(raw) == ""
+
+
+def test_different_intersections_do_not_collide():
+    # Both reduce to "" (uncomparable); empties never anchor a dedup match, so
+    # two different corners cannot be mistaken for the same property.
+    a = address_block_key("3 de Febrero y Blanco Encalada")
+    b = address_block_key("Cabildo y Juramento")
+    assert a == "" and b == ""
