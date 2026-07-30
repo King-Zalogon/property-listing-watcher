@@ -78,7 +78,10 @@ def test_matches_page_shows_first_seen_and_age(admin_client, match_world):
     assert resp.status_code == 200
     body = resp.content.decode()
     assert "First seen" in body                       # column header
-    date_str = (timezone.now() - timedelta(days=5)).strftime("%Y-%m-%d")
+    # The template renders first_seen with the |date filter, i.e. in the
+    # project's local time zone -- compare against localtime, not raw UTC, or
+    # this flakes across the UTC/local date boundary late in the local evening.
+    date_str = timezone.localtime(timezone.now() - timedelta(days=5)).strftime("%Y-%m-%d")
     assert date_str in body                            # the date itself
     assert "5 days ago" in body                        # the age
 

@@ -116,6 +116,14 @@
     .drawer-backdrop { display:none; }
 
     main { max-width:1120px; margin:var(--space-6) auto; padding:0 var(--space-6); width:100%; scroll-padding-top:64px; }
+    /* Wide/data-dense pages (e.g. the 13-column Matches table) opt in to more
+       than the 1120px reading measure so they use the available desktop width
+       instead of scrolling inside a needlessly narrow box (Prompt #24 Part A).
+       .table-wrap keeps overflow-x:auto, so genuine narrow/mobile viewports
+       still scroll -- this only removes the *unnecessary* desktop scroll. */
+    main.wide { max-width:1520px; }
+    main.wide th { white-space:normal; }              /* headers may wrap so columns aren't forced wide */
+    main.wide table th, main.wide table td { padding-left:var(--space-2); padding-right:var(--space-2); }
     h1 { margin:0 0 var(--space-1); font-size:1.5rem; letter-spacing:-.01em; }
     h2 { font-size:1.1rem; margin:var(--space-6) 0 var(--space-2); }
     .sub { color:var(--text-1); margin-top:0; }
@@ -182,6 +190,7 @@
     .btn-ok{background:var(--ok-bg);border-color:var(--border-strong);color:var(--ok-ink);}
     .btn-danger{background:var(--danger-bg);border-color:var(--border-strong);color:var(--danger-ink);}
     .inline-form{display:inline;}
+    .reject-reason{max-width:150px;min-height:32px;padding:var(--space-1) var(--space-2);font-size:.82rem;vertical-align:middle;}
     /* Section 6.3 / 3.4: async-action feedback (used by JS toggling [data-busy]) */
     .btn[data-busy]{opacity:.7;cursor:progress;}
 
@@ -252,6 +261,9 @@
         <a href="{% url 'watcher:sites' %}" class="{% if active == 'sites' %}active{% endif %}" {% if active == 'sites' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">🌐</span><span class="nav-label">Sites</span>
         </a>
+        <a href="{% url 'watcher:candidates' %}" class="{% if active == 'candidates' %}active{% endif %}" {% if active == 'candidates' %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true">🕵️</span><span class="nav-label">Candidates</span>
+        </a>
         <a href="{% url 'watcher:settings' %}" class="{% if active == 'settings' %}active{% endif %}" {% if active == 'settings' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">⚙️</span><span class="nav-label">Settings</span>
         </a>
@@ -274,7 +286,7 @@
         <button class="hamburger" type="button" onclick="pwOpenDrawer()" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">☰</button>
         <span class="brand">🏠 Property Watcher</span>
       </div>
-      <main id="main-content" tabindex="-1">
+      <main id="main-content" tabindex="-1" class="{% block main_class %}{% endblock %}">
         {% if messages %}
           {% for m in messages %}
             <div class="banner {% if m.tags == 'error' %}bad{% elif m.tags == 'warning' %}warn{% else %}ok{% endif %}">{{ m }}</div>

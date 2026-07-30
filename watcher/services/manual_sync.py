@@ -1,0 +1,84 @@
+"""Manual "Check for new agencies" trigger for the Sites page (Prompt #24 Part B).
+
+Same shape as manual_run.py: a synchronous subprocess call to a management
+command (`sync_roster`), guarded by an in-process lock and a hard timeout. No
+task queue — this is a single-user local tool. The subprocess persists
+RosterCandidate rows itself; the view reads them back for display, so the
+parsed summary here is only for the flash banner.
+
+The timeout ceiling is higher than run_watch's because triage crawls each new
+candidate (robots + homepage + enumeration at >=5s/request); --limit keeps the
+per-run candidate count bounded so a click still finishes within it.
+"""
+import re
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass
+
+from django.conf import settings
+
+TIMEOUT_SECONDS = 300
+DEFAULT_LIMIT = 12
+
+_lock = threading.Lock()
+
+_SUMMARY_RE = re.compile(
+    r"SUMMARY processed=(?P<processed>\d+) total_new=(?P<total_new>\d+) "
+    r"approved=(?P<approved>\d+) rejected=(?P<rejected>\d+) "
+    r"needs_review=(?P<needs_review>\d+) github_logged=(?P<github_logged>\d+)"
+)
+
+
+@dataclass
+class SyncResult:
+    ok: bool
+    message: str
+
+
+def is_running():
+    return _lock.locked()
+
+
+def sync_now(limit=DEFAULT_LIMIT):
+    """Run `manage.py sync_roster --limit N` synchronously. Never raises."""
+    if not _lock.acquire(blocking=False):
+        return SyncResult(ok=False, message="A sync is already in progress. Try again in a moment.")
+    try:
+        cmd = [sys.executable, str(settings.BASE_DIR / "manage.py"),
+               "sync_roster", "--limit", str(limit)]
+        try:
+            proc = subprocess.run(
+                cmd, cwd=str(settings.BASE_DIR), capture_output=True, text=True,
+                timeout=TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            return SyncResult(
+                ok=False,
+                message=f"Sync timed out after {TIMEOUT_SECONDS}s and was stopped. "
+                        f"Partial results (any processed before the timeout) are saved; "
+                        f"click again to continue.",
+            )
+        if proc.returncode != 0:
+            tail = (proc.stderr or proc.stdout or "").strip()[-300:]
+            return SyncResult(ok=False, message=f"Sync failed (exit {proc.returncode}): {tail or 'see server logs'}")
+        return SyncResult(ok=True, message=_summarize(proc.stdout))
+    finally:
+        _lock.release()
+
+
+def _summarize(stdout):
+    m = _SUMMARY_RE.search(stdout or "")
+    if not m:
+        tail = (stdout or "").strip()
+        return tail[-300:] if tail else "Sync completed (no output)."
+    d = m.groupdict()
+    left = int(d["total_new"]) - int(d["processed"])
+    msg = (f"Checked {d['processed']} new candidate(s): "
+           f"{d['approved']} approved & enabled, {d['needs_review']} need review, "
+           f"{d['rejected']} rejected")
+    if int(d["github_logged"]):
+        msg += f" ({d['github_logged']} logged to the public triage issue)"
+    if left > 0:
+        msg += f". {left} more not yet processed — click again to continue."
+    return msg + "."
