@@ -337,6 +337,52 @@ class SiteConfig(models.Model):
         return f"config[{self.site_id}] {self.source_type}/{self.selector_origin}"
 
 
+class RosterCandidate(models.Model):
+    """A public-roster URL that has been triaged but is not (yet) a Site.
+
+    Brings the Prompt #18/#23 sweep triage into the app: an approved candidate
+    becomes an enabled Site (and is linked here for the record); a rejected one
+    keeps its reason visible in-app; a needs-review one waits for a human
+    Approve/Reject on the /candidates/ page. Approvals are never automatic for
+    the needs-review bucket (human-in-the-loop, like DuplicateFlag).
+    """
+
+    class Status(models.TextChoices):
+        APPROVED = "approved", "Approved (onboarded)"
+        REJECTED = "rejected", "Rejected"
+        NEEDS_REVIEW = "needs_review", "Needs review"
+
+    url = models.URLField(max_length=500, unique=True, help_text="Normalized homepage URL.")
+    platform = models.CharField(max_length=20, blank=True, help_text="Detected platform, if any.")
+    status = models.CharField(max_length=12, choices=Status.choices)
+    reason = models.TextField(
+        blank=True,
+        help_text="Why this bucket: the disqualifier (rejected), the ambiguity "
+                  "(needs review), or the approval note.",
+    )
+    listing_count = models.PositiveIntegerField(null=True, blank=True)
+    complete = models.BooleanField(null=True, blank=True)
+    sample_neighborhoods = models.JSONField(default=list, blank=True)
+    # Set when a candidate is approved and onboarded as a Site.
+    site = models.ForeignKey(
+        Site, on_delete=models.SET_NULL, null=True, blank=True, related_name="roster_candidate"
+    )
+    logged_to_github = models.BooleanField(
+        default=False, help_text="Rejection appended to the public triage log (Issue #20)."
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    decided_at = models.DateTimeField(
+        null=True, blank=True, help_text="When a human approved/rejected it in-app."
+    )
+
+    class Meta:
+        ordering = ["-updated_at"]
+
+    def __str__(self):
+        return f"{self.url} [{self.status}]"
+
+
 class Notification(models.Model):
     """Record of an alert already sent, for idempotency (alert each event once)."""
 

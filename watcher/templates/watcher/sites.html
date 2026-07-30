@@ -11,10 +11,19 @@
     <div class="banner bad">A run is already in progress — please wait for it to finish before starting another.</div>
   {% endif %}
 
-  <form method="post" action="{% url 'watcher:run_site' %}" class="inline-form form-block-space">
-    {% csrf_token %}
-    <button class="btn btn-primary" type="submit" title="Run every enabled site now" {% if run_in_progress %}disabled{% endif %}>▶ Run all</button>
-  </form>
+  <div class="form-block-space">
+    <form method="post" action="{% url 'watcher:run_site' %}" class="inline-form">
+      {% csrf_token %}
+      <button class="btn btn-primary" type="submit" title="Run every enabled site now" {% if run_in_progress %}disabled{% endif %}>▶ Run all</button>
+    </form>
+    <form method="post" action="{% url 'watcher:sync_agencies' %}" class="inline-form ml-space-2">
+      {% csrf_token %}
+      <button class="btn" type="submit" title="Fetch the public agency roster and triage any new candidates (dry-run, robots-respected, rate-limited)" {% if sync_in_progress %}disabled{% endif %}>🕵️ Check for new agencies</button>
+    </form>
+    {% if pending_candidates %}
+      <a class="btn" href="{% url 'watcher:candidates' %}" title="Roster candidates awaiting your review">{{ pending_candidates }} candidate(s) to review →</a>
+    {% endif %}
+  </div>
 
   <div class="table-wrap">
     <table>
