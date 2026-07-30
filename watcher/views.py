@@ -14,12 +14,15 @@ from .models import (
     DuplicateFlag,
     Listing,
     ListingStatus,
+    RosterCandidate,
     SearchCriteria,
     Site,
     SiteHealth,
 )
+from .services import manual_sync
 from .services.manual_run import is_running, run_now
 from .services.matching import all_matches
+from .services.roster_triage import approve_candidate, reject_candidate
 
 
 @login_required
@@ -123,7 +126,50 @@ def sites_view(request):
             "reserved": site.listings.filter(status=ListingStatus.RESERVED).count(),
             "delisted": site.listings.filter(status=ListingStatus.DELISTED).count(),
         })
-    return render(request, "watcher/sites.html", {"active": "sites", "rows": rows, "run_in_progress": is_running()})
+    return render(request, "watcher/sites.html", {
+        "active": "sites", "rows": rows,
+        "run_in_progress": is_running(),
+        "sync_in_progress": manual_sync.is_running(),
+        "pending_candidates": RosterCandidate.objects.filter(
+            status=RosterCandidate.Status.NEEDS_REVIEW).count(),
+    })
+
+
+@login_required
+def sync_agencies_view(request):
+    """"Check for new agencies" (Prompt #24 Part B): trigger the roster-sync
+    subprocess, then send the user to the needs-review list. Manual/on-demand,
+    login-required; scheduled crawling is unaffected."""
+    if request.method != "POST":
+        return redirect("watcher:sites")
+    result = manual_sync.sync_now()
+    (messages.success if result.ok else messages.error)(request, result.message)
+    return redirect("watcher:candidates")
+
+
+@login_required
+def candidates_view(request):
+    """Needs-review roster candidates with per-row Approve/Reject (Prompt #24 C)."""
+    if request.method == "POST":
+        cand = get_object_or_404(RosterCandidate, pk=request.POST.get("candidate_id"))
+        action = request.POST.get("action")
+        if action == "approve":
+            ok, msg = approve_candidate(cand)
+        elif action == "reject":
+            ok, msg = reject_candidate(cand, reason=(request.POST.get("reason") or "").strip())
+        else:
+            messages.error(request, "Unknown action.")
+            return redirect("watcher:candidates")
+        (messages.success if ok else messages.warning)(request, msg)
+        return redirect("watcher:candidates")
+
+    pending = RosterCandidate.objects.filter(status=RosterCandidate.Status.NEEDS_REVIEW)
+    recent = RosterCandidate.objects.exclude(
+        status=RosterCandidate.Status.NEEDS_REVIEW)[:20]
+    return render(request, "watcher/candidates.html", {
+        "active": "candidates", "pending": pending, "recent": recent,
+        "sync_in_progress": manual_sync.is_running(),
+    })
 
 
 @login_required

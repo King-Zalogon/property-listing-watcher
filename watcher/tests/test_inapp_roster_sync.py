@@ -1,0 +1,246 @@
+"""Prompt #24: in-app roster sync — triage service, sync trigger, needs-review UI,
+table-overflow fix. No live network / GitHub calls (all seams mocked)."""
+import types
+
+import pytest
+
+from watcher.models import Platform, RosterCandidate, Site
+from watcher.services import manual_sync, roster_triage
+from watcher.services.roster_triage import (
+    TriageOutcome,
+    reject_candidate,
+    sync_roster,
+    triage_url,
+)
+
+
+def _outcome(url, bucket, **kw):
+    return TriageOutcome(url=url, name=url.split("//")[1], base_url=url, bucket=bucket, **kw)
+
+
+# --- Part A: matches table overflow fix (CSS/layout) ------------------------
+
+def test_matches_page_opts_into_wide_layout(admin_client, db):
+    body = admin_client.get("/").content.decode()
+    assert 'id="main-content"' in body and 'class="wide"' in body
+    assert "main.wide { max-width:1520px; }" in body          # uses desktop width
+    assert "main.wide th { white-space:normal; }" in body     # headers may wrap
+
+
+def test_table_wrap_keeps_mobile_scroll(admin_client, db):
+    # The mobile/narrow scroll behaviour must remain untouched.
+    assert ".table-wrap { overflow-x:auto;" in admin_client.get("/").content.decode()
+
+
+def test_sites_and_duplicates_not_widened(admin_client, db):
+    # No regression: other table pages keep the 1120 reading width (no wide class).
+    assert 'class="wide"' not in admin_client.get("/sites/").content.decode()
+    assert 'class="wide"' not in admin_client.get("/duplicates/").content.decode()
+
+
+# --- Part B: triage bucketing (triage_url with a fake cmd, no network) ------
+
+class _FakeCmd:
+    """Stands in for the add_site Command: feeds triage_url a homepage + adapter."""
+    def __init__(self, *, resp, adapter=None, override=None, failures=None):
+        self._resp, self._adapter, self._override = resp, adapter, override
+        self._failures = failures or []
+
+    def _get_homepage(self, fetcher, site, base_url):
+        site.base_url = base_url
+        return self._resp, base_url, object()
+
+    def _build_adapter(self, site, client, platform, spec, html):
+        return self._adapter, self._override
+
+    def _gate_failures(self, platform, result):
+        return self._failures
+
+
+class _Resp:
+    def __init__(self, text="", status_code=200):
+        self.text, self.status_code = text, status_code
+
+
+class _Result:
+    def __init__(self, listings, complete=True, anomaly=False, note=""):
+        self.listings, self.complete, self.anomaly, self.note = listings, complete, anomaly, note
+
+
+class _Adapter:
+    def __init__(self, result):
+        self._r = result
+    def crawl(self):
+        return self._r
+
+
+def _pl(nb="Belgrano"):
+    return types.SimpleNamespace(neighborhood=nb)
+
+
+@pytest.fixture
+def patch_detect(monkeypatch):
+    def _apply(platform, spec=None):
+        monkeypatch.setattr(roster_triage, "detect_platform", lambda html: platform)
+        monkeypatch.setattr(roster_triage, "preset_for", lambda p: spec)
+    return _apply
+
+
+def test_triage_approves_supported_site_with_listings(patch_detect):
+    patch_detect(Platform.TOKKO)
+    cmd = _FakeCmd(resp=_Resp("<html>ok</html>"),
+                   adapter=_Adapter(_Result([_pl("Villa Urquiza")] * 5)))
+    o = triage_url("https://good.com", fetcher=None, cmd=cmd)
+    assert o.bucket == "approved" and o.listing_count == 5 and o.platform == Platform.TOKKO
+
+
+def test_triage_rejects_unknown_platform(patch_detect):
+    patch_detect(Platform.OTHER)
+    cmd = _FakeCmd(resp=_Resp("<html>no markers</html>"), adapter=None)
+    o = triage_url("https://x.com", fetcher=None, cmd=cmd)
+    assert o.bucket == "rejected" and "no adapter" in o.reason
+
+
+def test_triage_reviews_jsonld_structured_path(patch_detect):
+    patch_detect(Platform.OTHER)
+    cmd = _FakeCmd(resp=_Resp('<script type="application/ld+json">{}</script>'), adapter=None)
+    o = triage_url("https://x.com", fetcher=None, cmd=cmd)
+    assert o.bucket == "needs_review" and "JSON-LD" in o.reason
+
+
+def test_triage_reviews_anomaly_and_catalog_404(patch_detect):
+    patch_detect(Platform.TOKKO)
+    anom = _FakeCmd(resp=_Resp("<html/>"), adapter=_Adapter(_Result([], complete=False, anomaly=True, note="no cards")))
+    assert triage_url("https://a.com", None, anom).bucket == "needs_review"
+    p404 = _FakeCmd(resp=_Resp("<html/>"), adapter=_Adapter(_Result([], complete=False, note="page 1 returned HTTP 404")))
+    o = triage_url("https://b.com", None, p404)
+    assert o.bucket == "needs_review" and "404" in o.reason
+
+
+def test_triage_rejects_http_error(patch_detect):
+    patch_detect(Platform.TOKKO)
+    cmd = _FakeCmd(resp=_Resp("", status_code=403))
+    o = triage_url("https://x.com", None, cmd)
+    assert o.bucket == "rejected" and "403" in o.reason
+
+
+# --- Part B: sync_roster orchestration (triage mocked) ----------------------
+
+@pytest.fixture
+def no_net(monkeypatch):
+    monkeypatch.setattr(roster_triage, "build_fetcher", lambda: types.SimpleNamespace(close=lambda: None))
+
+
+def test_sync_roster_persists_each_bucket_and_enables_approved(db, no_net, monkeypatch):
+    logged = []
+    monkeypatch.setattr(roster_triage, "log_rejections_to_github",
+                        lambda cands, **k: (logged.extend(cands), len(cands))[1])
+    canned = {
+        "https://a.com": _outcome("https://a.com", "approved", platform=Platform.TOKKO,
+                                  listing_count=40, complete=True, sample_neighborhoods=["Belgrano"]),
+        "https://b.com": _outcome("https://b.com", "rejected", platform=Platform.OTHER,
+                                  reason="platform 'other' — no adapter/preset available"),
+        "https://c.com": _outcome("https://c.com", "needs_review", platform=Platform.TOKKO,
+                                  listing_count=0, reason="catalog path 404s"),
+    }
+    monkeypatch.setattr(roster_triage, "triage_url", lambda url, fetcher, cmd=None: canned[url])
+
+    summary = sync_roster(urls=list(canned))
+
+    assert summary["approved"] == 1 and summary["rejected"] == 1 and summary["needs_review"] == 1
+    assert RosterCandidate.objects.count() == 3
+    appr = RosterCandidate.objects.get(url="https://a.com")
+    assert appr.status == "approved" and appr.site is not None
+    site = Site.objects.get(base_url="https://a.com")
+    assert site.enabled is True                              # auto-approved -> enabled Site
+    assert [c.url for c in logged] == ["https://b.com"]      # only the rejected one logged
+
+
+def test_sync_roster_skips_known_sites_and_candidates(db, no_net, monkeypatch):
+    Site.objects.create(name="known", base_url="https://known.com", platform=Platform.TOKKO)
+    RosterCandidate.objects.create(url="https://seen.com", status="rejected", reason="x")
+    monkeypatch.setattr(roster_triage, "fetch_public_list",
+                        lambda: {"https://known.com", "https://seen.com", "https://fresh.com"})
+    monkeypatch.setattr(roster_triage, "log_rejections_to_github", lambda cands, **k: 0)
+    seen = []
+    monkeypatch.setattr(roster_triage, "triage_url",
+                        lambda url, fetcher, cmd=None: seen.append(url) or _outcome(url, "rejected", reason="r"))
+    sync_roster()
+    assert seen == ["https://fresh.com"]                     # known site + known candidate skipped
+
+
+# --- Part D: GitHub logging from a reject (subprocess mocked) ----------------
+
+def test_reject_candidate_logs_to_issue20(db, monkeypatch):
+    calls = []
+    monkeypatch.setattr(roster_triage.subprocess, "run",
+                        lambda *a, **k: calls.append(a[0]) or types.SimpleNamespace(returncode=0, stdout="", stderr=""))
+    c = RosterCandidate.objects.create(url="https://x.com", status="needs_review", reason="orig")
+    ok, _ = reject_candidate(c, reason="user says no")
+    c.refresh_from_db()
+    assert ok and c.status == "rejected" and c.reason == "user says no" and c.logged_to_github is True
+    assert calls and calls[0][:3] == ["gh", "issue", "comment"]
+
+
+def test_github_logging_is_best_effort(db, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("gh missing")
+    monkeypatch.setattr(roster_triage.subprocess, "run", boom)
+    c = RosterCandidate.objects.create(url="https://x.com", status="rejected", reason="r")
+    # Must not raise; returns 0 and leaves logged_to_github False.
+    assert roster_triage.log_rejections_to_github([c]) == 0
+    c.refresh_from_db()
+    assert c.logged_to_github is False
+
+
+# --- Part B/C: views (sync trigger + needs-review list/actions) -------------
+
+def test_sync_view_requires_login(client, db):
+    r = client.post("/sites/sync/")
+    assert r.status_code == 302 and "/admin/login/" in r["Location"]
+
+
+def test_sync_view_triggers_and_redirects_to_candidates(admin_client, db, monkeypatch):
+    monkeypatch.setattr(manual_sync, "sync_now",
+                        lambda: manual_sync.SyncResult(ok=True, message="Checked 1 new candidate(s)"))
+    r = admin_client.post("/sites/sync/")
+    assert r.status_code == 302 and r["Location"].endswith("/candidates/")
+
+
+def test_manual_sync_in_progress_guard():
+    manual_sync._lock.acquire()
+    try:
+        res = manual_sync.sync_now()
+        assert res.ok is False and "already in progress" in res.message
+    finally:
+        manual_sync._lock.release()
+
+
+def test_candidates_requires_login(client, db):
+    assert client.get("/candidates/").status_code == 302
+
+
+def test_candidates_list_renders_pending(admin_client, db):
+    RosterCandidate.objects.create(url="https://beit.com.ar", status="needs_review",
+                                   platform="tokko", reason="2nd theme / JS",
+                                   listing_count=0, sample_neighborhoods=["Belgrano"])
+    body = admin_client.get("/candidates/").content.decode()
+    assert "beit.com.ar" in body and "2nd theme" in body and "Approve" in body and "Reject" in body
+
+
+def test_candidate_approve_action(admin_client, db, monkeypatch):
+    from watcher import views
+    c = RosterCandidate.objects.create(url="https://x.com", status="needs_review")
+    monkeypatch.setattr(views, "approve_candidate", lambda cand: (True, "onboarded"))
+    r = admin_client.post("/candidates/", {"candidate_id": c.pk, "action": "approve"})
+    assert r.status_code == 302 and r["Location"].endswith("/candidates/")
+
+
+def test_candidate_reject_action_passes_reason(admin_client, db, monkeypatch):
+    from watcher import views
+    c = RosterCandidate.objects.create(url="https://x.com", status="needs_review")
+    captured = {}
+    monkeypatch.setattr(views, "reject_candidate",
+                        lambda cand, reason="": captured.update(reason=reason) or (True, "rejected"))
+    r = admin_client.post("/candidates/", {"candidate_id": c.pk, "action": "reject", "reason": "nope"})
+    assert r.status_code == 302 and captured["reason"] == "nope"
