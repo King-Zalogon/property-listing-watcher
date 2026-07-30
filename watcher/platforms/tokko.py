@@ -52,8 +52,30 @@ def _icon_src(node):
 class TokkoAdapter(Adapter):
     platform = Platform.TOKKO
     # Sale-operation category. Operation is set per-category, not guessed.
-    category_path = "/Venta"
+    default_category_path = "/Venta"
     operation_default = "sale"
+
+    @property
+    def category_path(self):
+        """The sale-catalog path, overridable per site (Prompt #25).
+
+        Most Tokko sites serve the classic server-rendered card catalog at
+        ``/Venta``; a few expose it under a different slug or a query-filtered
+        URL (e.g. ``/comprar`` or ``/propiedades?operationType[]=venta``). A
+        site can override via ``site_config['tokko_category_path']`` without a
+        new adapter. NOTE: this only redirects *where* we enumerate — a site
+        whose catalog is JS-rendered or uses a non-classic card template still
+        needs a themed parser (that is not what this override provides).
+        """
+        cfg = getattr(self.site, "site_config", None) or {}
+        return cfg.get("tokko_category_path") or self.default_category_path
+
+    def _page_url(self, base, page):
+        """Page-N URL, appending the ``p=`` param with the right separator so a
+        query-filtered category path (already containing ``?``) paginates too."""
+        path = self.category_path
+        sep = "&" if "?" in path else "?"
+        return urljoin(base, f"{path}{sep}p={page}")
 
     def parse_cards(self, html):
         tree = HTMLParser(html or "")
@@ -168,7 +190,7 @@ class TokkoAdapter(Adapter):
         # subsequent pages = AJAX fragments, until the sentinel fragment
         page = 2
         while page <= _MAX_PAGES:
-            url = urljoin(base, f"{self.category_path}?p={page}")
+            url = self._page_url(base, page)
             resp = self.client.get(url)
             result.pages_fetched += 1
             if resp.status_code != 200:
