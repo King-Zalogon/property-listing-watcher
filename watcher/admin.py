@@ -6,6 +6,7 @@ from .models import (
     Listing,
     Notification,
     Observation,
+    RosterCandidate,
     SearchCriteria,
     Site,
     SiteConfig,
@@ -95,6 +96,13 @@ class SearchCriteriaAdmin(admin.ModelAdmin):
 class SiteConfigAdmin(admin.ModelAdmin):
     list_display = ("site", "source_type", "selector_origin", "updated_at")
     list_filter = ("source_type", "selector_origin")
+
+
+@admin.register(RosterCandidate)
+class RosterCandidateAdmin(admin.ModelAdmin):
+    list_display = ("url", "platform", "status", "listing_count", "logged_to_github", "updated_at")
+    list_filter = ("status", "platform")
+    search_fields = ("url", "reason")
 
 
 @admin.register(Notification)
