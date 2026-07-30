@@ -1,12 +1,27 @@
-"""Tokko Broker adapter.
+"""Tokko Broker adapter — multi-theme.
 
 Parses the server-rendered category result *cards* (every minimal field is on
 the card, M1 Change #1 — detail pages are not fetched). Enumeration walks the
 infinite-scroll endpoint ``/{category}?p=N`` until the ``--NoMoreProperties--``
-sentinel fragment (M1 Change #2). Numeric id comes from ``prop-id`` / the
-``/p/{ID}`` URL, not the displayed reference code (M1 Change #4).
+sentinel fragment (M1 Change #2), identical across themes. Numeric id comes from
+``prop-id`` / the ``/p/{ID}`` URL, not the displayed reference code (M1 #4) —
+also constant across themes.
+
+Tokko ships several card *templates*. Only the card container selector and the
+per-field selectors differ; everything else (fetcher, rate limit, robots, AR
+number parsing, neighborhood normalization, surface_kind, breakage detection,
+pagination, the prop-id id convention) is shared. Themes (Prompt #26, Issue #22):
+
+  classic  ``li[prop-id]``            fields .prop-desc-*/.prop-valor-nro/.prop-data
+  Theme B  ``div[prop-id]`` (.feat_property)  fields .fp_price/.card-address/.prop-card-red-text/.prop_details
+  Theme C  ``a[prop-id]`` (.propiedad)        fields .prop_op|.prop_operation/.prop_dir/.prop_titulo/.prop_datos .prop_dato
+
+Type / operation / neighborhood are read from the ``/p/{id}-{Type}-en-{Op}-en-
+{Neighborhood}-{Address}`` slug — a grammar shared by all themes — which is more
+robust than the (theme- and even site-variant-specific) card text layout.
 """
 import re
+import unicodedata
 from urllib.parse import urljoin
 
 from selectolax.parser import HTMLParser
@@ -29,6 +44,8 @@ _TIPO_UB_RE = re.compile(
     r"^(?P<type>.+?)\s+en\s+(?P<op>Venta|Alquiler(?:\s+[Tt]emporario)?)\s+en\s+(?P<loc>.+)$",
     re.IGNORECASE,
 )
+# Slug: "/p/{id}-{Type}-en-{Operation}-en-{Neighborhood}-{Address}" (all themes).
+_SLUG_RE = re.compile(r"/p/\d+-(?P<rest>.+)$")
 _MAX_PAGES = 50  # safety bound; Hakim is ~4 pages
 # A real category page is ~100KB+. Below this we don't treat "0 cards" as a
 # structural break (could be a tiny error body, handled as a normal failure).
@@ -49,44 +66,135 @@ def _icon_src(node):
     return img.attributes.get("src", "") if img else ""
 
 
+def _fold(s):
+    return "".join(c for c in unicodedata.normalize("NFKD", s or "")
+                   if not unicodedata.combining(c)).lower().strip()
+
+
+def _slug_fields(url):
+    """(type, operation, tail) from a /p/ slug. tail = neighborhood + address,
+    space-joined; the caller subtracts a known address to isolate the hood."""
+    m = _SLUG_RE.search(url or "")
+    if not m:
+        return "", "", ""
+    parts = m.group("rest").split("-en-")
+    stype = parts[0].replace("-", " ").strip() if parts else ""
+    op = parts[1].replace("-", " ").strip() if len(parts) > 1 else ""
+    tail = "-en-".join(parts[2:]).replace("-", " ").strip() if len(parts) > 2 else ""
+    return stype, op, tail
+
+
+def _neighborhood(tail, address):
+    """Neighborhood = the slug tail with the (separately extracted) address
+    suffix removed, then alias-normalized. Robust to messy addresses because it
+    subtracts the exact address string the card exposed."""
+    t, a = tail.strip(), (address or "").strip()
+    if a and _fold(t).endswith(_fold(a)):
+        # slice on the raw (unfolded) string using a length that matches the tail
+        nb = t[: len(t) - len(a)].strip(" ,-")
+    else:
+        nb = t
+    return normalize_neighborhood(nb)
+
+
+def _surface_and_rooms(chip_texts):
+    """Label-based extraction from a card's data chips (Theme B/C). Returns
+    (covered_m2, total_m2, rooms, surface_kind). A 0-value covered surface
+    (some Theme C sites emit 'Superficie cubierta: 0.0 m²') is treated as
+    absent so it falls through to the total figure."""
+    covered = total = land = rooms = None
+    for raw in chip_texts:
+        if ":" not in raw:
+            continue
+        label, _, val = raw.partition(":")
+        lbl = _fold(label)
+        if "superficie cubierta" in lbl:
+            covered = parse_m2(val)
+        elif "terreno" in lbl:
+            land = parse_m2(val)
+        elif ("total construido" in lbl or "total construida" in lbl
+              or "superficie total" in lbl):
+            total = parse_m2(val)
+        elif "dormitorio" in lbl or "ambiente" in lbl:
+            rooms = parse_rooms(val.strip()) or rooms
+    if covered is not None and covered <= 0:
+        covered = None
+    if covered is not None:
+        kind = "covered"
+    elif total is not None:
+        kind = "total"
+    elif land is not None:
+        kind = "land"
+    else:
+        kind = "unknown"
+    return covered, total, rooms, kind
+
+
 class TokkoAdapter(Adapter):
     platform = Platform.TOKKO
     # Sale-operation category. Operation is set per-category, not guessed.
     default_category_path = "/Venta"
     operation_default = "sale"
 
+    def __init__(self, site, client):
+        super().__init__(site, client)
+        self.detected_theme = None
+
     @property
     def category_path(self):
         """The sale-catalog path, overridable per site (Prompt #25).
 
-        Most Tokko sites serve the classic server-rendered card catalog at
-        ``/Venta``; a few expose it under a different slug or a query-filtered
-        URL (e.g. ``/comprar`` or ``/propiedades?operationType[]=venta``). A
-        site can override via ``site_config['tokko_category_path']`` without a
-        new adapter. NOTE: this only redirects *where* we enumerate — a site
-        whose catalog is JS-rendered or uses a non-classic card template still
-        needs a themed parser (that is not what this override provides).
+        A site can override via ``site_config['tokko_category_path']`` without a
+        new adapter. NOTE: this only redirects *where* we enumerate — it does not
+        change card parsing (that is theme-driven, below).
         """
         cfg = getattr(self.site, "site_config", None) or {}
         return cfg.get("tokko_category_path") or self.default_category_path
 
     def _page_url(self, base, page):
-        """Page-N URL, appending the ``p=`` param with the right separator so a
-        query-filtered category path (already containing ``?``) paginates too."""
         path = self.category_path
         sep = "&" if "?" in path else "?"
         return urljoin(base, f"{path}{sep}p={page}")
 
+    # --- theme detection + dispatch -----------------------------------------
+
+    @staticmethod
+    def _detect_theme(tree):
+        """Which Tokko card template this page uses, by which selector matches.
+        Checked fresh on every page (one CSS query — never stale, so a site
+        switching themes is picked up automatically; Prompt #26 Part A)."""
+        if tree.css_first("li[prop-id]"):
+            return "classic"
+        if any(d.css_first(".fp_price") for d in tree.css("div[prop-id]")):
+            return "b"
+        if any(a.css_first(".propiedad") for a in tree.css("a[prop-id]")):
+            return "c"
+        return None
+
     def parse_cards(self, html):
         tree = HTMLParser(html or "")
+        theme = self._detect_theme(tree)
+        self.detected_theme = theme
+        if theme == "classic":
+            nodes, parse = tree.css("li[prop-id]"), self._parse_classic_card
+        elif theme == "b":
+            nodes = [d for d in tree.css("div[prop-id]") if d.css_first(".fp_price")]
+            parse = self._parse_theme_b_card
+        elif theme == "c":
+            nodes = [a for a in tree.css("a[prop-id]") if a.css_first(".propiedad")]
+            parse = self._parse_theme_c_card
+        else:
+            return []
         listings = []
-        for li in tree.css("li[prop-id]"):
-            listing = self._parse_card(li)
+        for node in nodes:
+            listing = parse(node)
             if listing is not None:
                 listings.append(listing)
         return listings
 
-    def _parse_card(self, li):
+    # --- classic theme (unchanged behaviour) --------------------------------
+
+    def _parse_classic_card(self, li):
         pub_id = (li.attributes.get("prop-id") or "").strip()
 
         link = li.css_first("a[href^='/p/']")
@@ -162,6 +270,114 @@ class TokkoAdapter(Adapter):
         neighborhood = normalize_neighborhood(m.group("loc"))
         return property_type, operation, neighborhood
 
+    # --- Theme B: div[prop-id].feat_property (.fp_price/.card-address/...) ---
+
+    def _parse_theme_b_card(self, div):
+        pub_id = (div.attributes.get("prop-id") or "").strip()
+        link = div.css_first("a[href^='/p/']")
+        href = link.attributes.get("href", "") if link else ""
+        if not pub_id and href:
+            m = _ID_RE.search(href)
+            pub_id = m.group(1) if m else ""
+        if not pub_id:
+            return None
+        canonical_url = urljoin(self.site.base_url, href) if href else ""
+
+        stype, sop, tail = _slug_fields(href)
+        # price: .fp_price is an isolated element (no expensas trap here).
+        price_node = div.css_first(".fp_price")
+        native_price, native_currency = (parse_price(price_node.text(strip=True))
+                                         if price_node else (None, ""))
+        addr_node = div.css_first(".card-address")
+        address_block = addr_node.text(strip=True) if addr_node else ""
+        type_node = div.css_first(".prop-card-red-text")
+        property_type = (type_node.text(strip=True) if type_node else "") or stype
+
+        chips = [n.text(strip=True) for n in div.css(".prop_details .list-inline-item")]
+        covered_m2, total_m2, rooms, surface_kind = _surface_and_rooms(chips)
+
+        return ParsedListing(
+            publication_id=pub_id,
+            canonical_url=canonical_url,
+            operation_type=normalize_operation(sop) or self.operation_default,
+            property_type=property_type,
+            neighborhood=_neighborhood(tail, address_block),
+            address_block=address_block,
+            native_price=native_price,
+            native_currency=native_currency,
+            covered_m2=covered_m2,
+            total_m2=total_m2,
+            surface_kind=surface_kind,
+            rooms=rooms,
+        )
+
+    # --- Theme C: a[prop-id] .propiedad (.prop_op|.prop_operation/.prop_dir) -
+
+    def _parse_theme_c_card(self, a):
+        pub_id = (a.attributes.get("prop-id") or "").strip()
+        href = a.attributes.get("href", "")
+        if not pub_id and href:
+            m = _ID_RE.search(href)
+            pub_id = m.group(1) if m else ""
+        if not pub_id:
+            return None
+        canonical_url = urljoin(self.site.base_url, href) if href else ""
+
+        stype, sop, tail = _slug_fields(href)
+        # price + operation live in .prop_op (Beit) or .prop_operation (Lincoln).
+        op_node = a.css_first(".prop_op, .prop_operation")
+        native_price, native_currency = (None, "")
+        if op_node:
+            m = _PRICE_RE.search(op_node.text(strip=True))
+            if m:
+                native_price, native_currency = parse_price(m.group(0))
+
+        # address: right of the "|" in .prop_dir (Beit), else .prop_titulo (Lincoln).
+        dir_node = a.css_first(".prop_dir")
+        dir_text = dir_node.text(strip=True) if dir_node else ""
+        if "|" in dir_text:
+            address_block = dir_text.split("|", 1)[1].strip()
+        else:
+            tit = a.css_first(".prop_titulo")
+            address_block = tit.text(strip=True) if tit else ""
+
+        chips = [n.text(strip=True) for n in a.css(".prop_datos .prop_dato")]
+        covered_m2, total_m2, rooms, surface_kind = _surface_and_rooms(chips)
+
+        return ParsedListing(
+            publication_id=pub_id,
+            canonical_url=canonical_url,
+            operation_type=normalize_operation(sop) or self.operation_default,
+            property_type=stype,
+            neighborhood=_neighborhood(tail, address_block),
+            address_block=address_block,
+            native_price=native_price,
+            native_currency=native_currency,
+            covered_m2=covered_m2,
+            total_m2=total_m2,
+            surface_kind=surface_kind,
+            rooms=rooms,
+        )
+
+    # --- enumeration walk (theme-agnostic) ----------------------------------
+
+    def _record_theme(self):
+        """Persist the observed theme on the Site for visibility (best-effort).
+        Detection stays per-run above, so this is never used for dispatch and a
+        theme change is always re-detected — we only record what we saw."""
+        theme = self.detected_theme
+        site = self.site
+        if not theme or not getattr(site, "pk", None):
+            return
+        cfg = dict(getattr(site, "site_config", None) or {})
+        if cfg.get("tokko_theme") != theme:
+            cfg["tokko_theme"] = theme
+            site.site_config = cfg
+            try:
+                site.save(update_fields=["site_config"])
+            except Exception:
+                pass
+
     def crawl(self):
         base = self.site.base_url
         result = CrawlResult()
@@ -185,6 +401,14 @@ class TokkoAdapter(Adapter):
             result.anomaly = True
             result.note = "page 1: HTTP 200 + substantial body but no cards parsed"
             return result
+        # Detected a theme and got cards, but they're degenerate (no core
+        # fields) -> a parse mismatch, still a breakage, not a silent success.
+        if page1_cards and not any(c.has_core_fields() for c in page1_cards):
+            result.anomaly = True
+            result.note = (f"page 1: theme '{self.detected_theme}' matched "
+                           f"{len(page1_cards)} cards but none had core fields")
+            return result
+        self._record_theme()
         add(page1_cards)
 
         # subsequent pages = AJAX fragments, until the sentinel fragment
