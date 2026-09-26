@@ -130,3 +130,30 @@ def test_ars_converted_value_matches_and_is_flagged(site, criteria):
     assert [m.listing.id for m in matches] == [listing.id]
     assert matches[0].converted is True
     assert matches[0].usd_price == Decimal("60000")
+
+
+@pytest.mark.django_db
+def test_all_matches_query_count_is_constant(django_assert_max_num_queries):
+    """Matches must not issue per-listing queries, nor load full history."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from watcher.models import Listing, Observation, Platform, SearchCriteria, Site
+    from watcher.services.matching import all_matches
+
+    site = Site.objects.create(name="S", base_url="https://s", platform=Platform.TOKKO)
+    for crit in ("a", "b"):
+        SearchCriteria.objects.create(name=crit, neighborhoods=["Villa Urquiza"], operation_type="sale")
+    now = timezone.now()
+    for i in range(30):
+        listing = Listing.objects.create(site=site, publication_id=str(i), canonical_url=f"https://s/{i}",
+                                         operation_type="sale", neighborhood="Villa Urquiza")
+        for d in range(5):
+            Observation.objects.create(listing=listing, native_price=Decimal(60000 + d), native_currency="USD",
+                                       total_m2=Decimal("50"), scraped_at=now - timedelta(days=d))
+    with django_assert_max_num_queries(4):
+        matches = all_matches()
+    assert len(matches) == 30
+    assert all(m.searches == ["a", "b"] for m in matches)
+    assert all(m.price_change is not None and not m.is_new for m in matches)

@@ -24,9 +24,12 @@ class PriceChange:
         return "up" if self.delta > 0 else "down"
 
 
-def detect_price_change(listing):
-    """Compare the two most recent observations on their native amount."""
-    obs = list(listing.observations.all()[:2])  # ordered newest-first
+def detect_price_change(listing, recent=None):
+    """Compare the two most recent observations on their native amount.
+
+    ``recent``: those observations newest-first, when the caller already has
+    them (the Matches page prefetches them for every listing at once)."""
+    obs = list(recent if recent is not None else listing.observations.all()[:2])
     if len(obs) < 2:
         return None
     new, old = obs[0], obs[1]
