@@ -373,9 +373,9 @@ async function renderSites() {
 // ---- site requests ------------------------------------------------------------------
 
 const REQUEST_BADGE = { pending: "badge-muted", processing: "badge-warn", onboarded: "badge-ok",
-  needs_review: "badge-warn", error: "badge-bad" };
+  needs_review: "badge-warn", rejected: "badge-muted", error: "badge-bad" };
 const REQUEST_LABEL = { pending: "waiting for the laptop", processing: "being checked", onboarded: "now watched",
-  needs_review: "needs review on the laptop", error: "error" };
+  needs_review: "needs review on the laptop", rejected: "can't be watched", error: "error" };
 
 async function renderRequests() {
   const rows = await api.requests();
