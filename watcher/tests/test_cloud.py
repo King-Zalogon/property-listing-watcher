@@ -289,3 +289,53 @@ def test_stale_processing_request_is_retried(sb, cloud):
     report = process_site_requests(cloud, fetcher=_NoFetch(), triage=_fake_triage("rejected"),
                                    is_private=lambda url: False)
     assert [s for _, s, _ in report.processed] == ["rejected"]
+
+
+# -- approve / reject from the web ----------------------------------------------------
+
+def _needs_review_request(sb, url="https://nueva.com.ar/"):
+    _request(sb, url)
+    sb.psql("update site_requests set status = 'needs_review';", claims={"role": "service_role"})
+    return int(sb.psql("select id from site_requests order by id desc limit 1"))
+
+
+def test_viewer_can_only_record_a_decision_on_needs_review(sb, cloud):
+    req = _needs_review_request(sb)
+    with _as(sb, VIEWER) as v:
+        ok = v.patch("/site_requests", params={"id": f"eq.{req}"}, json={"decision": "approve"})
+        assert ok.status_code == 204
+        forged = v.patch("/site_requests", params={"id": f"eq.{req}"}, json={"status": "onboarded"})
+        assert forged.status_code in (401, 403)
+    assert sb.psql(f"select decision || '/' || status from site_requests where id = {req}") == "approve/needs_review"
+    _request(sb, "https://pending.example/")
+    with _as(sb, VIEWER) as v:
+        v.patch("/site_requests", params={"status": "eq.pending"}, json={"decision": "approve"})
+    assert sb.psql("select count(*) from site_requests where status = 'pending' and decision is not null") == "0"
+
+
+@pytest.mark.parametrize("decision, status", [("approve", "onboarded"), ("reject", "rejected")])
+def test_laptop_applies_web_decisions(sb, cloud, decision, status, monkeypatch):
+    from watcher.cloud.site_requests import process_site_requests
+    from watcher.models import RosterCandidate, Site
+    from watcher.services import roster_triage
+
+    req = _needs_review_request(sb)
+    cand = RosterCandidate.objects.create(url="https://nueva.com.ar",
+                                          status=RosterCandidate.Status.NEEDS_REVIEW)
+    with _as(sb, VIEWER) as v:
+        v.patch("/site_requests", params={"id": f"eq.{req}"}, json={"decision": decision})
+
+    def fake_approve(candidate):
+        site = Site.objects.create(name="Nueva", base_url="https://nueva.com.ar", platform="other")
+        candidate.site = site
+        candidate.status = RosterCandidate.Status.APPROVED
+        candidate.save()
+        return True, "re-checked: 9 listings"
+
+    monkeypatch.setattr(roster_triage, "log_rejections_to_github", lambda *a, **k: 0)  # never post from tests
+    report = process_site_requests(cloud, fetcher=_NoFetch(), approve=fake_approve)
+    assert report.processed[0][1] == status
+    row = sb.psql(f"select status || '/' || coalesce(decision, '-') from site_requests where id = {req}")
+    assert row == f"{status}/-"                      # decision consumed
+    cand.refresh_from_db()
+    assert cand.status == ("approved" if decision == "approve" else "rejected")

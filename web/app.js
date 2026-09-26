@@ -375,7 +375,7 @@ async function renderSites() {
 const REQUEST_BADGE = { pending: "badge-muted", processing: "badge-warn", onboarded: "badge-ok",
   needs_review: "badge-warn", rejected: "badge-muted", error: "badge-bad" };
 const REQUEST_LABEL = { pending: "waiting for the laptop", processing: "being checked", onboarded: "now watched",
-  needs_review: "needs review on the laptop", rejected: "can't be watched", error: "error" };
+  needs_review: "needs your review", rejected: "can't be watched", error: "error" };
 
 async function renderRequests() {
   const rows = await api.requests();
@@ -395,7 +395,7 @@ async function renderRequests() {
     }
   } },
     el("h2", {}, "Watch a new agency site"),
-    el("p", { class: "muted" }, "Your laptop detects the site's platform, tries a scrape and enables it if the result passes its quality checks. Otherwise it's left for you to review on the laptop."),
+    el("p", { class: "muted" }, "On its next run your laptop detects the site's platform (or works out a scraper config for an unknown one), tries a scrape, and enables it if the result passes its quality checks. Anything less certain waits for your review: approve or reject it below."),
     el("label", { class: "field", for: "req-url" }, el("span", {}, "Agency homepage"), url),
     el("label", { class: "field", for: "req-note" }, el("span", {}, "Note"), note),
     submit);
@@ -404,15 +404,28 @@ async function renderRequests() {
     rows.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
       el("thead", {}, el("tr", {}, ["Site", "Requested", "Status", "Result", ""].map((h) => el("th", {}, h)))),
       el("tbody", {}, rows.map((r) => el("tr", {},
-        el("td", { "data-label": "Site" }, r.url, r.note ? el("div", { class: "kind" }, r.note) : null),
+        el("td", { "data-label": "Site" }, el("div", {}, r.url, r.note ? el("div", { class: "kind" }, r.note) : null)),
         el("td", { "data-label": "Requested" }, ago(r.requested_at)),
         el("td", { "data-label": "Status" }, el("span", { class: `badge ${REQUEST_BADGE[r.status] || "badge-muted"}` },
           REQUEST_LABEL[r.status] || r.status)),
         el("td", { "data-label": "Result" }, r.result || "—"),
-        el("td", { "data-label": "" }, r.status === "pending" ? el("button", { class: "btn btn-small", type: "button",
-          onclick: async () => {
-            try { await api.withdrawRequest(r.id); route(); } catch (err) { toast(err.message); }
-          } }, "Withdraw") : null)))))) : el("p", { class: "empty" }, "No requests yet."));
+        el("td", { "data-label": "" }, requestActions(r))))))) : el("p", { class: "empty" }, "No requests yet."));
+}
+
+function requestActions(r) {
+  const act = (label, fn, cls = "btn btn-small") => el("button", { class: cls, type: "button", onclick: async () => {
+    try { await fn(); route(); } catch (err) { toast(`Couldn't save: ${err.message}`); }
+  } }, label);
+  if (r.status === "pending") return act("Withdraw", () => api.withdrawRequest(r.id));
+  if (r.status !== "needs_review") return null;
+  if (r.decision) {
+    return el("div", { class: "request-decision" },
+      el("span", { class: "kind" }, `${r.decision === "approve" ? "Approved" : "Rejected"}: applied on the laptop's next run.`),
+      act("Undo", () => api.decideRequest(r.id, null)));
+  }
+  return el("div", { class: "request-decision" },
+    act("✓ Approve", () => api.decideRequest(r.id, "approve"), "btn btn-small btn-primary"),
+    act("✕ Reject", () => api.decideRequest(r.id, "reject")));
 }
 
 route();
