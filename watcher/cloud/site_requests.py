@@ -18,9 +18,16 @@ from urllib.parse import urlsplit
 from django.utils import timezone
 
 from ..fetch.fetcher import build_fetcher
-from ..models import Site
+from ..models import RosterCandidate, Site
 from ..services.agency_list import normalize_url
-from ..services.roster_triage import _make_cmd, _onboard, _persist_candidate, triage_url
+from ..services.roster_triage import (
+    _make_cmd,
+    _onboard,
+    _persist_candidate,
+    approve_candidate,
+    reject_candidate,
+    triage_url,
+)
 
 MAX_PER_CYCLE = 5  # each one is a live crawl at >=5s per request
 # A request still "processing" after this long was interrupted (laptop slept
@@ -64,13 +71,41 @@ def _set(client, req_id, **values):
                   {**values, "updated_at": timezone.now().isoformat()})
 
 
+def process_decisions(client, report, approve=approve_candidate, reject=reject_candidate):
+    """Act on approve / reject decisions the user made in the web viewer for
+    requests that needed review (approval re-checks the site first)."""
+    decided = client.select("site_requests", {"status": "eq.needs_review", "decision": "not.is.null",
+                                              "order": "decided_at.asc"})
+    for req in decided:
+        url = normalize_url(req["url"])
+        cand = RosterCandidate.objects.filter(url=url).first()
+        try:
+            if cand is None:
+                status, result, site_id = "error", "No local candidate for this URL; request it again.", None
+            elif req["decision"] == "approve":
+                ok, msg = approve(cand)
+                cand.refresh_from_db()
+                status = "onboarded" if ok else "needs_review"
+                result, site_id = f"Approved from the web: {msg}", cand.site_id
+            else:
+                reject(cand, reason="Rejected from the web viewer")
+                status, result, site_id = "rejected", "Rejected from the web viewer.", None
+        except Exception as exc:
+            status, result, site_id = "error", f"{type(exc).__name__}: {exc}"[:300], None
+        # Clear the decision so a failed re-check isn't retried every cycle.
+        _set(client, req["id"], status=status, result=result[:1000], site_id=site_id, decision=None)
+        report.processed.append((url, status, result))
+    return report
+
+
 def process_site_requests(client, fetcher=None, triage=triage_url, limit=MAX_PER_CYCLE,
-                          is_private=_private_host):
+                          is_private=_private_host, approve=approve_candidate):
     """Handle up to ``limit`` pending requests; returns a RequestsReport."""
     report = RequestsReport()
     stale = (timezone.now() - STALE_PROCESSING).isoformat()
     client.update("site_requests", {"status": "eq.processing", "updated_at": f"lt.{stale}"},
                   {"status": "pending", "updated_at": timezone.now().isoformat()})
+    process_decisions(client, report, approve=approve)
     pending = client.select("site_requests", {"status": "eq.pending", "order": "requested_at.asc",
                                               "limit": str(limit)})
     if not pending:

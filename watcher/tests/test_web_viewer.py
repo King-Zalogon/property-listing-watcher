@@ -141,3 +141,14 @@ def test_no_csp_violations(browser, cloud):
     pg.wait_for_selector(".price-chart svg")
     ctx.close()
     assert not violations
+
+
+def test_approve_a_site_that_needs_review(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/requests")
+    page.get_by_role("button", name="✓ Approve").click()
+    expect(page.locator(".request-decision")).to_contain_text("applied on the laptop's next run")
+    assert cloud.psql("select decision from site_requests where url like '%propiedades-norte%'") == "approve"
+    page.get_by_role("button", name="Undo").click()
+    expect(page.get_by_role("button", name="✓ Approve")).to_be_visible()
