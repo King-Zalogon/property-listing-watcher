@@ -16,6 +16,17 @@
       <input type="hidden" name="next" value="{{ request.path }}">
       <label class="seen-toggle"><input type="checkbox" name="seen" onchange="this.form.submit()" {% if listing.seen %}checked{% endif %}> Seen</label>
     </form>
+    <form method="post" action="{% url 'watcher:triage' %}" class="inline-form">
+      {% csrf_token %}
+      <input type="hidden" name="listing_id" value="{{ listing.pk }}">
+      <input type="hidden" name="next" value="{{ request.path }}">
+      {% if listing.dismissed_at %}
+        <span class="badge badge-up">DISMISSED {{ listing.dismissed_at|date:"d/m" }}</span>
+        <button class="btn" name="action" value="restore">↺ Restore to matches</button>
+      {% else %}
+        <button class="btn" name="action" value="dismiss" title="Hide from open matches; it comes back if the price drops">✕ Not interested</button>
+      {% endif %}
+    </form>
   </div>
 
   <div class="stat-row">
@@ -71,6 +82,19 @@
       </div>
       <p class="kind">{{ observation_count }} observation(s) recorded; only price changes are listed.</p>
     {% endif %}
+  </div>
+
+  <div class="card">
+    <h2><label for="id_note">Your notes</label></h2>
+    <form method="post" action="{% url 'watcher:triage' %}">
+      {% csrf_token %}
+      <input type="hidden" name="listing_id" value="{{ listing.pk }}">
+      <input type="hidden" name="next" value="{{ request.path }}">
+      <textarea id="id_note" name="note" rows="3" maxlength="2000" class="note-input"
+                placeholder="e.g. called the agent; no balcony; visit Saturday 11:00">{{ listing.note }}</textarea>
+      <div class="mt-space-2"><button class="btn" name="action" value="note">Save note</button>
+        <span class="kind">Private: stored only in your local database.</span></div>
+    </form>
   </div>
 
   {% if twins %}
