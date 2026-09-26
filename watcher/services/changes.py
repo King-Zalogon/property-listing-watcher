@@ -6,9 +6,6 @@ fires after N consecutive misses (kickstart §5, M1 Change #5).
 """
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Optional
-
-from django.utils import timezone
 
 from ..models import ListingStatus
 
@@ -20,7 +17,7 @@ class PriceChange:
     new_price: Decimal
     currency: str
     delta: Decimal
-    pct: Optional[Decimal]
+    pct: Decimal | None
 
     @property
     def direction(self):

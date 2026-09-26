@@ -4,3 +4,4 @@
 # UI screenshots + design audit (manage.py screenshot_ui). After installing:
 #   python -m playwright install chromium
 playwright>=1.45        # Apache-2.0
+ruff>=0.6               # MIT, lint (config in pyproject.toml)

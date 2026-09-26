@@ -9,7 +9,6 @@ import subprocess
 from unittest.mock import patch
 
 import pytest
-from django.core.management import call_command
 
 from watcher.models import Platform, Site
 from watcher.services import manual_run

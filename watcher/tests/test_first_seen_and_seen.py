@@ -22,7 +22,6 @@ from watcher.models import (
 )
 from watcher.services.matching import days_ago_label
 
-
 # --- days-ago label ---------------------------------------------------------
 
 @pytest.mark.parametrize("delta_days,expected", [

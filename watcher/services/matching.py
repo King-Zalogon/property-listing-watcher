@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from django.utils import timezone
 
-from ..models import Currency, Listing, ListingStatus, SearchCriteria
+from ..models import Listing, ListingStatus, SearchCriteria
 from ..normalize import compute_cost_per_m2
 from .changes import detect_price_change
 
