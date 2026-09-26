@@ -99,7 +99,8 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"  {seen_mark} {listing.operation_type}{flag} | {price}{approx} | {cost} | {listing.property_type} | "
                 f"{listing.neighborhood} | {listing.address_block or '(no address)'} | "
-                f"{m2} | rooms={obs.rooms} | first seen {first_seen} | {listing.site.name} | by {listing.source_agency}\n"
+                f"{m2} | rooms={obs.rooms} | first seen {first_seen} | {listing.site.name} "
+                f"| by {listing.source_agency}\n"
                 f"      {listing.canonical_url}"
             )
 

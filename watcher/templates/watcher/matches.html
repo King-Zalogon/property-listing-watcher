@@ -3,7 +3,8 @@
 {% block main_class %}wide{% endblock %}
 {% block content %}
   <h1>Matches</h1>
-  <p class="sub">{{ matches|length }} active listing(s) matching your search criteria.</p>
+  <p class="sub">{{ total }} active listing(s) match your search criteria{% if dismissed_count %}, {{ dismissed_count }} dismissed{% endif %}.</p>
+  {% include "watcher/_freshness.html" %}
 
   {% for h in paused_sites %}
     <div class="banner bad">
@@ -14,12 +15,37 @@
     </div>
   {% endfor %}
 
+  {% if total %}
+    <form method="get" class="filter-bar" aria-label="Filter and sort matches">
+      <div class="segmented" role="group" aria-label="Show">
+        <a href="?show=open&amp;sort={{ sort }}{% if hide_seen %}&amp;hide_seen=1{% endif %}{% if search %}&amp;search={{ search }}{% endif %}" class="{% if show == 'open' %}on{% endif %}" {% if show == 'open' %}aria-current="true"{% endif %}>Open ({{ open_count }})</a>
+        <a href="?show=dismissed&amp;sort={{ sort }}{% if hide_seen %}&amp;hide_seen=1{% endif %}{% if search %}&amp;search={{ search }}{% endif %}" class="{% if show == 'dismissed' %}on{% endif %}" {% if show == 'dismissed' %}aria-current="true"{% endif %}>Dismissed ({{ dismissed_count }})</a>
+      </div>
+      <input type="hidden" name="show" value="{{ show }}">
+      {% if searches|length > 1 %}
+        <label class="inline-field">Search
+          <select name="search" onchange="this.form.submit()">
+            <option value="">All searches</option>
+            {% for s in searches %}<option value="{{ s.pk }}" {% if s.pk == search %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+          </select>
+        </label>
+      {% endif %}
+      <label class="inline-field">Sort
+        <select name="sort" onchange="this.form.submit()">
+          {% for key, label in sorts %}<option value="{{ key }}" {% if key == sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="inline-field"><input type="checkbox" name="hide_seen" value="1" onchange="this.form.submit()" {% if hide_seen %}checked{% endif %}> Hide seen</label>
+      <noscript><button class="btn" type="submit">Apply</button></noscript>
+    </form>
+  {% endif %}
+
   {% if matches %}
     <div class="table-wrap">
     <table class="stack">
       <thead>
         <tr>
-          <th>Status</th><th>Type</th><th>Neighborhood</th><th>Address</th>
+          <th>Status</th><th>Property</th><th>Address</th>
           <th class="num">Price (USD)</th>
           <th class="num"><span class="help" title="USD price divided by the m² figure shown in the next column. Sorted lowest-first by default (best value first); listings with no cost/m² sort last.">Cost/m²</span></th>
           <th class="num"><span class="help" title="Floor area. 'total' = total built area; 'covered' = covered area; 'land' = lot size. The kind is shown because sites expose different bases.">m²</span></th>
@@ -27,7 +53,7 @@
           <th><span class="help" title="Site the listing was found on. On shared-listing networks the publishing agency can differ; it is then shown underneath as “listed by”.">Site</span></th>
           <th><span class="help" title="When this listing was first observed by the watcher, and how long ago.">First seen</span></th>
           <th>Source</th>
-          <th class="num"><span class="help" title="Tick once you've reviewed a listing. Seen rows are dimmed but stay in the list, in the same cost/m² order. Re-cleared automatically if the price later changes.">Seen</span></th>
+          <th class="num"><span class="help" title="Tick once you've reviewed a listing: seen rows are dimmed but stay in the list (re-cleared if the price changes). ✕ dismisses a listing you're not interested in; it returns if the price drops.">Seen</span></th>
         </tr>
       </thead>
       <tbody>
@@ -42,9 +68,10 @@
                 </span>
               {% endif %}
             </td>
-            <td data-label="Type">{{ m.listing.property_type }}</td>
-            <td data-label="Neighborhood">{{ m.listing.neighborhood }}</td>
-            <td data-label="Address">{{ m.listing.address_block|default:"—" }}</td>
+            <td data-label="Property"><div>{{ m.listing.property_type|default:"—" }}<div class="kind">{{ m.listing.neighborhood }}</div>
+              {% if searches|length > 1 and m.searches|length < searches|length %}{% for name in m.searches %}<div class="kind search-tag" title="Matches the search “{{ name }}”">🔎 {{ name|truncatechars:24 }}</div>{% endfor %}{% endif %}</div></td>
+            <td data-label="Address"><div><a href="{% url 'watcher:listing' m.listing.pk %}" title="Price history, notes and details">{{ m.listing.address_block|default:"(no address)" }}</a>
+              {% if m.note %}<div class="kind note-snippet" title="{{ m.note }}">📝 {{ m.note|truncatechars:48 }}</div>{% endif %}</div></td>
             <td class="num" data-label="Price"><div>
               <span class="nowrap">{% if m.usd_price %}USD {{ m.usd_price|floatformat:"0g" }}{% else %}—{% endif %}</span>
               {% if m.converted %}<div class="approx help" title="This listing is priced in ARS; the USD figure is converted at the blue/MEP rate and is approximate. Verify on the source.">converted (approx.)</div>{% endif %}
@@ -54,6 +81,7 @@
                 <span class="kind">{{ m.observation.surface_kind }}</span>
               {% else %}—{% endif %}
               {% if m.cost_per_m2 and m.converted %}<div class="approx help" title="Derived from the ARS-converted (approximate) USD price.">approx.</div>{% endif %}
+              {% if m.vs_area_pct is not None %}<div><span class="vs-area {% if m.vs_area_pct <= -5 %}below{% elif m.vs_area_pct >= 5 %}above{% endif %}" title="Area median USD {{ m.area.median|floatformat:'0g' }}/m² across {{ m.area.count }} active listings in {{ m.area.neighborhood }} ({{ m.area.surface_kind }} m²)">{% if m.vs_area_pct > 0 %}+{% endif %}{{ m.vs_area_pct|floatformat:0 }}% vs area</span></div>{% endif %}
             </div></td>
             <td class="num" data-label="m²"><div>
               {% if m.observation.match_m2 %}{{ m.observation.match_m2|floatformat:"-2" }}
@@ -65,21 +93,38 @@
               {% if m.listing.source_agency and m.listing.source_agency != m.listing.site.name %}<div class="kind">listed by {{ m.listing.source_agency }}</div>{% endif %}</div></td>
             <td class="muted nowrap" data-label="First seen"><div>{{ m.days_ago }}<div class="kind">{{ m.first_seen|date:"Y-m-d" }}</div></div></td>
             <td data-label="Source"><a href="{{ m.listing.canonical_url }}" target="_blank" rel="noopener">View ↗</a></td>
-            <td class="num" data-label="Seen">
+            <td class="num nowrap row-actions" data-label="Seen"><div>
               <form method="post" action="{% url 'watcher:toggle_seen' %}" class="inline-form">
                 {% csrf_token %}
                 <input type="hidden" name="listing_id" value="{{ m.listing.pk }}">
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
                 <input type="checkbox" name="seen" onchange="this.form.submit()"
                        {% if m.seen %}checked{% endif %}
                        aria-label="Mark {{ m.listing.property_type }} in {{ m.listing.neighborhood }} as seen"
                        title="Mark as reviewed (persists immediately)">
               </form>
-            </td>
+              <form method="post" action="{% url 'watcher:triage' %}" class="inline-form">
+                {% csrf_token %}
+                <input type="hidden" name="listing_id" value="{{ m.listing.pk }}">
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                {% if m.dismissed %}
+                  <button class="icon-btn" name="action" value="restore" title="Restore to open matches"
+                          aria-label="Restore {{ m.listing.address_block|default:m.listing.property_type }}">↺</button>
+                {% else %}
+                  <button class="icon-btn" name="action" value="dismiss" title="Not interested: hide from open matches (returns if the price drops)"
+                          aria-label="Dismiss {{ m.listing.address_block|default:m.listing.property_type }}">✕</button>
+                {% endif %}
+              </form>
+            </div></td>
           </tr>
         {% endfor %}
       </tbody>
     </table>
     </div>
+  {% elif total %}
+    <p class="empty">No listings in this view.
+      {% if show == 'dismissed' %}Nothing is dismissed.{% elif hide_seen %}Everything open is marked seen — <a href="?show={{ show }}&amp;sort={{ sort }}">show seen listings</a>.{% else %}Every match is dismissed — see <a href="?show=dismissed">Dismissed</a>.{% endif %}
+    </p>
   {% else %}
     <p class="empty">
       No matching listings right now. For the v1 Villa Urquiza / USD&nbsp;45–80k criteria

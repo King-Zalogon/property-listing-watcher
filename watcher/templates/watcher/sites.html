@@ -6,6 +6,7 @@
   <p class="sub help" title="Scheduled runs happen automatically via Task Scheduler (scheduled_run.bat). These buttons are for on-demand manual checks only.">
     Scheduled runs happen automatically via Task Scheduler. Use the buttons below to check manually.
   </p>
+  {% include "watcher/_freshness.html" %}
 
   {% if run_in_progress %}
     <div class="banner bad">A run is already in progress — please wait for it to finish before starting another.</div>

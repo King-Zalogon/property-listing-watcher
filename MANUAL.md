@@ -70,9 +70,27 @@ Equivalent manual steps, if you'd rather run them yourself:
 listings that match your saved criteria, with a **View ↗** link to each original
 listing. Badges: **NEW** (first seen last run), **RESERVED** (held but shown),
 **up/down %** (price changed). Hover the dotted-underlined terms for help.
+Click a listing's **address** to open its page: current price, cost per m²,
+change since first seen, days on market, a **price-history chart** (hover or
+tab through the points) with a table of every price change, and any matching
+listing on another site (a duplicate flag).
 
-**Control panel & theme:** the top nav has **Matches · Criteria · Duplicates ·
-Sites · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
+**Triage:** above the table, switch between **Open** and **Dismissed**, pick a
+sort (cost/m², price, newest, size) and tick **Hide seen**. The **✕** on a row
+(or **Not interested** on the listing page) dismisses a listing: it leaves the
+Open view but comes back automatically if its price **drops**. Use **↺** in the
+Dismissed view to restore it by hand. The listing page has a private **notes**
+box; a note's first words show under the address in the table.
+
+**Is it a good price?** Under each cost/m², **"−12% vs area"** compares the
+listing with the median USD/m² of *all* active listings the watcher sees in the
+same neighborhood (same operation and m² basis). **▼** in green = cheaper than
+the area; **▲** = pricier. It appears only when at least 5 comparable listings
+exist; hover it for the median and sample size. Sort by **Cheapest vs area** to
+bring the best relative deals to the top.
+
+**Control panel & theme:** the sidebar has **Matches · Criteria · Duplicates ·
+Sites · Runs · Candidates · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
 default; your choice is remembered). Every page, including Matches, asks you to
 log in (the superuser from setup) the first time. The UI is responsive — it
 works from your phone on the same network too.
@@ -88,7 +106,12 @@ python manage.py run_watch
 #   --no-alerts      don't send notifications this run
 ```
 
-**Check it's healthy:**
+**Check it's healthy:** Matches and Sites show **"Last checked N h ago"**
+under the title, and turn it into a warning banner when no crawl has
+succeeded within the staleness window (24 h by default) — usually a sign the
+Task Scheduler job stopped. The **Runs** page lists every crawl (scheduled,
+**Run now**, or terminal) with per-site results; expand a row's *Sites* cell
+for details. From a terminal:
 ```powershell
 python manage.py status
 ```
@@ -161,6 +184,14 @@ auto-added by default.
 ---
 
 ## 4. Editing your search criteria
+
+You can keep **several saved searches** (e.g. "Villa Urquiza up to USD 80k" and
+"Coghlan 2+ rooms"). A listing is a match when it fits **any** enabled one. On
+the **Criteria** page, pick a search from the tabs to edit it; **＋ New search**
+and **Duplicate** create one that starts **disabled** (tick *Enabled* when it's
+ready), and **Delete this search** removes it. On **Matches**, the *Search*
+selector narrows the table to one search, and a 🔎 tag under a listing says
+which search it matched when it doesn't match all of them.
 
 Open the **Criteria** page in the top nav (in-app, no admin needed) — or
 Admin → **Search criteria**. On save you get a message listing exactly what

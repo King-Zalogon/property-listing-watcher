@@ -6,9 +6,6 @@ fires after N consecutive misses (kickstart §5, M1 Change #5).
 """
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Optional
-
-from django.utils import timezone
 
 from ..models import ListingStatus
 
@@ -20,16 +17,19 @@ class PriceChange:
     new_price: Decimal
     currency: str
     delta: Decimal
-    pct: Optional[Decimal]
+    pct: Decimal | None
 
     @property
     def direction(self):
         return "up" if self.delta > 0 else "down"
 
 
-def detect_price_change(listing):
-    """Compare the two most recent observations on their native amount."""
-    obs = list(listing.observations.all()[:2])  # ordered newest-first
+def detect_price_change(listing, recent=None):
+    """Compare the two most recent observations on their native amount.
+
+    ``recent``: those observations newest-first, when the caller already has
+    them (the Matches page prefetches them for every listing at once)."""
+    obs = list(recent if recent is not None else listing.observations.all()[:2])
     if len(obs) < 2:
         return None
     new, old = obs[0], obs[1]

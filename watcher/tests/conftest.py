@@ -1,7 +1,12 @@
 import pathlib
+from datetime import timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from django.utils import timezone
+
+from watcher.models import Currency, Listing, Observation, Operation, Platform, SearchCriteria, Site
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 BASE_URL = "https://www.hakimprop.com.ar"
@@ -43,3 +48,24 @@ def fake_site():
 def routes(**pages):
     """Build a URL->body map for the Tokko crawl walk."""
     return pages
+
+
+@pytest.fixture
+def match_world(db):
+    SearchCriteria.objects.create(
+        name="vu", enabled=True, neighborhoods=["Villa Urquiza"],
+        operation_type=Operation.SALE, price_currency=Currency.USD,
+        price_min=Decimal("45000"), price_max=Decimal("80000"), m2_min=Decimal("35"),
+    )
+    site = Site.objects.create(name="Hakim", base_url="https://x", platform=Platform.TOKKO)
+    listing = Listing.objects.create(
+        site=site, publication_id="9", canonical_url="https://x/p/9-depto",
+        operation_type=Operation.SALE, property_type="Departamento",
+        neighborhood="Villa Urquiza", address_block="Calle Falsa 123",
+        first_seen=timezone.now() - timedelta(days=5),
+    )
+    Observation.objects.create(
+        listing=listing, native_price=Decimal("60000"),
+        native_currency=Currency.USD, total_m2=Decimal("47"), surface_kind="total",
+    )
+    return listing

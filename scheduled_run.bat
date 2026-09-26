@@ -17,5 +17,5 @@ if not exist "%PYEXE%" (
   exit /b 1
 )
 
-"%PYEXE%" manage.py run_watch >> run_watch.log 2>&1
+"%PYEXE%" manage.py run_watch --trigger scheduled >> run_watch.log 2>&1
 endlocal

@@ -6,9 +6,12 @@ import time
 from django.conf import settings as dj_settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.defaultfilters import floatformat
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 
 from .forms import SearchCriteriaForm
 from .models import (
@@ -19,19 +22,95 @@ from .models import (
     SearchCriteria,
     Site,
     SiteHealth,
+    SiteRun,
+    WatchRun,
 )
-from .services import manual_sync
+from .services import manual_sync, run_log
 from .services.manual_run import is_running, run_now
-from .services.matching import all_matches
+from .services.matching import SORTS, all_matches, area_comparison, triage
+from .services.price_history import build_chart, price_points
 from .services.roster_triage import approve_candidate, reject_candidate
+
+
+def _freshness_context():
+    return {"freshness": run_log.freshness(), "stale_hours": dj_settings.WATCHER["STALE_HOURS"]}
 
 
 @login_required
 def matches_view(request):
-    matches = all_matches()
+    show = request.GET.get("show", "open")
+    searches = list(SearchCriteria.objects.filter(enabled=True).order_by("id"))
+    try:
+        search = int(request.GET.get("search", ""))
+    except ValueError:
+        search = None
+    sort = request.GET.get("sort", "cost_m2")
+    hide_seen = request.GET.get("hide_seen") == "1"
+    everything = all_matches()
+    matches, dismissed_count = triage(everything, show=show, sort=sort, hide_seen=hide_seen,
+                                      search=search)
     paused_sites = SiteHealth.objects.filter(paused=True).select_related("site")
-    return render(request, "watcher/matches.html",
-                  {"active": "matches", "matches": matches, "paused_sites": paused_sites})
+    return render(request, "watcher/matches.html", {
+        "active": "matches", "matches": matches, "total": len(everything),
+        "dismissed_count": dismissed_count,
+        "open_count": sum(1 for m in everything
+                          if not m.dismissed and (search is None or search in m.search_ids)),
+        "paused_sites": paused_sites,
+        "show": show, "sort": sort, "hide_seen": hide_seen,
+        "sorts": [(k, label) for k, (label, _) in SORTS.items()],
+        "searches": searches, "search": search,
+        "filtered": show != "open" or hide_seen or search is not None,
+        **_freshness_context()})
+
+
+def _money(currency, amount):
+    return f"{currency} {floatformat(amount, '0g')}"
+
+
+@login_required
+def listing_view(request, pk):
+    """One listing: current figures, price-history chart, change table, and
+    any cross-site duplicates (pending or confirmed)."""
+    listing = get_object_or_404(Listing.objects.select_related("site"), pk=pk)
+    obs = listing.observations.first()
+    points = price_points(listing)
+    # Two renderings: SVG text scales with its viewBox, so a phone gets its own
+    # narrower geometry instead of a shrunk desktop chart (CSS picks one).
+    chart = build_chart(points, listing.last_seen)
+    chart_sm = build_chart(points, listing.last_seen, width=360, height=220, left=56,
+                           x_tick_count=2)
+    first, last = (points[0], points[-1]) if points else (None, None)
+    total_pct = None
+    if first and first.currency == last.currency and first.price and len(points) > 1:
+        total_pct = float((last.price - first.price) / first.price * 100)
+    flags = (DuplicateFlag.objects.filter(Q(listing_a=listing) | Q(listing_b=listing))
+             .exclude(status=DuplicateFlag.Status.REJECTED)
+             .select_related("listing_a__site", "listing_b__site"))
+    twins = [{"flag": f, "other": f.listing_b if f.listing_a_id == listing.pk else f.listing_a}
+             for f in flags]
+    return render(request, "watcher/listing.html", {
+        "active": "matches", "listing": listing, "obs": obs, "points": points,
+        "changes": list(reversed(points)), "chart": chart, "chart_sm": chart_sm,
+        "total_pct": total_pct, "days_listed": (listing.last_seen - listing.first_seen).days,
+        "observation_count": listing.observations.count(), "twins": twins,
+        "current_price": _money(last.currency, last.price) if last else None,
+        **dict(zip(("area", "vs_area_pct"), area_comparison(listing, obs), strict=True)),
+    })
+
+
+@login_required
+def runs_view(request):
+    runs = (WatchRun.objects.prefetch_related("site_runs")
+            .annotate(sites_total=Count("site_runs"),
+                      sites_ok=Count("site_runs", filter=Q(site_runs__outcome=SiteRun.Outcome.OK)),
+                      total_new=Sum("site_runs__new_count", default=0),
+                      total_price_changes=Sum("site_runs__price_changes", default=0),
+                      total_delisted=Sum("site_runs__delisted", default=0))
+            # Explicit: Meta.ordering is ignored on GROUP BY (annotated) queries.
+            .order_by("-started_at", "-id")[:50])
+    return render(request, "watcher/runs.html", {
+        "active": "runs", "runs": runs,
+        "retain_days": dj_settings.WATCHER["RETAIN_RUNS_DAYS"], **_freshness_context()})
 
 
 @login_required
@@ -47,30 +126,98 @@ def toggle_seen_view(request):
     listing = get_object_or_404(Listing, pk=request.POST.get("listing_id"))
     listing.seen = bool(request.POST.get("seen"))
     listing.save(update_fields=["seen"])
+    return _back(request)
+
+
+def _back(request):
+    """Redirect to the posted same-host ``next`` URL (keeps the Matches
+    filters or returns to the listing page), else to Matches."""
+    nxt = request.POST.get("next")
+    if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}):
+        return redirect(nxt)
     return redirect("watcher:matches")
 
 
 @login_required
+def triage_view(request):
+    """Dismiss / restore a listing, or save its private note (POST only)."""
+    if request.method != "POST":
+        return redirect("watcher:matches")
+    listing = get_object_or_404(Listing, pk=request.POST.get("listing_id"))
+    action = request.POST.get("action")
+    if action == "dismiss":
+        listing.dismissed_at = timezone.now()
+        listing.save(update_fields=["dismissed_at"])
+        messages.success(request, f"Dismissed {listing.address_block or listing.property_type}. "
+                                  "It comes back if the price drops.")
+    elif action == "restore":
+        listing.dismissed_at = None
+        listing.save(update_fields=["dismissed_at"])
+        messages.success(request, f"Restored {listing.address_block or listing.property_type}.")
+    elif action == "note":
+        listing.note = (request.POST.get("note") or "").strip()[:2000]
+        listing.save(update_fields=["note"])
+        messages.success(request, "Note saved." if listing.note else "Note cleared.")
+    else:
+        messages.error(request, "Unknown action.")
+    return _back(request)
+
+
+@login_required
 def criteria_view(request):
-    criteria = SearchCriteria.objects.order_by("id").first()
-    if criteria is None:
-        messages.warning(request, "No search criteria exist yet. Run "
-                                  "`python manage.py seed_data` or add one in admin.")
-        return render(request, "watcher/criteria.html", {"active": "criteria", "form": None})
+    """Saved searches: pick one (``?id=``, default the first) and edit it.
+
+    A listing matches if it satisfies *any* enabled search; the Matches page
+    labels which one(s)."""
+    searches = list(SearchCriteria.objects.order_by("id"))
+    if not searches:
+        return render(request, "watcher/criteria.html",
+                      {"active": "criteria", "form": None, "searches": []})
+    selected = request.GET.get("id")
+    criteria = next((c for c in searches if str(c.pk) == selected), searches[0])
 
     if request.method == "POST":
         form = SearchCriteriaForm(request.POST)
         if form.is_valid():
             changes = form.apply(criteria)
             if changes:
-                messages.success(request, "Saved. " + " · ".join(changes))
+                messages.success(request, f"Saved “{criteria.name}”. " + " · ".join(changes))
             else:
                 messages.info(request, "No changes to save.")
-            return redirect("watcher:criteria")
+            return redirect(f"{reverse('watcher:criteria')}?id={criteria.pk}")
     else:
         form = SearchCriteriaForm(initial=SearchCriteriaForm.initial_from(criteria))
-    return render(request, "watcher/criteria.html",
-                  {"active": "criteria", "form": form, "criteria": criteria})
+    return render(request, "watcher/criteria.html", {
+        "active": "criteria", "form": form, "criteria": criteria, "searches": searches})
+
+
+@login_required
+def criteria_add_view(request):
+    """Create a search (POST). ``copy_from`` duplicates an existing one."""
+    if request.method != "POST":
+        return redirect("watcher:criteria")
+    source = SearchCriteria.objects.filter(pk=request.POST.get("copy_from")).first()
+    if source:
+        new = source
+        new.pk = None
+        new.name = f"{source.name} (copy)"[:120]
+    else:
+        new = SearchCriteria(name="New search")
+    # New searches start disabled so a half-edited one never changes Matches.
+    new.enabled = False
+    new.save()
+    messages.success(request, f"Created “{new.name}”. It stays off until you enable it.")
+    return redirect(f"{reverse('watcher:criteria')}?id={new.pk}")
+
+
+@login_required
+def criteria_delete_view(request):
+    if request.method != "POST":
+        return redirect("watcher:criteria")
+    criteria = get_object_or_404(SearchCriteria, pk=request.POST.get("id"))
+    messages.success(request, f"Deleted “{criteria.name}”.")
+    criteria.delete()
+    return redirect("watcher:criteria")
 
 
 def _listing_card(listing):
@@ -133,6 +280,7 @@ def sites_view(request):
         "sync_in_progress": manual_sync.is_running(),
         "pending_candidates": RosterCandidate.objects.filter(
             status=RosterCandidate.Status.NEEDS_REVIEW).count(),
+        **_freshness_context(),
     })
 
 

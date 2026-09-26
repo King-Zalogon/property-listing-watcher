@@ -34,7 +34,8 @@ if exist "%PYEXE%" (
 )
 
 echo [2/4] Installing dependencies...
-"%PYEXE%" -m pip install -r requirements.txt
+REM requirements.lock pins exact versions so every machine gets the same set.
+"%PYEXE%" -m pip install -r requirements.lock
 if errorlevel 1 (
   echo [!] pip install failed. See the output above.
   pause

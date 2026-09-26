@@ -11,6 +11,8 @@ from .models import (
     Site,
     SiteConfig,
     SiteHealth,
+    SiteRun,
+    WatchRun,
 )
 
 
@@ -136,3 +138,26 @@ class SiteHealthAdmin(admin.ModelAdmin):
     @admin.display(description="delisted")
     def delisted_count(self, obj):
         return obj.site.listings.filter(status="delisted").count()
+
+
+class SiteRunInline(admin.TabularInline):
+    model = SiteRun
+    extra = 0
+    can_delete = False
+    fields = readonly_fields = ("site_name", "outcome", "pages_fetched", "seen", "new_count",
+                                "price_changes", "delisted", "note", "error")
+
+
+@admin.register(WatchRun)
+class WatchRunAdmin(admin.ModelAdmin):
+    """Read-only history: rows are written by run_watch only."""
+    list_display = ("started_at", "trigger", "status", "site_filter", "match_alerts_sent",
+                    "health_alerts_sent", "new_duplicate_flags")
+    list_filter = ("status", "trigger")
+    inlines = [SiteRunInline]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False

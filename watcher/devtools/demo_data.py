@@ -23,7 +23,9 @@ from ..models import (
     SearchCriteria,
     Site,
     SiteHealth,
+    SiteRun,
     SurfaceKind,
+    WatchRun,
 )
 from ..normalize import address_block_key, compute_cost_per_m2
 
@@ -37,7 +39,7 @@ _LISTINGS = [
     ("hakim", "7001", "Departamento", "Villa Urquiza", "Av. Triunvirato al 4500",
      2, "42", "USD", ["69000"], "active", False, 0),
     ("hakim", "7002", "Departamento", "Villa Urquiza", "Monroe al 5100",
-     3, "61.5", "USD", ["82000", "78500"], "active", False, 12),
+     3, "61.5", "USD", ["84000", "82000", "82000", "78500"], "active", False, 12),
     ("hakim", "7003", "PH", "Villa Urquiza", "Bauness al 2300",
      3, "74", "USD", ["79000"], "reserved", False, 30),
     ("hakim", "7004", "Departamento", "Villa Urquiza", "Pedro Ignacio Rivera al 4800",
@@ -64,7 +66,9 @@ def create_demo_user():
 
 def build_demo_data():
     """Create the demo dataset. Assumes an empty, migrated database."""
-    now = timezone.now()
+    # Anchored to the start of the hour so two captures taken close together
+    # (screenshot_ui --compare) render identical timestamps.
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
     create_demo_user()
 
     sites = {
@@ -96,6 +100,11 @@ def build_demo_data():
         name="Villa Urquiza — venta USD 45–80k", neighborhoods=["Villa Urquiza"],
         operation_type=Operation.SALE, price_currency=Currency.USD,
         price_min=45000, price_max=80000, m2_min=35)
+    SearchCriteria.objects.create(
+        name="2+ rooms up to USD 75k", neighborhoods=["Villa Urquiza", "Coghlan"],
+        operation_type=Operation.SALE, price_currency=Currency.USD, price_max=75000, rooms_min=2)
+    SearchCriteria.objects.create(name="Rentals in Belgrano", enabled=False,
+                                  operation_type=Operation.RENT, neighborhoods=["Belgrano"])
 
     listings = {}
     for (site_key, pub_id, ptype, hood, address, rooms, m2, currency, prices,
@@ -127,6 +136,13 @@ def build_demo_data():
                 if len(prices) > 1 else first_seen)
         listings[pub_id] = listing
 
+    # Triage states: one dismissed listing, one with a private note.
+    Listing.objects.filter(pk=listings["7004"].pk).update(dismissed_at=now - timedelta(days=2))
+    Listing.objects.filter(pk=listings["7001"].pk).update(
+        note="Visit Saturday 11:00 — ask about expensas and the terrace permit.")
+
+    _demo_runs(sites, now)
+
     DuplicateFlag.objects.create(
         listing_a=listings["7002"], listing_b=listings["m-312"],
         match_reason="Same address block (monroe 5100), rooms 3, m² within 1%.")
@@ -149,3 +165,32 @@ def build_demo_data():
         url="https://bonillo.com.ar", platform="xintel",
         status=RosterCandidate.Status.APPROVED, site=sites["bonillo"],
         reason="Onboarded as Xintel site.", decided_at=now - timedelta(days=4))
+
+
+def _demo_runs(sites, now):
+    """Three recent runs: a clean scheduled one, a manual single-site one, and
+    the latest scheduled run where Elite hit a parse anomaly."""
+    specs = [
+        (now - timedelta(hours=26), WatchRun.Trigger.SCHEDULED, "", [
+            ("hakim", SiteRun.Outcome.OK, 70, 1, 0), ("mandia", SiteRun.Outcome.OK, 48, 2, 1),
+            ("elite", SiteRun.Outcome.OK, 24, 0, 1)]),
+        (now - timedelta(hours=5), WatchRun.Trigger.MANUAL, "Mandia", [
+            ("mandia", SiteRun.Outcome.OK, 48, 0, 0)]),
+        (now - timedelta(hours=2), WatchRun.Trigger.SCHEDULED, "", [
+            ("hakim", SiteRun.Outcome.OK, 71, 1, 1), ("mandia", SiteRun.Outcome.OK, 49, 1, 0),
+            ("elite", SiteRun.Outcome.ANOMALY, 0, 0, 0)]),
+    ]
+    for started, trigger, site_filter, rows in specs:
+        run = WatchRun.objects.create(
+            started_at=started, finished_at=started + timedelta(seconds=41 * len(rows)),
+            trigger=trigger, site_filter=site_filter, fx_rate=FX_RATE, fx_source="dolarapi blue",
+            status=(WatchRun.Status.PARTIAL if any(o != SiteRun.Outcome.OK for _, o, *_ in rows)
+                    else WatchRun.Status.OK),
+            match_alerts_sent=sum(new for *_, new, _ in rows))
+        for key, outcome, seen, new, changes in rows:
+            SiteRun.objects.create(
+                run=run, site=sites[key], site_name=sites[key].name, outcome=outcome,
+                pages_fetched=0 if outcome == SiteRun.Outcome.ANOMALY else 3, seen=seen,
+                new_count=new, price_changes=changes,
+                note=("0 of 24 cards had a price — selector drift?"
+                      if outcome == SiteRun.Outcome.ANOMALY else ""))

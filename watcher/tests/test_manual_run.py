@@ -9,11 +9,11 @@ import subprocess
 from unittest.mock import patch
 
 import pytest
-from django.core.management import call_command
 
-from watcher.models import Platform, Site
+from watcher.models import Platform, Site, SiteRun, WatchRun
 from watcher.services import manual_run
 from watcher.services.manual_run import RunResult, is_running, run_now
+from watcher.services.run_log import finish_run, start_run
 
 
 class _FakeCompleted:
@@ -23,31 +23,56 @@ class _FakeCompleted:
         self.stderr = stderr
 
 
-SAMPLE_STDOUT = (
-    "FX: 1 USD = 1200 ARS [dolarapi/blue]\n"
-    "[Hakim] pages=2 seen=70 new=0 reactivated=0 price_changes=0 delisted=0 complete=True\n"
-    "match alerts sent: 0\n"
-    "health alerts: no change\n"
-)
+def _child_records_run(outcome=SiteRun.Outcome.OK, status_error=""):
+    """subprocess.run stand-in that does what the real run_watch child does:
+    record a manual WatchRun with one SiteRun, then exit 0."""
+    def fake_run(cmd, **kwargs):
+        site, _ = Site.objects.get_or_create(name="Hakim", base_url="https://h",
+                                             platform=Platform.TOKKO)
+        run = start_run(trigger=WatchRun.Trigger.MANUAL)
+        SiteRun.objects.create(run=run, site=site, site_name="Hakim", outcome=outcome,
+                               pages_fetched=2, seen=70)
+        finish_run(run, error=status_error)
+        return _FakeCompleted(stdout="(output format is irrelevant now)")
+    return fake_run
 
 
 # --- unit: services.manual_run -----------------------------------------------
 
-def test_run_now_success_summarizes_site_line():
-    with patch("watcher.services.manual_run.subprocess.run", return_value=_FakeCompleted(stdout=SAMPLE_STDOUT)) as m:
+pytestmark = pytest.mark.django_db
+
+
+def test_run_now_success_summarizes_recorded_run():
+    with patch("watcher.services.manual_run.subprocess.run", side_effect=_child_records_run()) as m:
         result = run_now(site_name="Hakim")
     assert result.ok is True
     assert "Hakim: 70 listings checked, 0 new, 0 price changes" in result.message
     args = m.call_args[0][0]
     assert "run_watch" in args
     assert "--site" in args and "Hakim" in args
+    assert args[args.index("--trigger") + 1] == "manual"
 
 
 def test_run_now_all_sites_omits_site_flag():
-    with patch("watcher.services.manual_run.subprocess.run", return_value=_FakeCompleted(stdout=SAMPLE_STDOUT)) as m:
+    with patch("watcher.services.manual_run.subprocess.run", side_effect=_child_records_run()) as m:
         run_now(site_name=None)
     args = m.call_args[0][0]
     assert "--site" not in args
+
+
+def test_run_now_reports_anomaly_from_run_record():
+    with patch("watcher.services.manual_run.subprocess.run",
+               side_effect=_child_records_run(outcome=SiteRun.Outcome.ANOMALY)):
+        result = run_now()
+    assert "Hakim: parse anomaly, paused" in result.message
+
+
+def test_run_now_failed_run_is_not_ok():
+    with patch("watcher.services.manual_run.subprocess.run",
+               side_effect=_child_records_run(status_error="RuntimeError: boom")):
+        result = run_now()
+    assert result.ok is False
+    assert "boom" in result.message
 
 
 def test_run_now_nonzero_exit_is_failure():
@@ -59,13 +84,19 @@ def test_run_now_nonzero_exit_is_failure():
     assert "boom" in result.message
 
 
-def test_run_now_timeout_is_reported_not_raised():
-    with patch("watcher.services.manual_run.subprocess.run",
-               side_effect=subprocess.TimeoutExpired(cmd="run_watch", timeout=90)):
+def test_run_now_timeout_is_reported_and_closes_the_run_record():
+    def slow_child(cmd, **kwargs):
+        start_run(trigger=WatchRun.Trigger.MANUAL)  # child starts, then is killed
+        raise subprocess.TimeoutExpired(cmd="run_watch", timeout=90)
+
+    with patch("watcher.services.manual_run.subprocess.run", side_effect=slow_child):
         result = run_now()
     assert result.ok is False
     assert "timed out" in result.message
     assert "90" in result.message
+    run = WatchRun.objects.get()
+    assert run.status == WatchRun.Status.FAILED
+    assert "Timed out" in run.error
 
 
 def test_run_now_already_running_skips_subprocess():
@@ -82,14 +113,18 @@ def test_run_now_already_running_skips_subprocess():
 
 
 def test_run_now_releases_lock_after_completion():
-    with patch("watcher.services.manual_run.subprocess.run", return_value=_FakeCompleted(stdout=SAMPLE_STDOUT)):
+    with patch("watcher.services.manual_run.subprocess.run", side_effect=_child_records_run()):
         run_now()
     assert is_running() is False
 
 
-def test_summarize_falls_back_to_raw_output_when_format_unrecognized():
-    msg = manual_run._summarize("some unexpected output format")
-    assert "some unexpected output format" in msg
+def test_run_now_without_a_run_record_falls_back_to_output_tail():
+    # e.g. a child from an older checkout that doesn't record runs yet.
+    with patch("watcher.services.manual_run.subprocess.run",
+               return_value=_FakeCompleted(stdout="some unexpected output format")):
+        result = run_now()
+    assert result.ok is True
+    assert "some unexpected output format" in result.message
 
 
 # --- integration: view/URL wiring (run_now mocked) --------------------------
