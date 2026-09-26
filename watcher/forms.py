@@ -4,6 +4,13 @@ from django import forms
 from .models import Currency, Operation
 
 
+def _plain(value):
+    """Decimal("45000.00") -> 45000 so the form shows what the user typed."""
+    if value is not None and value == value.to_integral_value():
+        return int(value)
+    return value
+
+
 def _join(values):
     return ", ".join(values or [])
 
@@ -62,8 +69,8 @@ class SearchCriteriaForm(forms.Form):
             "neighborhoods": _join(c.neighborhoods),
             "operation_type": c.operation_type,
             "price_currency": c.price_currency,
-            "price_min": c.price_min, "price_max": c.price_max,
-            "m2_min": c.m2_min, "m2_max": c.m2_max,
+            "price_min": _plain(c.price_min), "price_max": _plain(c.price_max),
+            "m2_min": _plain(c.m2_min), "m2_max": _plain(c.m2_max),
             "property_types": _join(c.property_types),
             "rooms_min": c.rooms_min, "rooms_max": c.rooms_max,
         }

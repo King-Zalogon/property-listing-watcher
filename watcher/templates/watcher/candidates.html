@@ -16,7 +16,7 @@
   <h2>Needs review ({{ pending|length }})</h2>
   {% if pending %}
     <div class="table-wrap">
-      <table>
+      <table class="stack">
         <thead>
           <tr>
             <th>URL</th><th>Platform</th><th class="num">Listings</th>
@@ -26,16 +26,17 @@
         <tbody>
           {% for c in pending %}
             <tr>
-              <td><a href="{{ c.url }}" target="_blank" rel="noopener">{{ c.url }} ↗</a></td>
-              <td>{% if c.platform %}{{ c.platform }}{% else %}<span class="muted">—</span>{% endif %}</td>
-              <td class="num">{% if c.listing_count is not None %}{{ c.listing_count }}{% else %}—{% endif %}</td>
-              <td>{% if c.sample_neighborhoods %}{{ c.sample_neighborhoods|join:", " }}{% else %}<span class="muted">—</span>{% endif %}</td>
-              <td>{{ c.reason }}</td>
-              <td>
+              <td class="stack-head" data-label=""><a href="{{ c.url }}" target="_blank" rel="noopener">{{ c.url }} ↗</a></td>
+              <td data-label="Platform">{% if c.platform %}{{ c.platform }}{% else %}<span class="muted">—</span>{% endif %}</td>
+              <td class="num" data-label="Listings">{% if c.listing_count is not None %}{{ c.listing_count }}{% else %}—{% endif %}</td>
+              <td data-label="Neighborhoods">{% if c.sample_neighborhoods %}{{ c.sample_neighborhoods|join:", " }}{% else %}<span class="muted">—</span>{% endif %}</td>
+              <td data-label="Why">{{ c.reason }}</td>
+              <td data-label="">
                 <form method="post" class="inline-form">
                   {% csrf_token %}
                   <input type="hidden" name="candidate_id" value="{{ c.pk }}">
-                  <input type="text" name="reason" placeholder="reject reason (optional)" class="reject-reason">
+                  <input type="text" name="reason" placeholder="reject reason (optional)" class="reject-reason"
+                         aria-label="Reason for rejecting {{ c.url }} (optional)">
                   <button class="btn btn-ok" type="submit" name="action" value="approve"
                           title="Onboard as an enabled site (re-confirms with a fresh dry-run first)">Approve</button>
                   <button class="btn btn-danger" type="submit" name="action" value="reject"
@@ -54,20 +55,20 @@
   {% if recent %}
     <h2>Recent decisions</h2>
     <div class="table-wrap">
-      <table>
+      <table class="stack">
         <thead><tr><th>URL</th><th>Platform</th><th>Status</th><th>Reason</th><th>Logged</th></tr></thead>
         <tbody>
           {% for c in recent %}
             <tr>
-              <td><a href="{{ c.url }}" target="_blank" rel="noopener">{{ c.url }} ↗</a></td>
-              <td>{% if c.platform %}{{ c.platform }}{% else %}<span class="muted">—</span>{% endif %}</td>
-              <td>
+              <td class="stack-head" data-label=""><a href="{{ c.url }}" target="_blank" rel="noopener">{{ c.url }} ↗</a></td>
+              <td data-label="Platform">{% if c.platform %}{{ c.platform }}{% else %}<span class="muted">—</span>{% endif %}</td>
+              <td data-label="Status">
                 {% if c.status == 'approved' %}<span class="badge badge-new">approved</span>
                 {% elif c.status == 'rejected' %}<span class="badge badge-up">rejected</span>
                 {% else %}<span class="badge badge-reserved">{{ c.status }}</span>{% endif %}
               </td>
-              <td>{{ c.reason }}</td>
-              <td>{% if c.status == 'rejected' %}{% if c.logged_to_github %}✓{% else %}<span class="muted">—</span>{% endif %}{% endif %}</td>
+              <td data-label="Reason">{{ c.reason }}</td>
+              <td data-label="Logged">{% if c.status == 'rejected' %}{% if c.logged_to_github %}✓{% else %}<span class="muted">—</span>{% endif %}{% endif %}</td>
             </tr>
           {% endfor %}
         </tbody>

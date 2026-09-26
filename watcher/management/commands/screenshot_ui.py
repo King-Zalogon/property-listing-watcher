@@ -1,0 +1,46 @@
+"""Screenshot every UI page (demo data, throwaway DB) and audit the result.
+
+    python manage.py screenshot_ui                       # desktop+mobile, dark+light
+    python manage.py screenshot_ui --pages matches sites --viewports mobile
+    python manage.py screenshot_ui --scenarios demo empty
+
+Output: screenshots/<scenario>/<page>--<viewport>--<theme>.png plus
+screenshots/report.md (automated findings). Needs the dev extras:
+``pip install -r requirements-dev.txt && python -m playwright install chromium``.
+"""
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+
+from watcher.devtools.screenshots import PAGES, SCENARIOS, THEMES, VIEWPORTS, capture
+
+
+class Command(BaseCommand):
+    help = "Capture UI screenshots with demo data and run design/accessibility checks."
+
+    def add_arguments(self, parser):
+        parser.add_argument("--out", default=str(settings.BASE_DIR / "screenshots"),
+                            help="Output folder (wiped first). Default: ./screenshots")
+        parser.add_argument("--pages", nargs="+", choices=list(PAGES))
+        parser.add_argument("--viewports", nargs="+", choices=list(VIEWPORTS),
+                            default=["desktop", "mobile"])
+        parser.add_argument("--themes", nargs="+", choices=list(THEMES), default=list(THEMES))
+        parser.add_argument("--scenarios", nargs="+", choices=list(SCENARIOS), default=["demo"],
+                            help="demo = populated data; empty = empty states.")
+        parser.add_argument("--no-audit", action="store_true", help="Screenshots only.")
+        parser.add_argument("--strict", action="store_true",
+                            help="Exit non-zero if any automated finding is reported.")
+
+    def handle(self, *args, **opts):
+        try:
+            shots = capture(settings.BASE_DIR, opts["out"], pages=opts["pages"],
+                            viewports=opts["viewports"], themes=opts["themes"],
+                            scenarios=opts["scenarios"], audit=not opts["no_audit"],
+                            log=self.stdout.write)
+        except RuntimeError as exc:
+            raise CommandError(str(exc)) from exc
+        issues = sum(s.issue_count for s in shots)
+        style = self.style.WARNING if issues else self.style.SUCCESS
+        self.stdout.write(style(f"{len(shots)} screenshot(s), {issues} finding(s). "
+                                f"See {opts['out']}/report.md"))
+        if opts["strict"] and issues:
+            raise CommandError(f"{issues} UI finding(s) reported (--strict).")

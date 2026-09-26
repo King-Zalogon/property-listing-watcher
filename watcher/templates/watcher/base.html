@@ -27,7 +27,7 @@
          text was only 2.6-2.7:1 against either accent value (fails 4.5:1). ---- */
     :root {
       --bg-0:#0f141a; --bg-1:#161c24; --bg-2:#1e2630; --bg-3:#27313d;
-      --text-0:#e7edf3; --text-1:#9fb0c0; --text-2:#7d8d9c;
+      --text-0:#e7edf3; --text-1:#9fb0c0; --text-2:#8a9aa8;
       --border:#2a333f; --border-strong:#63768a;
       --accent:#70a1eb; --accent-ink:#bcd6ff; --accent-bg:#13294a; --on-accent:#0f141a;
       --ok-bg:#13331f; --ok-ink:#79e0a3;
@@ -46,7 +46,7 @@
       --border:#e3e7ec; --border-strong:#8090a0;
       --accent:#1558d6; --accent-ink:#0b3ea0; --accent-bg:#e8f0ff; --on-accent:#ffffff;
       --ok-bg:#e7f6ea; --ok-ink:#1a7f37;
-      --warn-bg:#fff4e5; --warn-ink:#b25e00;
+      --warn-bg:#fff4e5; --warn-ink:#9a5100;
       --danger-bg:#fdecec; --danger-ink:#b42318;
       --shadow:0 1px 2px rgba(16,24,40,.06), 0 2px 8px rgba(16,24,40,.06);
     }
@@ -81,11 +81,11 @@
 
     .app-shell { display:flex; min-height:100vh; }
     .sidebar {
-      width:216px; flex-shrink:0; background:var(--bg-1); border-right:1px solid var(--border);
+      width:240px; flex-shrink:0; background:var(--bg-1); border-right:1px solid var(--border);
       display:flex; flex-direction:column; position:sticky; top:0; height:100vh; overflow-y:auto;
     }
-    .sidebar-header { display:flex; align-items:center; justify-content:space-between; padding:var(--space-4) var(--space-3); gap:var(--space-2); }
-    .sidebar-header .brand { font-weight:700; font-size:1.02rem; white-space:nowrap; overflow:hidden; }
+    .sidebar-header { display:flex; align-items:center; justify-content:space-between; padding:var(--space-4) var(--space-2) var(--space-4) var(--space-3); gap:var(--space-1); }
+    .sidebar-header .brand { font-weight:700; font-size:.92rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .sidebar-collapse-btn, .drawer-close-btn {
       background:none; border:1px solid var(--border); border-radius:var(--radius); color:var(--text-1);
       cursor:pointer; padding:var(--space-1) var(--space-2); min-width:32px; min-height:32px; flex-shrink:0;
@@ -131,6 +131,7 @@
     /* ---- Cards & tables ---- */
     .card { background:var(--bg-1); border:1px solid var(--border); border-radius:var(--radius);
             box-shadow:var(--shadow); padding:var(--space-4); margin:var(--space-4) 0; }
+    .card > h2:first-child { margin-top:0; }
     .table-wrap { overflow-x:auto; border:1px solid var(--border); border-radius:var(--radius);
                   background:var(--bg-1); box-shadow:var(--shadow); margin-top:var(--space-4); }
     table { border-collapse:collapse; width:100%; min-width:640px; }
@@ -149,6 +150,11 @@
     tbody tr.seen-row:hover td { opacity:.8; }
     tbody tr.seen-row:hover td:last-child { opacity:1; }
     td.num,th.num { text-align:right; font-variant-numeric:tabular-nums; }
+    .nowrap { white-space:nowrap; }
+    /* Key/value tables (Settings): no min-width, long values wrap instead of
+       pushing the page sideways on phones. */
+    table.kv { min-width:0; }
+    table.kv td { overflow-wrap:anywhere; }
 
     /* ---- Badges / banners ---- */
     .badge { display:inline-block; padding:.12rem var(--space-2); border-radius:var(--radius-full); font-size:.72rem;
@@ -183,13 +189,17 @@
     .btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2);
          padding:var(--space-2) var(--space-4);border-radius:var(--radius);border:1px solid var(--border-strong);
          background:var(--bg-2);color:var(--text-0);cursor:pointer;font-size:.9rem;text-decoration:none;
-         min-height:40px;}
+         min-height:40px;white-space:nowrap;}
     .btn:hover{background:var(--bg-3);text-decoration:none;}
     .btn:disabled{opacity:.55;cursor:not-allowed;}
     .btn-primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600;}
     .btn-ok{background:var(--ok-bg);border-color:var(--border-strong);color:var(--ok-ink);}
     .btn-danger{background:var(--danger-bg);border-color:var(--border-strong);color:var(--danger-ink);}
     .inline-form{display:inline;}
+    td .btn{padding:var(--space-2) var(--space-3);}
+    .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}
+    input[type=checkbox]{width:1.15rem;height:1.15rem;accent-color:var(--accent);vertical-align:middle;}
+    .banner-detail{margin:var(--space-1) 0;}
     .reject-reason{max-width:150px;min-height:32px;padding:var(--space-1) var(--space-2);font-size:.82rem;vertical-align:middle;}
     /* Section 6.3 / 3.4: async-action feedback (used by JS toggling [data-busy]) */
     .btn[data-busy]{opacity:.7;cursor:progress;}
@@ -206,6 +216,31 @@
     footer.app{max-width:1120px;margin:var(--space-8) auto var(--space-6);padding:0 var(--space-6);
                color:var(--text-2);font-size:.8rem;}
 
+    /* Tablets: the full sidebar would leave ~540px for content, so it shows
+       icons only here regardless of the saved preference. */
+    @media (min-width:768px) and (max-width:1100px){
+      .sidebar { width:60px; }
+      .sidebar-header { justify-content:center; }
+      .sidebar-header .brand, .nav-label, .sidebar-collapse-btn { display:none; }
+    }
+    @media (max-width:1023px){
+      /* Data tables marked .stack become one card per row below 1024px (phones, tablets), so every
+         field (price, m², link) is visible without sideways scrolling. Each
+         cell's data-label supplies the column name. */
+      table.stack{min-width:0;}
+      table.stack thead{display:none;}
+      table.stack tr{display:block;border-bottom:1px solid var(--border);padding:var(--space-2) 0;}
+      table.stack tr:last-child{border-bottom:none;}
+      table.stack td{display:flex;justify-content:space-between;align-items:baseline;gap:var(--space-4);
+                     border:none;padding:var(--space-1) var(--space-3);text-align:right;}
+      table.stack td::before{content:attr(data-label);color:var(--text-1);font-weight:600;text-align:left;flex-shrink:0;}
+      table.stack td[data-label=""]::before{content:none;}
+      table.stack td a{display:inline-flex;align-items:center;min-height:32px;}
+      table.stack td.stack-head{justify-content:flex-start;text-align:left;gap:var(--space-2);flex-wrap:wrap;font-weight:600;}
+      table.stack tbody tr:hover td{background:none;}
+      table.stack td[data-label=""]{justify-content:flex-start;}
+      table.stack td.actions{gap:var(--space-2);}
+    }
     @media (max-width:767px){
       .app-shell { display:block; }
       .sidebar {
@@ -235,6 +270,7 @@
       main{padding:0 var(--space-4);margin:var(--space-4) auto;}
       h1{font-size:1.3rem;}
       th,td{padding:var(--space-2) var(--space-2);}
+      input[type=checkbox]{width:24px;height:24px;}
     }
   </style>
 </head>

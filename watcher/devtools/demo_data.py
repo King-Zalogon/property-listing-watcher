@@ -1,0 +1,151 @@
+"""Deterministic demo data for UI screenshots and design review.
+
+Populates every page's interesting states: new / re-priced / reserved / seen /
+ARS-converted matches, a paused site, a disabled site, pending duplicates and
+roster candidates in each bucket. Never run this against the real database —
+``seed_demo`` refuses unless ``PW_DB_PATH`` points somewhere else.
+"""
+from datetime import timedelta
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+
+from ..models import (
+    Currency,
+    DuplicateFlag,
+    Listing,
+    ListingStatus,
+    Observation,
+    Operation,
+    Platform,
+    RosterCandidate,
+    SearchCriteria,
+    Site,
+    SiteHealth,
+    SurfaceKind,
+)
+from ..normalize import address_block_key, compute_cost_per_m2
+
+DEMO_USER = "demo"
+DEMO_PASSWORD = "demo"
+FX_RATE = Decimal("1200")
+
+# (site key, pub id, type, neighborhood, address, rooms, m2, currency,
+#  price history oldest->newest, status, seen, days since first seen)
+_LISTINGS = [
+    ("hakim", "7001", "Departamento", "Villa Urquiza", "Av. Triunvirato al 4500",
+     2, "42", "USD", ["69000"], "active", False, 0),
+    ("hakim", "7002", "Departamento", "Villa Urquiza", "Monroe al 5100",
+     3, "61.5", "USD", ["82000", "78500"], "active", False, 12),
+    ("hakim", "7003", "PH", "Villa Urquiza", "Bauness al 2300",
+     3, "74", "USD", ["79000"], "reserved", False, 30),
+    ("hakim", "7004", "Departamento", "Villa Urquiza", "Pedro Ignacio Rivera al 4800",
+     1, "36", "USD", ["52000"], "active", True, 45),
+    ("mandia", "m-311", "Departamento", "Villa Urquiza", "Av. Congreso al 4700",
+     2, "48", "ARS", ["78000000"], "active", False, 3),
+    ("mandia", "m-312", "Departamento", "Villa Urquiza", "Monroe al 5100",
+     3, "62", "USD", ["78500"], "active", False, 5),
+    ("mandia", "m-313", "Casa", "Villa Urquiza",
+     "Avenida General Manuel Belgrano esquina Superí al 2900 (entrada por pasillo)",
+     4, "110", "USD", ["145000"], "active", False, 8),  # outside price range
+    ("elite", "e-90", "Departamento", "Coghlan", "Estomba al 2600",
+     2, "50", "USD", ["71000"], "active", False, 2),  # outside neighborhoods
+    ("elite", "e-91", "Departamento", "Villa Urquiza", "Olazábal al 4900",
+     2, "44", "USD", ["64000", "60000"], "active", True, 20),
+]
+
+
+def create_demo_user():
+    User = get_user_model()
+    if not User.objects.filter(username=DEMO_USER).exists():
+        User.objects.create_superuser(DEMO_USER, "demo@example.invalid", DEMO_PASSWORD)
+
+
+def build_demo_data():
+    """Create the demo dataset. Assumes an empty, migrated database."""
+    now = timezone.now()
+    create_demo_user()
+
+    sites = {
+        "hakim": Site.objects.create(
+            name="Hakim Propiedades", base_url="https://www.hakimprop.com.ar",
+            platform=Platform.TOKKO),
+        "mandia": Site.objects.create(
+            name="Mandia Propiedades", base_url="https://mandiapropiedades.com",
+            platform=Platform.PIXEL, site_config={"user_id": "600"}),
+        "elite": Site.objects.create(
+            name="Elite Propiedades", base_url="https://elitepropiedades.com.ar",
+            platform=Platform.REALHOMES),
+        "bonillo": Site.objects.create(
+            name="Bonillo Negocios Inmobiliarios", base_url="https://bonillo.com.ar",
+            platform=Platform.XINTEL, enabled=False),
+    }
+    SiteHealth.objects.create(site=sites["hakim"], last_run_at=now - timedelta(hours=2),
+                              last_success_at=now - timedelta(hours=2))
+    SiteHealth.objects.create(site=sites["mandia"], last_run_at=now - timedelta(hours=2),
+                              last_success_at=now - timedelta(hours=2))
+    SiteHealth.objects.create(
+        site=sites["elite"], last_run_at=now - timedelta(hours=2),
+        last_success_at=now - timedelta(days=3), parse_anomaly=True, paused=True,
+        expected_fields_present=False,
+        note="0 of 24 cards had a price — selector drift? Paused until reviewed.")
+    SiteHealth.objects.create(site=sites["bonillo"])
+
+    SearchCriteria.objects.create(
+        name="Villa Urquiza — venta USD 45–80k", neighborhoods=["Villa Urquiza"],
+        operation_type=Operation.SALE, price_currency=Currency.USD,
+        price_min=45000, price_max=80000, m2_min=35)
+
+    listings = {}
+    for (site_key, pub_id, ptype, hood, address, rooms, m2, currency, prices,
+         status, seen, age_days) in _LISTINGS:
+        site = sites[site_key]
+        first_seen = now - timedelta(days=age_days, hours=1)
+        listing = Listing.objects.create(
+            site=site, publication_id=pub_id,
+            canonical_url=f"{site.base_url}/p/{pub_id}",
+            operation_type=Operation.SALE, property_type=ptype, neighborhood=hood,
+            address_block=address, address_block_key=address_block_key(address),
+            source_agency=site.name, first_seen=first_seen, last_seen=now,
+            status=ListingStatus(status), seen=seen,
+            latest_price=Decimal(prices[-1]), latest_currency=currency)
+        for i, price in enumerate(prices):
+            native = Decimal(price)
+            usd = native / FX_RATE if currency == Currency.ARS else None
+            usd_price = usd if usd is not None else native
+            Observation.objects.create(
+                listing=listing, native_price=native, native_currency=currency,
+                covered_m2=Decimal(m2), surface_kind=SurfaceKind.COVERED, rooms=rooms,
+                usd_equivalent=usd.quantize(Decimal("0.01")) if usd is not None else None,
+                fx_rate=FX_RATE if usd is not None else None,
+                fx_rate_source="dolarapi blue" if usd is not None else "",
+                converted=usd is not None,
+                cost_per_m2=compute_cost_per_m2(usd_price, Decimal(m2)),
+                # Older observations first; the newest one lands "now".
+                scraped_at=first_seen + (now - first_seen) * (i / max(len(prices) - 1, 1))
+                if len(prices) > 1 else first_seen)
+        listings[pub_id] = listing
+
+    DuplicateFlag.objects.create(
+        listing_a=listings["7002"], listing_b=listings["m-312"],
+        match_reason="Same address block (monroe 5100), rooms 3, m² within 1%.")
+
+    RosterCandidate.objects.create(
+        url="https://www.inmobiliaria-ejemplo.com.ar", platform="tokko",
+        status=RosterCandidate.Status.NEEDS_REVIEW,
+        reason="Tokko detected but only 3 listings enumerated; may be a partial catalog.",
+        listing_count=3, complete=False, sample_neighborhoods=["Villa Urquiza", "Belgrano"])
+    RosterCandidate.objects.create(
+        url="https://propiedades-norte.com.ar", platform="",
+        status=RosterCandidate.Status.NEEDS_REVIEW,
+        reason="No known platform; listings rendered client-side.",
+        listing_count=None, complete=None)
+    RosterCandidate.objects.create(
+        url="https://www.otra-agencia.com.ar", platform="pixel",
+        status=RosterCandidate.Status.REJECTED,
+        reason="Only rentals; no sale listings.", decided_at=now - timedelta(days=1))
+    RosterCandidate.objects.create(
+        url="https://bonillo.com.ar", platform="xintel",
+        status=RosterCandidate.Status.APPROVED, site=sites["bonillo"],
+        reason="Onboarded as Xintel site.", decided_at=now - timedelta(days=4))
