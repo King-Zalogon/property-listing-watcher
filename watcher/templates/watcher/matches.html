@@ -81,6 +81,7 @@
                 <span class="kind">{{ m.observation.surface_kind }}</span>
               {% else %}—{% endif %}
               {% if m.cost_per_m2 and m.converted %}<div class="approx help" title="Derived from the ARS-converted (approximate) USD price.">approx.</div>{% endif %}
+              {% if m.vs_area_pct is not None %}<div><span class="vs-area {% if m.vs_area_pct <= -5 %}below{% elif m.vs_area_pct >= 5 %}above{% endif %}" title="Area median USD {{ m.area.median|floatformat:'0g' }}/m² across {{ m.area.count }} active listings in {{ m.area.neighborhood }} ({{ m.area.surface_kind }} m²)">{% if m.vs_area_pct > 0 %}+{% endif %}{{ m.vs_area_pct|floatformat:0 }}% vs area</span></div>{% endif %}
             </div></td>
             <td class="num" data-label="m²"><div>
               {% if m.observation.match_m2 %}{{ m.observation.match_m2|floatformat:"-2" }}

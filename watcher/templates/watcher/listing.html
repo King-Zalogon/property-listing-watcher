@@ -39,6 +39,7 @@
       <div class="stat-label">Cost per m²</div>
       <div class="stat-value">{% if obs.cost_per_m2 %}USD {{ obs.cost_per_m2|floatformat:"0g" }}{% else %}—{% endif %}</div>
       {% if obs.match_m2 %}<div class="kind">{{ obs.match_m2|floatformat:"-2" }} m² {{ obs.surface_kind }}{% if obs.rooms %} · {{ obs.rooms }} rooms{% endif %}</div>{% endif %}
+      {% if vs_area_pct is not None %}<div class="vs-area {% if vs_area_pct <= -5 %}below{% elif vs_area_pct >= 5 %}above{% endif %}">{% if vs_area_pct > 0 %}+{% endif %}{{ vs_area_pct|floatformat:0 }}% vs area median (USD {{ area.median|floatformat:"0g" }}, {{ area.count }} listings)</div>{% endif %}
     </div>
     <div class="stat">
       <div class="stat-label">Change since first seen</div>
