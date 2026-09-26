@@ -129,3 +129,16 @@ def test_prune_runs_keeps_recent_and_newest():
     assert WatchRun.objects.count() == 1
     # The newest run survives even when everything is older than the window.
     assert prune_runs(1, now=now) == 0
+
+
+def test_start_run_closes_abandoned_runs():
+    now = timezone.now()
+    old = start_run()
+    WatchRun.objects.filter(pk=old.pk).update(started_at=now - timedelta(hours=3))
+    recent = start_run()
+    WatchRun.objects.filter(pk=recent.pk).update(started_at=now - timedelta(minutes=10))
+    start_run()
+    old.refresh_from_db()
+    recent.refresh_from_db()
+    assert old.status == WatchRun.Status.FAILED and "Interrupted" in old.error
+    assert recent.status == WatchRun.Status.RUNNING   # could still be genuinely running

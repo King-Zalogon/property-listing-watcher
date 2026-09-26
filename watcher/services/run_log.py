@@ -10,8 +10,17 @@ from django.utils import timezone
 
 from ..models import SiteRun, WatchRun
 
+# A run still "running" after this long was killed without closing its record
+# (power loss, a hard kill): the next run closes it so history stays honest.
+ABANDONED_AFTER = timedelta(hours=2)
+
 
 def start_run(trigger=WatchRun.Trigger.CLI, site_filter="", fx=None):
+    now = timezone.now()
+    WatchRun.objects.filter(status=WatchRun.Status.RUNNING,
+                            started_at__lt=now - ABANDONED_AFTER).update(
+        status=WatchRun.Status.FAILED, finished_at=now,
+        error="Interrupted: the process ended without finishing this run.")
     return WatchRun.objects.create(
         trigger=trigger, site_filter=site_filter or "",
         fx_rate=fx.rate if fx else None, fx_source=fx.source if fx else "",
