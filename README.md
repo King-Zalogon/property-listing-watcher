@@ -34,7 +34,7 @@ This project runs in a **conda environment** named `property-watcher`.
 ```powershell
 conda create -n property-watcher python=3.11 -y
 conda activate property-watcher
-pip install -r requirements.txt
+pip install -r requirements.lock    # exact pinned versions (see "Dependencies")
 python manage.py migrate
 python manage.py seed_data          # Hakim + Mandia + v1 criteria
 python manage.py createsuperuser    # for the admin UI
@@ -221,11 +221,28 @@ active session, self-email does not.
    - *Conditions*: start only if a network connection is available.
 3. Test with **Run** in Task Scheduler, then check `run_watch.log`.
 
+## Dependencies
+
+`requirements.txt` / `requirements-dev.txt` list what the project needs (ranges);
+`requirements.lock` / `requirements-dev.lock` pin the exact versions every machine
+and CI install (generated with [uv](https://docs.astral.sh/uv/), `--universal` so
+one lock covers Windows and Linux). After editing a `requirements*.txt`, re-lock:
+
+```powershell
+pip install uv
+uv pip compile requirements.txt --universal --python-version 3.11 -o requirements.lock
+uv pip compile requirements-dev.txt --universal --python-version 3.11 -o requirements-dev.lock
+# to upgrade everything, add --upgrade
+```
+
+CI fails if a lock no longer matches its `.txt`.
+
 ## Tests
 
 ```powershell
 conda activate property-watcher
 pytest -q
+ruff check .        # lint (pip install -r requirements-dev.txt)
 ```
 
 Parser tests run fully offline against saved raw-HTTP fixtures in
@@ -249,7 +266,9 @@ python manage.py screenshot_ui --pages matches sites --viewports mobile --strict
 ```
 
 Output: `screenshots/<scenario>/<page>--<viewport>--<theme>.png` and
-`screenshots/report.md` (git-ignored). `--strict` exits non-zero on any finding;
+`screenshots/report.md` (git-ignored). `--compare <earlier-output-dir>`
+pixel-diffs against a previous capture and lists what changed, with
+highlighted diff images, so a CSS tweak's side effects are easy to spot. `--strict` exits non-zero on any finding;
 CI runs it that way and uploads the images as the `ui-screenshots` artifact.
 Claude Code picks up the review loop from `.claude/skills/ui-review/SKILL.md`.
 

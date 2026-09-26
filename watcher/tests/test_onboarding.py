@@ -8,7 +8,6 @@ from watcher.onboarding import induction, llm
 
 from .conftest import fixture
 
-
 # --- rung 3: wrapper induction ---------------------------------------------
 
 def _two_elite_cards():

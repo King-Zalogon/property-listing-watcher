@@ -4,11 +4,13 @@ USD is the comparison currency. ARS listings are compared on their converted
 USD value (computed + stored at ingest), and flagged approximate. The v1 45k
 floor is honored via ``price_min`` (kickstart §5).
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from statistics import median
 
+from django.db.models import Prefetch
 from django.utils import timezone
 
-from ..models import Currency, Listing, ListingStatus, SearchCriteria
+from ..models import Listing, ListingStatus, Observation, SearchCriteria
 from ..normalize import compute_cost_per_m2
 from .changes import detect_price_change
 
@@ -41,6 +43,12 @@ class Match:
     first_seen: object = None      # listing.first_seen (Prompt #20)
     days_ago: str = ""             # "today" / "1 day ago" / "N days ago"
     seen: bool = False             # user has reviewed this listing (Prompt #20)
+    dismissed: bool = False        # "not interested" (hidden from the default view)
+    note: str = ""
+    searches: list = field(default_factory=list)  # names of the searches it matches
+    search_ids: list = field(default_factory=list)
+    area: object = None            # AreaStat for this listing's peer group, if big enough
+    vs_area_pct: float | None = None  # cost/m² vs the area median (negative = cheaper)
 
 
 def exclusion_reason(criteria, listing, obs):
@@ -94,39 +102,49 @@ def _passes(criteria, listing, obs):
     return exclusion_reason(criteria, listing, obs) is None
 
 
-def matches_for(criteria):
-    """Return Match objects for active listings satisfying the criteria."""
-    # Reserved listings are included (labeled) — a reservation can fall through,
-    # so a reserved-but-matching property is still an opportunity for the user.
-    qs = (
-        Listing.objects.filter(
-            status__in=[ListingStatus.ACTIVE, ListingStatus.RESERVED]
-        )
+def _candidates():
+    """Active + reserved listings with only their two newest observations.
+
+    Reserved listings are included (labeled) — a reservation can fall through,
+    so a reserved-but-matching property is still an opportunity for the user.
+    The sliced prefetch keeps this one query no matter how much history each
+    listing has accumulated (every run appends an Observation).
+    """
+    recent = Observation.objects.order_by("-scraped_at", "-id")[:2]
+    return list(
+        Listing.objects.filter(status__in=[ListingStatus.ACTIVE, ListingStatus.RESERVED])
         .select_related("site")
-        .prefetch_related("observations")
+        .prefetch_related(Prefetch("observations", queryset=recent, to_attr="recent_obs"))
     )
-    results = []
-    for listing in qs:
-        obs = listing.observations.first()  # newest (model Meta ordering)
-        if obs and _passes(criteria, listing, obs):
-            results.append(
-                Match(
-                    listing=listing,
-                    observation=obs,
-                    usd_price=obs.usd_price,
-                    converted=bool(obs.converted),
-                    # Derived at render time from the current observation, not
-                    # the stored field -- always reflects usd_price/match_m2
-                    # as shown, regardless of whether cost_per_m2 was backfilled.
-                    cost_per_m2=compute_cost_per_m2(obs.usd_price, obs.match_m2),
-                    is_new=listing.observations.count() == 1,
-                    price_change=detect_price_change(listing),
-                    status=listing.status,
-                    first_seen=listing.first_seen,
-                    days_ago=days_ago_label(listing.first_seen),
-                    seen=listing.seen,
-                )
-            )
+
+
+def _build_match(listing):
+    obs = listing.recent_obs[0]
+    return Match(
+        listing=listing,
+        observation=obs,
+        usd_price=obs.usd_price,
+        converted=bool(obs.converted),
+        # Derived at render time from the current observation, not
+        # the stored field -- always reflects usd_price/match_m2
+        # as shown, regardless of whether cost_per_m2 was backfilled.
+        cost_per_m2=compute_cost_per_m2(obs.usd_price, obs.match_m2),
+        is_new=len(listing.recent_obs) == 1,  # only one observation ever
+        price_change=detect_price_change(listing, listing.recent_obs),
+        status=listing.status,
+        first_seen=listing.first_seen,
+        days_ago=days_ago_label(listing.first_seen),
+        seen=listing.seen,
+        dismissed=listing.dismissed_at is not None,
+        note=listing.note,
+    )
+
+
+def matches_for(criteria, candidates=None):
+    """Return Match objects for active listings satisfying the criteria."""
+    candidates = _candidates() if candidates is None else candidates
+    results = [_build_match(listing) for listing in candidates
+               if listing.recent_obs and _passes(criteria, listing, listing.recent_obs[0])]
     _sort_by_cost_per_m2(results)
     return results
 
@@ -137,15 +155,101 @@ def _sort_by_cost_per_m2(matches):
     matches.sort(key=lambda m: (m.cost_per_m2 is None, m.cost_per_m2 or 0))
 
 
+SORTS = {
+    # key -> (label, sort key). None values always sort last.
+    "cost_m2": ("Cost/m² (low first)", lambda m: (m.cost_per_m2 is None, m.cost_per_m2 or 0)),
+    "price": ("Price (low first)", lambda m: (m.usd_price is None, m.usd_price or 0)),
+    "newest": ("Newest first", lambda m: -m.first_seen.timestamp()),
+    "vs_area": ("Cheapest vs area", lambda m: (m.vs_area_pct is None, m.vs_area_pct or 0)),
+    "m2": ("m² (large first)", lambda m: (m.observation.match_m2 is None, -(m.observation.match_m2 or 0))),
+}
+
+
+def triage(matches, *, show="open", sort="cost_m2", hide_seen=False, search=None):
+    """Filter/sort for the Matches page. ``show``: open (not dismissed),
+    dismissed, or all; ``search``: only matches of that SearchCriteria id.
+    Returns (visible, dismissed_count)."""
+    if search is not None:
+        matches = [m for m in matches if search in m.search_ids]
+    dismissed_count = sum(1 for m in matches if m.dismissed)
+    if show == "open":
+        matches = [m for m in matches if not m.dismissed]
+    elif show == "dismissed":
+        matches = [m for m in matches if m.dismissed]
+    if hide_seen:
+        matches = [m for m in matches if not m.seen]
+    key = SORTS.get(sort, SORTS["cost_m2"])[1]
+    return sorted(matches, key=key), dismissed_count
+
+
+AREA_MIN_SAMPLE = 5
+
+
+@dataclass
+class AreaStat:
+    neighborhood: str
+    surface_kind: str
+    median: object   # Decimal USD/m²
+    count: int
+
+
+def area_medians(candidates):
+    """Median USD/m² per (neighborhood, operation, surface kind) over every
+    active/reserved listing -- not just matches -- so "cheap for the area" is
+    judged against the whole market the watcher sees. Groups smaller than
+    AREA_MIN_SAMPLE are left out (a median of 2 says nothing)."""
+    groups = {}
+    for listing in candidates:
+        if not listing.recent_obs or not listing.neighborhood:
+            continue
+        obs = listing.recent_obs[0]
+        cost = compute_cost_per_m2(obs.usd_price, obs.match_m2)
+        if cost is None:
+            continue
+        key = (listing.neighborhood, listing.operation_type, obs.surface_kind)
+        groups.setdefault(key, []).append(cost)
+    return {key: AreaStat(key[0], key[2], median(costs), len(costs))
+            for key, costs in groups.items() if len(costs) >= AREA_MIN_SAMPLE}
+
+
+def area_comparison(listing, obs):
+    """(AreaStat, pct) for one listing's current observation, or (None, None)."""
+    cost = compute_cost_per_m2(obs.usd_price, obs.match_m2) if obs else None
+    if cost is None:
+        return None, None
+    stat = area_medians(_candidates()).get((listing.neighborhood, listing.operation_type, obs.surface_kind))
+    if stat is None or not stat.median:
+        return None, None
+    return stat, float((cost - stat.median) / stat.median * 100)
+
+
+def _attach_area(match, medians):
+    key = (match.listing.neighborhood, match.listing.operation_type, match.observation.surface_kind)
+    stat = medians.get(key)
+    if stat is None or match.cost_per_m2 is None or not stat.median:
+        return
+    match.area = stat
+    match.vs_area_pct = float((match.cost_per_m2 - stat.median) / stat.median * 100)
+
+
 def all_matches():
-    """Matches across every enabled criteria, de-duplicated by listing."""
-    seen = set()
+    """Matches across every enabled criteria, de-duplicated by listing; each
+    Match lists every search it satisfies (``searches``, with ids in
+    ``search_ids``)."""
+    by_listing = {}
     out = []
-    for criteria in SearchCriteria.objects.filter(enabled=True):
-        for m in matches_for(criteria):
-            if m.listing.id not in seen:
-                seen.add(m.listing.id)
+    candidates = _candidates()  # loaded once, tested against every search
+    for criteria in SearchCriteria.objects.filter(enabled=True).order_by("id"):
+        for m in matches_for(criteria, candidates):
+            existing = by_listing.get(m.listing.id)
+            if existing is None:
+                by_listing[m.listing.id] = existing = m
                 out.append(m)
+            existing.searches.append(criteria.name)
+            existing.search_ids.append(criteria.id)
+    medians = area_medians(candidates)
+    for m in out:
+        _attach_area(m, medians)
     # Re-sort after merging: matches_for's per-criteria order doesn't hold
     # once multiple enabled criteria are interleaved.
     _sort_by_cost_per_m2(out)

@@ -27,6 +27,9 @@ class Command(BaseCommand):
         parser.add_argument("--scenarios", nargs="+", choices=list(SCENARIOS), default=["demo"],
                             help="demo = populated data; empty = empty states.")
         parser.add_argument("--no-audit", action="store_true", help="Screenshots only.")
+        parser.add_argument("--compare", metavar="DIR",
+                            help="Pixel-diff against an earlier output folder (e.g. captured on "
+                                 "main) and list changed pages in the report.")
         parser.add_argument("--strict", action="store_true",
                             help="Exit non-zero if any automated finding is reported.")
 
@@ -35,12 +38,15 @@ class Command(BaseCommand):
             shots = capture(settings.BASE_DIR, opts["out"], pages=opts["pages"],
                             viewports=opts["viewports"], themes=opts["themes"],
                             scenarios=opts["scenarios"], audit=not opts["no_audit"],
-                            log=self.stdout.write)
+                            log=self.stdout.write, compare_to=opts["compare"])
         except RuntimeError as exc:
             raise CommandError(str(exc)) from exc
         issues = sum(s.issue_count for s in shots)
         style = self.style.WARNING if issues else self.style.SUCCESS
         self.stdout.write(style(f"{len(shots)} screenshot(s), {issues} finding(s). "
                                 f"See {opts['out']}/report.md"))
+        if opts["compare"]:
+            changed = [s for s in shots if s.visual in ("changed", "new")]
+            self.stdout.write(f"{len(changed)} screenshot(s) differ from {opts['compare']}.")
         if opts["strict"] and issues:
             raise CommandError(f"{issues} UI finding(s) reported (--strict).")

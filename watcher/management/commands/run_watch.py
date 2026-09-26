@@ -6,12 +6,13 @@ duplicate detection, and prints a run summary.
 from django.core.management.base import BaseCommand
 
 from watcher.fetch.fetcher import build_fetcher
-from watcher.models import Site, SiteHealth
+from watcher.models import Site, SiteHealth, WatchRun
 from watcher.services.alerts import run_alerts
 from watcher.services.currency import fetch_fx_rate
 from watcher.services.dedup import find_duplicate_candidates
 from watcher.services.health_alerts import run_operational_alerts
 from watcher.services.ingest import RunReport, ingest_site
+from watcher.services.run_log import finish_run, record_site, record_skipped, start_run
 
 
 class Command(BaseCommand):
@@ -30,14 +31,30 @@ class Command(BaseCommand):
         parser.add_argument(
             "--no-alerts", action="store_true", help="Skip sending notifications this run."
         )
+        parser.add_argument(
+            "--trigger", choices=WatchRun.Trigger.values, default=WatchRun.Trigger.CLI,
+            help="Recorded in run history (scheduled_run.bat passes 'scheduled').",
+        )
 
     def handle(self, *args, **options):
+        # Every invocation is recorded (WatchRun + per-site SiteRun) so the UI
+        # can show run history / "last checked" without parsing this output.
+        run = start_run(trigger=options["trigger"], site_filter=options["site"])
+        try:
+            self._handle(run, options)
+        except BaseException as exc:  # incl. KeyboardInterrupt: never leave a run "running"
+            finish_run(run, error=f"{type(exc).__name__}: {exc}")
+            raise
+
+    def _handle(self, run, options):
         fx = None if options["no_fx"] else fetch_fx_rate()
         if fx is None and not options["no_fx"]:
             self.stdout.write(self.style.WARNING("FX rate unavailable; ARS not converted this run."))
         elif fx:
             stale = " (stale)" if fx.stale else ""
             self.stdout.write(f"FX: 1 USD = {fx.rate} ARS [{fx.source}{stale}]")
+            run.fx_rate, run.fx_source = fx.rate, fx.source
+            run.save(update_fields=["fx_rate", "fx_source"])
 
         sites = Site.objects.filter(enabled=True)
         if options["site"]:
@@ -57,6 +74,7 @@ class Command(BaseCommand):
                     self.stdout.write(
                         self.style.WARNING(f"[{site.name}] paused (anomaly) — skipping. Use --force-paused.")
                     )
+                    record_skipped(run, site)
                     continue
                 try:
                     report = self._run_one(site, fx, fetcher)
@@ -66,6 +84,7 @@ class Command(BaseCommand):
                     self.stdout.write(self.style.ERROR(f"[{site.name}] RUN FAILED: {report.error}"))
                 if report is not None:
                     reports.append(report)
+                    record_site(run, report)
         finally:
             fetcher.close()
 
@@ -73,6 +92,7 @@ class Command(BaseCommand):
         if created:
             self.stdout.write(self.style.WARNING(f"{len(created)} new duplicate flag(s) pending review."))
 
+        sent = ops = 0
         if not options["no_alerts"]:
             sent = run_alerts(reports)
             self.stdout.write(self.style.SUCCESS(f"match alerts sent: {sent}") if sent
@@ -80,6 +100,7 @@ class Command(BaseCommand):
             ops = run_operational_alerts(reports, fx)
             self.stdout.write(self.style.WARNING(f"health alerts sent: {ops}") if ops
                               else "health alerts: no change")
+        finish_run(run, new_duplicate_flags=len(created), match_alerts=sent, health_alerts=ops)
 
     def _run_one(self, site, fx, fetcher):
         report = ingest_site(site, fx=fx, fetcher=fetcher)
@@ -98,7 +119,8 @@ class Command(BaseCommand):
         for ch in report.price_changes:
             pct = f"{ch.pct:+.1f}%" if ch.pct is not None else "n/a"
             self.stdout.write(
-                f"    price {ch.direction}: {ch.currency} {ch.old_price} -> {ch.new_price} ({pct}) [listing {ch.listing_id}]"
+                f"    price {ch.direction}: {ch.currency} {ch.old_price} -> {ch.new_price} "
+                f"({pct}) [listing {ch.listing_id}]"
             )
         for listing in report.delisted:
             self.stdout.write(f"    delisted: {listing.publication_id} {listing.address_block}")

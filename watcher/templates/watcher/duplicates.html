@@ -14,7 +14,7 @@
           {% for side in p.sides %}
             <div class="compare-panel">
               <strong>{{ side.listing.property_type }}</strong> · {{ side.listing.neighborhood }}<br>
-              <span class="muted">{{ side.listing.address_block|default:"(no address)" }}</span><br>
+              <a href="{% url 'watcher:listing' side.listing.pk %}">{{ side.listing.address_block|default:"(no address)" }}</a><br>
               {{ side.price }} · {{ side.m2 }}<br>
               <span class="muted">{{ side.listing.site.name }}</span> ·
               <a href="{{ side.listing.canonical_url }}" target="_blank" rel="noopener">source ↗</a>

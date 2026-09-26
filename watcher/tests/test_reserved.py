@@ -3,12 +3,11 @@ from decimal import Decimal
 
 import pytest
 
-from watcher.models import ListingStatus, Platform, Site
+from watcher.models import Currency, ListingStatus, Observation, Operation, Platform, SearchCriteria, Site
 from watcher.platforms.base import ParsedListing
 from watcher.services.changes import apply_delisting
 from watcher.services.ingest import _status_for, _upsert_listing
 from watcher.services.matching import all_matches
-from watcher.models import Currency, Observation, Operation, SearchCriteria
 
 
 def _pl(availability, pid="1"):

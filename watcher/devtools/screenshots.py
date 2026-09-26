@@ -28,6 +28,8 @@ PAGES = {
     "criteria": "/criteria/",
     "duplicates": "/duplicates/",
     "sites": "/sites/",
+    "runs": "/runs/",
+    "listing": "/listing/2/",  # demo listing 7002: three prices over 12 days
     "candidates": "/candidates/",
     "settings": "/settings/",
     "shutdown": "/shutdown/",  # GET only renders the confirm page
@@ -42,6 +44,8 @@ THEMES = ("dark", "light")
 # Stock Django admin pages: captured for completeness, but their styling is
 # Django's, so automated findings there are noise rather than actionable.
 UNAUDITED_PAGES = {"login", "admin"}
+# Pages that need demo rows to exist (they would 404 in the empty scenario).
+DEMO_ONLY_PAGES = {"listing"}
 SCENARIOS = ("demo", "empty")
 
 # WCAG 2.2 AA: 4.5:1 body text, 3:1 large text; 24x24 CSS px target size.
@@ -151,6 +155,9 @@ class Shot:
     status: int = 0
     console_errors: list = field(default_factory=list)
     findings: dict = field(default_factory=dict)
+    visual: str = ""        # vs --compare baseline: "", "new", "same", "changed"
+    changed_pct: float = 0.0
+    diff_path: str = ""
 
     @property
     def issue_count(self):
@@ -227,8 +234,11 @@ def _login_state(browser, base_url):
 
 
 def capture(base_dir, out_dir, pages=None, viewports=None, themes=None,
-            scenarios=("demo",), audit=True, log=print):
-    """Capture screenshots; returns the list of Shot results."""
+            scenarios=("demo",), audit=True, log=print, compare_to=None):
+    """Capture screenshots; returns the list of Shot results.
+
+    ``compare_to``: a previous output folder; each capture is pixel-diffed
+    against the same file there (see ``compare``)."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:  # optional dev dependency
@@ -240,6 +250,9 @@ def capture(base_dir, out_dir, pages=None, viewports=None, themes=None,
     viewports = viewports or ["desktop", "mobile"]
     themes = themes or list(THEMES)
     out_dir = Path(out_dir)
+    if compare_to and Path(compare_to).resolve() == out_dir.resolve():
+        raise RuntimeError("--compare must point at a different folder than --out "
+                           "(the output folder is wiped before capturing).")
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
@@ -260,15 +273,56 @@ def capture(base_dir, out_dir, pages=None, viewports=None, themes=None,
                                                     scenario, vp, theme, pages, audit, log)
         finally:
             browser.close()
+    if compare_to:
+        compare(shots, out_dir, compare_to)
     write_report(shots, out_dir)
     return shots
+
+
+def compare(shots, out_dir, baseline_dir, *, tolerance=0.001):
+    """Pixel-diff each shot against ``baseline_dir``; write highlighted diffs.
+
+    A shot is "changed" when more than ``tolerance`` (0.1%) of its pixels
+    differ or its size changed; the diff image shows the new capture dimmed
+    with changed pixels in magenta, under ``<out>/diff/``.
+    """
+    try:
+        from PIL import Image, ImageChops
+    except ImportError as exc:
+        raise RuntimeError("Pillow is needed for --compare: pip install -r requirements-dev.txt") from exc
+    out_dir, baseline_dir = Path(out_dir), Path(baseline_dir)
+    for s in shots:
+        old_path = baseline_dir / s.path
+        if not old_path.exists():
+            s.visual = "new"
+            continue
+        new, old = Image.open(out_dir / s.path).convert("RGB"), Image.open(old_path).convert("RGB")
+        w, h = max(new.width, old.width), max(new.height, old.height)
+        canvas_new = Image.new("RGB", (w, h), (0, 0, 0))
+        canvas_new.paste(new)
+        canvas_old = Image.new("RGB", (w, h), (0, 0, 0))
+        canvas_old.paste(old)
+        mask = ImageChops.difference(canvas_new, canvas_old).convert("L").point(lambda v: 255 if v > 16 else 0)
+        changed = mask.histogram()[255] / (w * h)
+        s.changed_pct = round(changed * 100, 2)
+        if changed <= tolerance and new.size == old.size:
+            s.visual = "same"
+            continue
+        s.visual = "changed"
+        dimmed = Image.blend(canvas_new, Image.new("RGB", (w, h), (255, 255, 255)), 0.6)
+        dimmed.paste(Image.new("RGB", (w, h), (255, 0, 200)), mask=mask)
+        rel = Path("diff") / s.path
+        (out_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+        dimmed.save(out_dir / rel)
+        s.diff_path = rel.as_posix()
 
 
 def _capture_combo(browser, base_url, state, out_dir, scenario, vp, theme, pages, audit, log):
     shots = []
     is_mobile = vp == "mobile"
     for logged_in in (False, True):
-        names = [p for p in pages if (p == "login") != logged_in]
+        names = [p for p in pages if (p == "login") != logged_in
+                 and not (scenario != "demo" and p in DEMO_ONLY_PAGES)]
         if not names:
             continue
         ctx = browser.new_context(
@@ -280,8 +334,8 @@ def _capture_combo(browser, base_url, state, out_dir, scenario, vp, theme, pages
         ctx.add_init_script(f"try{{localStorage.setItem('pw-theme','{theme}')}}catch(e){{}}")
         page = ctx.new_page()
         errors = []
-        page.on("console", lambda m: m.type == "error" and errors.append(m.text))
-        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m, errors=errors: m.type == "error" and errors.append(m.text))
+        page.on("pageerror", lambda e, errors=errors: errors.append(str(e)))
         for name in names:
             errors.clear()
             resp = page.goto(base_url + PAGES[name], wait_until="networkidle")
@@ -320,6 +374,17 @@ def write_report(shots, out_dir):
              "| Screenshot | Status | Findings |", "|---|---|---|"]
     for s in shots:
         lines.append(f"| [{s.path}]({s.path}) | {s.status} | {s.issue_count or '—'} |")
+    changed = [s for s in shots if s.visual in ("changed", "new")]
+    if any(s.visual for s in shots):
+        lines += ["", "## Visual changes vs baseline", ""]
+        if not changed:
+            lines.append("No visual changes.")
+        for s in changed:
+            if s.visual == "new":
+                lines.append(f"- [{s.path}]({s.path}): new (no baseline)")
+            else:
+                lines.append(f"- [{s.path}]({s.path}): {s.changed_pct}% of pixels changed "
+                             f"— [diff]({s.diff_path})")
     for s in shots:
         if not s.issue_count:
             continue

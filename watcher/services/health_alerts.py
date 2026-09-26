@@ -10,9 +10,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from django.conf import settings
-from django.utils import timezone
-
 from django.db.models import Max
+from django.utils import timezone
 
 from ..models import Listing, Notification, Site, SiteHealth
 from ..notify import AlertItem, build_notifier

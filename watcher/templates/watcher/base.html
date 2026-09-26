@@ -163,6 +163,76 @@
     .badge-up{background:var(--danger-bg);color:var(--danger-ink);}
     .badge-down{background:var(--accent-bg);color:var(--accent-ink);}
     .badge-reserved{background:var(--warn-bg);color:var(--warn-ink);}
+    .badge-run-ok{background:var(--ok-bg);color:var(--ok-ink);}
+    .badge-run-partial,.badge-run-running{background:var(--warn-bg);color:var(--warn-ink);}
+    .badge-run-failed{background:var(--danger-bg);color:var(--danger-ink);}
+    .freshness{font-size:.88rem;margin:var(--space-1) 0 var(--space-3);}
+    details.site-runs summary{cursor:pointer;color:var(--accent);min-height:24px;}
+    details.site-runs ul{margin:var(--space-2) 0 0;padding-left:var(--space-4);text-align:left;}
+    details.site-runs li{margin-bottom:var(--space-1);}
+    .crumbs{margin:0 0 var(--space-2);font-size:.9rem;}
+    /* Matches filter bar + row actions */
+    .filter-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3) var(--space-6);margin:var(--space-3) 0;}
+    .segmented{display:inline-flex;border:1px solid var(--border-strong);border-radius:var(--radius);overflow:hidden;}
+    .segmented a{padding:var(--space-2) var(--space-3);color:var(--text-1);min-height:36px;display:inline-flex;align-items:center;}
+    .segmented a + a{border-left:1px solid var(--border-strong);}
+    .segmented a.on{background:var(--accent-bg);color:var(--accent-ink);font-weight:600;}
+    .segmented a:hover{text-decoration:none;background:var(--bg-2);}
+    .inline-field{display:inline-flex;align-items:center;gap:var(--space-2);font-size:.9rem;color:var(--text-1);min-height:36px;}
+    .inline-field select{width:auto;min-height:36px;}
+    .icon-btn{background:none;border:1px solid transparent;border-radius:var(--radius);color:var(--text-1);cursor:pointer;
+              min-width:28px;min-height:28px;font-size:.95rem;line-height:1;vertical-align:middle;}
+    .icon-btn:hover{background:var(--bg-3);color:var(--text-0);border-color:var(--border-strong);}
+    .row-actions .inline-form + .inline-form{margin-left:var(--space-1);}
+    .search-tabs{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center;margin:var(--space-4) 0 0;}
+    .search-tabs .segmented{flex-wrap:wrap;}
+    .segmented a .kind{margin-left:var(--space-1);}
+    @media (max-width:600px){
+      .search-tabs .segmented{flex-direction:column;width:100%;}
+      .search-tabs .segmented a + a{border-left:none;border-top:1px solid var(--border-strong);}
+    }
+    .danger-zone{margin-top:var(--space-2);}
+    .note-input{max-width:none;min-height:80px;font-family:inherit;resize:vertical;}
+    .mt-space-2{margin-top:var(--space-2);}
+    /* cost/m² vs the neighborhood median: below = good value (ok ink + ▼),
+       above = muted; the arrow/sign carries meaning, not color alone. */
+    .vs-area{font-size:.76rem;color:var(--text-1);white-space:nowrap;}
+    .vs-area.below{color:var(--ok-ink);font-weight:600;}
+    .stat .vs-area{white-space:normal;}
+    .vs-area.below::before{content:"▼ ";}
+    .vs-area.above::before{content:"▲ ";}
+    .note-snippet{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+    .status-line{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;}
+    .plain-list{list-style:none;padding:0;margin:0;}
+    .plain-list li{padding:var(--space-2) 0;border-bottom:1px solid var(--border);}
+    .plain-list li:last-child{border-bottom:none;}
+    .seen-toggle{display:inline-flex;align-items:center;gap:var(--space-2);cursor:pointer;min-height:32px;}
+    /* Stat tiles + price chart (listing page). Single series -> no legend; the
+       card title names it. Marks use the accent token; text stays in text tokens. */
+    .stat-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--space-4);margin:var(--space-4) 0;}
+    .stat{background:var(--bg-1);border:1px solid var(--border);border-radius:var(--radius);padding:var(--space-3) var(--space-4);box-shadow:var(--shadow);}
+    .stat-label{font-size:.82rem;color:var(--text-1);}
+    .stat-value{font-size:1.35rem;font-weight:600;margin:var(--space-1) 0;}
+    .price-chart{position:relative;margin:0 0 var(--space-4);}
+    .price-chart svg{width:100%;height:auto;display:block;touch-action:pan-y;}
+    .price-chart .grid{stroke:var(--border);stroke-width:1;}
+    .price-chart .axis{fill:var(--text-1);font-size:12px;}
+    .price-chart .line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;}
+    .price-chart .area{fill:var(--accent);opacity:.1;}
+    .price-chart .marker{fill:var(--accent);stroke:var(--bg-1);stroke-width:2;cursor:pointer;}
+    .price-chart .marker.active,.price-chart .marker:focus-visible{r:6;outline:none;stroke:var(--text-0);}
+    .price-chart .crosshair{stroke:var(--text-2);stroke-width:1;display:none;}
+    .price-chart .crosshair.on{display:inline;}
+    .price-chart svg.chart-lg{max-width:900px;}
+    .price-chart svg.chart-sm{display:none;}
+    @media (max-width:600px){
+      .price-chart svg.chart-lg{display:none;}
+      .price-chart svg.chart-sm{display:block;}
+      .stat-value{font-size:1.15rem;white-space:nowrap;}
+    }
+    .chart-tip{position:absolute;pointer-events:none;background:var(--bg-3);color:var(--text-0);border:1px solid var(--border-strong);
+               border-radius:var(--radius);padding:var(--space-1) var(--space-2);font-size:.85rem;white-space:nowrap;box-shadow:var(--shadow);}
+    .chart-tip span{color:var(--text-1);}
     .banner { padding:var(--space-3) var(--space-4); border-radius:var(--radius); margin:var(--space-3) 0; font-size:.92rem;
               border:1px solid transparent; }
     .banner.ok{background:var(--ok-bg);color:var(--ok-ink);border-color:var(--border);}
@@ -296,6 +366,9 @@
         </a>
         <a href="{% url 'watcher:sites' %}" class="{% if active == 'sites' %}active{% endif %}" {% if active == 'sites' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">🌐</span><span class="nav-label">Sites</span>
+        </a>
+        <a href="{% url 'watcher:runs' %}" class="{% if active == 'runs' %}active{% endif %}" {% if active == 'runs' %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true">🕒</span><span class="nav-label">Runs</span>
         </a>
         <a href="{% url 'watcher:candidates' %}" class="{% if active == 'candidates' %}active{% endif %}" {% if active == 'candidates' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">🕵️</span><span class="nav-label">Candidates</span>

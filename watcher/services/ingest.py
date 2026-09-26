@@ -32,6 +32,7 @@ class RunReport:
     new_listings: list = field(default_factory=list)
     reactivated: list = field(default_factory=list)
     reopened: list = field(default_factory=list)  # reserved -> active this run
+    restored: list = field(default_factory=list)  # dismissed, but the price dropped
     price_changes: list = field(default_factory=list)
     delisted: list = field(default_factory=list)
     complete: bool = False
@@ -202,6 +203,10 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
                 if listing.seen:
                     listing.seen = False
                     listing.save(update_fields=["seen"])
+                if listing.dismissed_at and change.direction == "down":
+                    listing.dismissed_at = None
+                    listing.save(update_fields=["dismissed_at"])
+                    report.restored.append(listing)
 
         report.seen = len(seen_ids)
 

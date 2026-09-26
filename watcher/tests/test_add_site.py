@@ -9,7 +9,7 @@ from decimal import Decimal
 from io import StringIO
 
 import pytest
-from django.core.management import call_command, CommandError
+from django.core.management import CommandError, call_command
 
 from watcher.management.commands.add_site import Command
 from watcher.models import Currency, Operation, Platform, Site, SiteConfig
