@@ -38,3 +38,13 @@ def test_refuses_service_role_key(tmp_path):
 
 def test_requires_env(tmp_path):
     assert _build(tmp_path, {}).returncode == 1
+
+
+def test_refuses_new_style_secret_key(tmp_path):
+    out = _build(tmp_path, {"SUPABASE_URL": "https://abc.supabase.co", "SUPABASE_ANON_KEY": "sb_secret_abc"})
+    assert out.returncode == 1
+
+
+def test_accepts_publishable_key(tmp_path):
+    out = _build(tmp_path, {"SUPABASE_URL": "https://abc.supabase.co", "SUPABASE_ANON_KEY": "sb_publishable_abc"})
+    assert out.returncode == 0, out.stderr

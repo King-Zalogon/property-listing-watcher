@@ -303,7 +303,10 @@ So scrapes run on their own a few times a day:
 2. **General**: name it "Property Watcher".
 3. **Triggers**: Daily, repeat every 8 hours (gentle; there's no urgency).
 4. **Actions**: Start a program → point it at **`scheduled_run.bat`** in the
-   project folder (it activates the env and logs to `run_watch.log`).
+   project folder (it activates the env and logs to `run_watch.log`). It runs
+   `manage.py cycle`: pull web-viewer triage, process "Add a site" requests,
+   crawl, push results to the web viewer (cloud steps are skipped until you
+   set it up, see `docs/SETUP_CLOUD.md`).
 5. **Conditions**: start only if a network connection is available.
 6. Click **Run** once to test, then check `run_watch.log`.
 

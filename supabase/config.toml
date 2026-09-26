@@ -1,0 +1,4 @@
+# Minimal Supabase CLI project file so `supabase db push` (the
+# "Supabase migrations" GitHub Action) can apply supabase/migrations/*.sql
+# to the linked project. Nothing here is secret.
+project_id = "property-watcher"

@@ -1,0 +1,36 @@
+name: Supabase migrations
+
+# Applies supabase/migrations/*.sql to the linked Supabase project whenever
+# they change on main (or on demand). Needs three repository secrets:
+#   SUPABASE_ACCESS_TOKEN  (supabase.com -> Account -> Access Tokens)
+#   SUPABASE_PROJECT_REF   (Project Settings -> General -> Reference ID)
+#   SUPABASE_DB_PASSWORD   (the database password chosen at project creation)
+# Without them the job is skipped with a notice (nothing to deploy to yet).
+on:
+  push:
+    branches: [main]
+    paths: ["supabase/migrations/**"]
+  workflow_dispatch:
+
+jobs:
+  push-migrations:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+    steps:
+      - name: Skip when Supabase isn't configured yet
+        if: env.SUPABASE_ACCESS_TOKEN == '' || env.SUPABASE_PROJECT_REF == ''
+        run: echo "::notice::Supabase secrets not set; see docs/SETUP_CLOUD.md. Skipping."
+      - uses: actions/checkout@v4
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.SUPABASE_PROJECT_REF != ''
+      - uses: supabase/setup-cli@v1
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.SUPABASE_PROJECT_REF != ''
+        with:
+          version: latest
+      - name: Apply migrations
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.SUPABASE_PROJECT_REF != ''
+        run: |
+          supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+          supabase db push --password "$SUPABASE_DB_PASSWORD" --include-all
