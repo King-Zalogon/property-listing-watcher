@@ -2,12 +2,31 @@
 {% block title %}Criteria · Property Watcher{% endblock %}
 {% block content %}
   <h1>Search criteria</h1>
-  <p class="sub">Edit what counts as a match. Changes apply on the next page load / run.</p>
+  <p class="sub">A listing is a match when it fits <em>any</em> enabled search. Changes apply on the next page load / run.</p>
+
+  <div class="search-tabs">
+    <nav class="segmented" aria-label="Saved searches">
+      {% for s in searches %}
+        <a href="?id={{ s.pk }}" class="{% if s.pk == criteria.pk %}on{% endif %}" {% if s.pk == criteria.pk %}aria-current="page"{% endif %}>
+          {{ s.name }}{% if not s.enabled %} <span class="kind">(off)</span>{% endif %}
+        </a>
+      {% endfor %}
+    </nav>
+    <form method="post" action="{% url 'watcher:criteria_add' %}" class="inline-form">
+      {% csrf_token %}
+      <button class="btn" type="submit">＋ New search</button>
+      {% if criteria %}<button class="btn" type="submit" name="copy_from" value="{{ criteria.pk }}">Duplicate</button>{% endif %}
+    </form>
+  </div>
 
   {% if form %}
-  <form method="post" class="card card-narrow">
+  <form method="post" action="?id={{ criteria.pk }}" class="card card-narrow">
     {% csrf_token %}
     {% if form.non_field_errors %}<div class="banner bad" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+
+    <label class="field">
+      <span>Name</span>{{ form.name }}
+    </label>
 
     <label class="field">
       <span><input type="checkbox" name="enabled" {% if form.enabled.value %}checked{% endif %}> Enabled</span>
@@ -59,7 +78,13 @@
       <a href="{% url 'watcher:matches' %}" class="btn ml-space-2">Cancel</a>
     </div>
   </form>
+  <form method="post" action="{% url 'watcher:criteria_delete' %}" class="danger-zone"
+        onsubmit="return confirm('Delete the search “{{ criteria.name|escapejs }}”? Listings are not affected.');">
+    {% csrf_token %}
+    <input type="hidden" name="id" value="{{ criteria.pk }}">
+    <button class="btn btn-danger" type="submit">Delete this search</button>
+  </form>
   {% else %}
-    <p class="empty">No criteria to edit yet.</p>
+    <p class="empty">No saved searches yet. Use <strong>＋ New search</strong> to create one.</p>
   {% endif %}
 {% endblock %}

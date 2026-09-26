@@ -22,6 +22,8 @@ def _split(text):
 class SearchCriteriaForm(forms.Form):
     """Plain-language editor for a SearchCriteria row (lists as comma text)."""
 
+    name = forms.CharField(required=False, max_length=120, label="Name",
+                           help_text="How this search is labeled on the Matches page.")
     enabled = forms.BooleanField(required=False, label="Enabled")
     neighborhoods = forms.CharField(
         required=False, label="Neighborhoods",
@@ -54,7 +56,7 @@ class SearchCriteriaForm(forms.Form):
     LIST_FIELDS = ("neighborhoods", "property_types")
     # (label, attr) pairs in display order, for the change summary
     TRACKED = [
-        ("Enabled", "enabled"), ("Neighborhoods", "neighborhoods"),
+        ("Name", "name"), ("Enabled", "enabled"), ("Neighborhoods", "neighborhoods"),
         ("Operation", "operation_type"), ("Currency", "price_currency"),
         ("Price min", "price_min"), ("Price max", "price_max"),
         ("m² min", "m2_min"), ("m² max", "m2_max"),
@@ -65,6 +67,7 @@ class SearchCriteriaForm(forms.Form):
     @classmethod
     def initial_from(cls, c):
         return {
+            "name": c.name,
             "enabled": c.enabled,
             "neighborhoods": _join(c.neighborhoods),
             "operation_type": c.operation_type,
@@ -94,6 +97,7 @@ class SearchCriteriaForm(forms.Form):
         """Write cleaned values onto the instance; return human-readable changes."""
         d = self.cleaned_data
         new = {
+            "name": d["name"].strip() or c.name,  # blank keeps the current name
             "enabled": d["enabled"],
             "neighborhoods": _split(d["neighborhoods"]),
             "operation_type": d["operation_type"],

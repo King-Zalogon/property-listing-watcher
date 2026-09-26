@@ -4,7 +4,7 @@ USD is the comparison currency. ARS listings are compared on their converted
 USD value (computed + stored at ingest), and flagged approximate. The v1 45k
 floor is honored via ``price_min`` (kickstart §5).
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from django.utils import timezone
 
@@ -43,6 +43,8 @@ class Match:
     seen: bool = False             # user has reviewed this listing (Prompt #20)
     dismissed: bool = False        # "not interested" (hidden from the default view)
     note: str = ""
+    searches: list = field(default_factory=list)  # names of the searches it matches
+    search_ids: list = field(default_factory=list)
 
 
 def exclusion_reason(criteria, listing, obs):
@@ -150,9 +152,12 @@ SORTS = {
 }
 
 
-def triage(matches, *, show="open", sort="cost_m2", hide_seen=False):
+def triage(matches, *, show="open", sort="cost_m2", hide_seen=False, search=None):
     """Filter/sort for the Matches page. ``show``: open (not dismissed),
-    dismissed, or all. Returns (visible, dismissed_count)."""
+    dismissed, or all; ``search``: only matches of that SearchCriteria id.
+    Returns (visible, dismissed_count)."""
+    if search is not None:
+        matches = [m for m in matches if search in m.search_ids]
     dismissed_count = sum(1 for m in matches if m.dismissed)
     if show == "open":
         matches = [m for m in matches if not m.dismissed]
@@ -165,14 +170,19 @@ def triage(matches, *, show="open", sort="cost_m2", hide_seen=False):
 
 
 def all_matches():
-    """Matches across every enabled criteria, de-duplicated by listing."""
-    seen = set()
+    """Matches across every enabled criteria, de-duplicated by listing; each
+    Match lists every search it satisfies (``searches``, with ids in
+    ``search_ids``)."""
+    by_listing = {}
     out = []
-    for criteria in SearchCriteria.objects.filter(enabled=True):
+    for criteria in SearchCriteria.objects.filter(enabled=True).order_by("id"):
         for m in matches_for(criteria):
-            if m.listing.id not in seen:
-                seen.add(m.listing.id)
+            existing = by_listing.get(m.listing.id)
+            if existing is None:
+                by_listing[m.listing.id] = existing = m
                 out.append(m)
+            existing.searches.append(criteria.name)
+            existing.search_ids.append(criteria.id)
     # Re-sort after merging: matches_for's per-criteria order doesn't hold
     # once multiple enabled criteria are interleaved.
     _sort_by_cost_per_m2(out)

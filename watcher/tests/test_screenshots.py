@@ -24,7 +24,8 @@ def test_seed_demo_refuses_the_real_database(settings):
 def test_demo_data_covers_every_page_state():
     build_demo_data()
     matches = all_matches()
-    assert len(matches) == 7                      # in-range listings only
+    assert len(matches) == 8                      # in-range listings across both searches
+    assert any(len(m.searches) == 2 for m in matches)
     assert any(m.is_new for m in matches)
     assert any(m.price_change for m in matches)
     assert any(m.converted for m in matches)      # ARS listing

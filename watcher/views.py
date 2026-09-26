@@ -9,6 +9,7 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.defaultfilters import floatformat
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 
@@ -38,18 +39,27 @@ def _freshness_context():
 @login_required
 def matches_view(request):
     show = request.GET.get("show", "open")
+    searches = list(SearchCriteria.objects.filter(enabled=True).order_by("id"))
+    try:
+        search = int(request.GET.get("search", ""))
+    except ValueError:
+        search = None
     sort = request.GET.get("sort", "cost_m2")
     hide_seen = request.GET.get("hide_seen") == "1"
     everything = all_matches()
-    matches, dismissed_count = triage(everything, show=show, sort=sort, hide_seen=hide_seen)
+    matches, dismissed_count = triage(everything, show=show, sort=sort, hide_seen=hide_seen,
+                                      search=search)
     paused_sites = SiteHealth.objects.filter(paused=True).select_related("site")
     return render(request, "watcher/matches.html", {
         "active": "matches", "matches": matches, "total": len(everything),
-        "dismissed_count": dismissed_count, "open_count": len(everything) - dismissed_count,
+        "dismissed_count": dismissed_count,
+        "open_count": sum(1 for m in everything
+                          if not m.dismissed and (search is None or search in m.search_ids)),
         "paused_sites": paused_sites,
         "show": show, "sort": sort, "hide_seen": hide_seen,
         "sorts": [(k, label) for k, (label, _) in SORTS.items()],
-        "filtered": show != "open" or hide_seen,
+        "searches": searches, "search": search,
+        "filtered": show != "open" or hide_seen or search is not None,
         **_freshness_context()})
 
 
@@ -154,25 +164,59 @@ def triage_view(request):
 
 @login_required
 def criteria_view(request):
-    criteria = SearchCriteria.objects.order_by("id").first()
-    if criteria is None:
-        messages.warning(request, "No search criteria exist yet. Run "
-                                  "`python manage.py seed_data` or add one in admin.")
-        return render(request, "watcher/criteria.html", {"active": "criteria", "form": None})
+    """Saved searches: pick one (``?id=``, default the first) and edit it.
+
+    A listing matches if it satisfies *any* enabled search; the Matches page
+    labels which one(s)."""
+    searches = list(SearchCriteria.objects.order_by("id"))
+    if not searches:
+        return render(request, "watcher/criteria.html",
+                      {"active": "criteria", "form": None, "searches": []})
+    selected = request.GET.get("id")
+    criteria = next((c for c in searches if str(c.pk) == selected), searches[0])
 
     if request.method == "POST":
         form = SearchCriteriaForm(request.POST)
         if form.is_valid():
             changes = form.apply(criteria)
             if changes:
-                messages.success(request, "Saved. " + " · ".join(changes))
+                messages.success(request, f"Saved “{criteria.name}”. " + " · ".join(changes))
             else:
                 messages.info(request, "No changes to save.")
-            return redirect("watcher:criteria")
+            return redirect(f"{reverse('watcher:criteria')}?id={criteria.pk}")
     else:
         form = SearchCriteriaForm(initial=SearchCriteriaForm.initial_from(criteria))
-    return render(request, "watcher/criteria.html",
-                  {"active": "criteria", "form": form, "criteria": criteria})
+    return render(request, "watcher/criteria.html", {
+        "active": "criteria", "form": form, "criteria": criteria, "searches": searches})
+
+
+@login_required
+def criteria_add_view(request):
+    """Create a search (POST). ``copy_from`` duplicates an existing one."""
+    if request.method != "POST":
+        return redirect("watcher:criteria")
+    source = SearchCriteria.objects.filter(pk=request.POST.get("copy_from")).first()
+    if source:
+        new = source
+        new.pk = None
+        new.name = f"{source.name} (copy)"[:120]
+    else:
+        new = SearchCriteria(name="New search")
+    # New searches start disabled so a half-edited one never changes Matches.
+    new.enabled = False
+    new.save()
+    messages.success(request, f"Created “{new.name}”. It stays off until you enable it.")
+    return redirect(f"{reverse('watcher:criteria')}?id={new.pk}")
+
+
+@login_required
+def criteria_delete_view(request):
+    if request.method != "POST":
+        return redirect("watcher:criteria")
+    criteria = get_object_or_404(SearchCriteria, pk=request.POST.get("id"))
+    messages.success(request, f"Deleted “{criteria.name}”.")
+    criteria.delete()
+    return redirect("watcher:criteria")
 
 
 def _listing_card(listing):
