@@ -250,7 +250,9 @@ python manage.py screenshot_ui --pages matches sites --viewports mobile --strict
 ```
 
 Output: `screenshots/<scenario>/<page>--<viewport>--<theme>.png` and
-`screenshots/report.md` (git-ignored). `--strict` exits non-zero on any finding;
+`screenshots/report.md` (git-ignored). `--compare <earlier-output-dir>`
+pixel-diffs against a previous capture and lists what changed, with
+highlighted diff images, so a CSS tweak's side effects are easy to spot. `--strict` exits non-zero on any finding;
 CI runs it that way and uploads the images as the `ui-screenshots` artifact.
 Claude Code picks up the review loop from `.claude/skills/ui-review/SKILL.md`.
 

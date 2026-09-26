@@ -87,3 +87,34 @@ def test_demo_data_includes_run_history():
     assert WatchRun.objects.count() == 3
     assert WatchRun.objects.filter(status=WatchRun.Status.PARTIAL).exists()
     assert freshness()["stale"] is False
+
+
+def test_compare_flags_changed_new_and_same(tmp_path):
+    Image = pytest.importorskip("PIL.Image")
+    from watcher.devtools.screenshots import compare
+
+    base, out = tmp_path / "base", tmp_path / "out"
+    for d in (base / "demo", out / "demo"):
+        d.mkdir(parents=True)
+    Image.new("RGB", (40, 40), "white").save(base / "demo" / "same.png")
+    Image.new("RGB", (40, 40), "white").save(out / "demo" / "same.png")
+    Image.new("RGB", (40, 40), "white").save(base / "demo" / "changed.png")
+    img = Image.new("RGB", (40, 40), "white")
+    img.paste(Image.new("RGB", (10, 10), "black"), (0, 0))
+    img.save(out / "demo" / "changed.png")
+    Image.new("RGB", (40, 40), "white").save(out / "demo" / "new.png")
+
+    shots = [Shot("demo", n, "desktop", "light", f"demo/{n}.png") for n in ("same", "changed", "new")]
+    compare(shots, out, base)
+    by_name = {s.page: s for s in shots}
+    assert by_name["same"].visual == "same"
+    assert by_name["changed"].visual == "changed"
+    assert by_name["changed"].changed_pct == 6.25          # 100 of 1600 px
+    assert (out / by_name["changed"].diff_path).exists()
+    assert by_name["new"].visual == "new"
+
+    write_report(shots, out)
+    md = (out / "report.md").read_text(encoding="utf-8")
+    assert "## Visual changes vs baseline" in md
+    assert "6.25% of pixels changed" in md
+    assert "demo/new.png): new (no baseline)" in md
