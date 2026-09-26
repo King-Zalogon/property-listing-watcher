@@ -28,6 +28,8 @@ This file tracks the "operate it from the app, and make it look right" track.
 - **Multiple saved searches** on the Criteria page (tabs, add/duplicate/delete).
 - **Alerts** link to the listing's page in the app (`PW_APP_URL`) and skip
   dismissed listings.
+- **Unified landing view**: Matches carries freshness, paused-site banners,
+  triage and a "since your last visit" summary (new listings / price drops).
 - **Tooling**: `screenshot_ui` (audit + `--compare` visual diff), ruff, CI
   (lint, lock sync, migrations, tests, strict screenshots), uv lock files.
 
@@ -40,8 +42,6 @@ This file tracks the "operate it from the app, and make it look right" track.
 - **Editable alert/operational settings** — make `/settings/` writable, persisting
   thresholds (staleness, FX, notifier choice, heartbeat) to the DB. **The email
   app password stays in `.env` regardless and is never exposed via a web form.**
-- **Unified dashboard** — partly covered: Matches now carries freshness, paused
-  sites and triage. Still open: a "what changed since my last visit" summary.
 - **Onboarding rungs 3–4 live validation** — wrapper induction and the local-LLM
   config author need a genuinely bespoke target site (tracked in Issue #1).
 

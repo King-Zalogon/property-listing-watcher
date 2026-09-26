@@ -2,6 +2,7 @@
 import os
 import threading
 import time
+from datetime import timedelta
 
 from django.conf import settings as dj_settings
 from django.contrib import messages
@@ -11,6 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.template.defaultfilters import floatformat
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.http import url_has_allowed_host_and_scheme
 
 from .forms import SearchCriteriaForm
@@ -27,9 +29,24 @@ from .models import (
 )
 from .services import manual_sync, run_log
 from .services.manual_run import is_running, run_now
-from .services.matching import SORTS, all_matches, area_comparison, triage
+from .services.matching import SORTS, all_matches, area_comparison, changes_since, triage
 from .services.price_history import build_chart, price_points
 from .services.roster_triage import approve_candidate, reject_candidate
+
+# Two Matches loads closer together than this count as the same visit, so a
+# reload doesn't wipe the "since your last visit" summary.
+VISIT_GAP = timedelta(minutes=30)
+
+
+def _previous_visit(request):
+    """When the user last looked at Matches, before the current visit (None on
+    the first visit). Kept in the session (DB-backed, survives restarts)."""
+    now, session = timezone.now(), request.session
+    last = parse_datetime(session.get("matches_last_visit") or "")
+    if last is None or now - last > VISIT_GAP:
+        session["matches_prev_visit"] = last.isoformat() if last else None
+    session["matches_last_visit"] = now.isoformat()
+    return parse_datetime(session.get("matches_prev_visit") or "")
 
 
 def _freshness_context():
@@ -47,7 +64,14 @@ def matches_view(request):
     sort = request.GET.get("sort", "cost_m2")
     hide_seen = request.GET.get("hide_seen") == "1"
     everything = all_matches()
-    matches, dismissed_count = triage(everything, show=show, sort=sort, hide_seen=hide_seen,
+    since = _previous_visit(request)
+    new_ids, drop_ids = changes_since(everything, since)
+    changed_only = request.GET.get("changed") == "1"
+    if changed_only:
+        everything_view = [m for m in everything if m.listing.id in new_ids | drop_ids]
+    else:
+        everything_view = everything
+    matches, dismissed_count = triage(everything_view, show=show, sort=sort, hide_seen=hide_seen,
                                       search=search)
     paused_sites = SiteHealth.objects.filter(paused=True).select_related("site")
     return render(request, "watcher/matches.html", {
@@ -59,7 +83,9 @@ def matches_view(request):
         "show": show, "sort": sort, "hide_seen": hide_seen,
         "sorts": [(k, label) for k, (label, _) in SORTS.items()],
         "searches": searches, "search": search,
-        "filtered": show != "open" or hide_seen or search is not None,
+        "since": since, "new_since": len(new_ids), "drops_since": len(drop_ids),
+        "changed_only": changed_only, "new_ids": new_ids, "drop_ids": drop_ids,
+        "filtered": show != "open" or hide_seen or search is not None or changed_only,
         **_freshness_context()})
 
 
