@@ -58,3 +58,5 @@ fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
 - Demo data (`watcher/devtools/demo_data.py`) should show every UI state; extend
   it when adding one.
 - New migrations: `python manage.py makemigrations watcher` and commit them.
+- Dependencies: edit `requirements*.txt`, then re-lock with the `uv pip compile` commands in
+  the README (CI checks the `.lock` files are in sync). Install from the `.lock` files.

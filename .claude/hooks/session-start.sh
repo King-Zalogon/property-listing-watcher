@@ -5,7 +5,7 @@ set -euo pipefail
 [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
 cd "$CLAUDE_PROJECT_DIR"
 
-pip install -q -r requirements-dev.txt
+pip install -q -r requirements-dev.lock
 
 # Cloud containers ship a Chromium under /opt/pw-browsers; point Playwright at
 # it instead of downloading one (its bundled build may not match).
