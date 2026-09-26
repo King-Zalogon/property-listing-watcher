@@ -14,6 +14,9 @@ python manage.py screenshot_ui         # UI screenshots + audit -> screenshots/r
 python manage.py screenshot_ui --target web   # same for the web viewer (needs the emulator)
 python manage.py web_dev               # web viewer on the local Supabase emulator + demo data
 python manage.py run_watch --site X    # live crawl (hits real sites; avoid in dev)
+python manage.py cycle                 # scheduled job: pull triage, site requests, crawl, push
+python manage.py cloud_check           # diagnose the Supabase config
+scripts/check.sh                       # everything CI runs (use --fast to skip screenshots)
 ```
 
 Never run `run_watch`, `sync_agencies`, `add_site` or `seed_demo --force`
@@ -55,6 +58,26 @@ fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
   key. Every cloud table has RLS gated on `public.viewers`. Schema changes = a new
   `supabase/migrations/<timestamp>_*.sql` file (never edit an applied one) plus tests in
   `test_cloud.py` against the emulator.
+
+## Working autonomously (the user reviews after the fact)
+
+The user wants continuous improvement without waiting on them; they review
+merged work and steer by interrupting. Loop:
+
+1. Branch `claude/...` from the latest `main` (restart it after each merge).
+2. Build the change with tests; for UI, run the `ui-review` skill (both targets
+   when `web/` is touched).
+3. `scripts/check.sh` must pass locally (the emulator and Chromium are set up by
+   the session hook: `PW_CHROMIUM_EXECUTABLE`, `.tools/postgrest`).
+4. Push, open a PR (clear summary + test plan), subscribe, wait for CI.
+5. When CI is green and nothing is waiting on a review thread, **merge it yourself**
+   (merge commit), then continue with the next improvement.
+6. Keep PRs focused (one feature/fix each). Never touch the real Supabase project,
+   the user's `.env`, or live agency sites from a dev session; use the emulator
+   and fixtures.
+
+Things only the user can do (accounts, secrets, deploy settings) go in
+`docs/SETUP_CLOUD.md` as short checklists; don't block on them.
 
 ## Conventions
 

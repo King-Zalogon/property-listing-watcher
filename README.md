@@ -14,6 +14,14 @@ machine (desktop + laptop)? See `docs/MULTI_DEVICE_WORKFLOW.md` and
 `MANUAL.md`'s ["Setting up a new machine"](MANUAL.md#10-setting-up-a-new-machine)
 section — this project runs on native Windows on each machine, not WSL2.
 
+## Web viewer (optional)
+
+Browse matches from anywhere: the laptop pushes a private copy of the results
+to Supabase and a static viewer on Vercel reads it (sign-in required; you can
+mark seen / dismiss / add notes and request new sites from the web, and the
+laptop syncs them back). One-time setup: [docs/SETUP_CLOUD.md](docs/SETUP_CLOUD.md);
+architecture: [docs/CLOUD.md](docs/CLOUD.md).
+
 ## Guardrails (always on)
 
 - **robots.txt respected** every run. (Hakim has none → nothing disallowed.)
@@ -21,7 +29,8 @@ section — this project runs on native Windows on each machine, not WSL2.
   User-Agent. Configure in `config/settings.py → WATCHER`.
 - **Minimal data only**: source, publication id, URL, type, neighborhood,
   address block, price+currency, m², rooms, timestamps. No descriptions, photos,
-  or owner/agent contact data. Local-only UI; nothing is republished.
+  or owner/agent contact data. Nothing is republished: the optional web viewer
+  is a private, sign-in-only copy for the owner.
 - **Human-in-the-loop**: duplicates and parse anomalies are flagged for review,
   never auto-resolved.
 - **Mandia consent**: confirm the owner is fine with periodic gentle access

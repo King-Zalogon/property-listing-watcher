@@ -30,9 +30,13 @@ class CloudClient:
         if not (url and key):
             raise CloudNotConfigured(
                 "Cloud sync is not configured: set PW_SUPABASE_URL and PW_SUPABASE_SERVICE_KEY in .env")
-        self._http = httpx.Client(
-            base_url=f"{url}/rest/v1", timeout=timeout, transport=transport,
-            headers={"apikey": key, "Authorization": f"Bearer {key}"})
+        # New-style keys (sb_secret_...) are not JWTs: Supabase wants them in
+        # `apikey` only. Legacy service_role JWTs also go in Authorization.
+        headers = {"apikey": key}
+        if not key.startswith("sb_"):
+            headers["Authorization"] = f"Bearer {key}"
+        self._http = httpx.Client(base_url=f"{url}/rest/v1", timeout=timeout, transport=transport,
+                                  headers=headers)
 
     def close(self):
         self._http.close()
