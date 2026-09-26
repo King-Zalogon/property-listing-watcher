@@ -49,7 +49,7 @@ def test_matches_page_lists_a_match(admin_client, site):
     )
     resp = admin_client.get("/")
     assert resp.status_code == 200
-    assert b"<table>" in resp.content
+    assert b"<table class=\"stack\">" in resp.content
     assert b"Calle Falsa 123" in resp.content
     assert b"https://x/p/9-depto" in resp.content  # working source link
 
@@ -71,7 +71,7 @@ def test_matches_page_shows_cost_per_m2_column(admin_client, site):
     )
     resp = admin_client.get("/")
     assert b"Cost/m\xc2\xb2" in resp.content  # column header
-    assert b"USD 1330/m\xc2\xb2" in resp.content  # 65000 / 48.87 ~= 1330
+    assert "USD 1.330/m²" in resp.content.decode()  # 65000 / 48.87 ~= 1330 (es-ar grouping)
     assert b'<span class="kind">total</span>' in resp.content
 
 
@@ -82,13 +82,15 @@ def test_paused_site_shows_banner(admin_client, site):
     assert b"layout changed" in resp.content
 
 
-def test_shutdown_confirm_and_post(client, db):
+def test_shutdown_confirm_and_post(client, db, monkeypatch):
+    # Never let the real os._exit fire: it would kill the whole pytest run
+    # once any later test outlasts its 1s delay.
+    monkeypatch.setattr("watcher.views._stop_server_soon", lambda: None)
     # GET shows the confirmation page (no server kill).
     resp = client.get("/shutdown/")
     assert resp.status_code == 200
     assert b"Shut down Property Watcher" in resp.content
-    # POST renders the "stopping" page (the actual os._exit runs in a daemon
-    # thread after a delay, so the test process is unaffected here).
+    # POST renders the "stopping" page (the os._exit thread is stubbed above).
     resp = client.post("/shutdown/")
     assert resp.status_code == 200
     assert b"safe to close" in resp.content

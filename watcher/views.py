@@ -7,6 +7,7 @@ from django.conf import settings as dj_settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.defaultfilters import floatformat
 from django.utils import timezone
 
 from .forms import SearchCriteriaForm
@@ -76,10 +77,10 @@ def _listing_card(listing):
     obs = listing.observations.first()
     return {
         "listing": listing,
-        "price": (f"{obs.native_currency} {obs.native_price:.0f}"
+        "price": (f"{obs.native_currency} {floatformat(obs.native_price, '0g')}"
                   if obs and obs.native_price is not None else "—"),
         "usd": obs.usd_price if obs else None,
-        "m2": (f"{obs.match_m2} {obs.surface_kind}"
+        "m2": (f"{floatformat(obs.match_m2, '-2')} m² {obs.surface_kind}"
                if obs and obs.match_m2 is not None else "—"),
     }
 

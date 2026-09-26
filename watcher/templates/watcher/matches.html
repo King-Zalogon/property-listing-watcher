@@ -7,8 +7,8 @@
 
   {% for h in paused_sites %}
     <div class="banner bad">
-      ⚠ <strong>{{ h.site.name }}</strong> is <span class="help" title="The site returned a page but no listings could be parsed — usually the site's layout changed. Scraping is halted for it until you review.">paused (parse anomaly)</span>:
-      {{ h.note }}.
+      ⚠ <strong>{{ h.site.name }}</strong> is <span class="help" title="The site returned a page but no listings could be parsed — usually the site's layout changed. Scraping is halted for it until you review.">paused (parse anomaly)</span>.
+      {% if h.note %}<div class="banner-detail">{{ h.note }}</div>{% endif %}
       Review it in the <a href="/admin/watcher/sitehealth/">site health admin</a>, or run
       <code>python manage.py status</code> for details.
     </div>
@@ -16,15 +16,15 @@
 
   {% if matches %}
     <div class="table-wrap">
-    <table>
+    <table class="stack">
       <thead>
         <tr>
           <th>Status</th><th>Type</th><th>Neighborhood</th><th>Address</th>
           <th class="num">Price (USD)</th>
           <th class="num"><span class="help" title="USD price divided by the m² figure shown in the next column. Sorted lowest-first by default (best value first); listings with no cost/m² sort last.">Cost/m²</span></th>
           <th class="num"><span class="help" title="Floor area. 'total' = total built area; 'covered' = covered area; 'land' = lot size. The kind is shown because sites expose different bases.">m²</span></th>
-          <th class="num">Rooms</th><th>Site</th>
-          <th><span class="help" title="The agency actually publishing the listing. On shared-listing networks this can differ from the site it was found on.">Listed by</span></th>
+          <th class="num">Rooms</th>
+          <th><span class="help" title="Site the listing was found on. On shared-listing networks the publishing agency can differ; it is then shown underneath as “listed by”.">Site</span></th>
           <th><span class="help" title="When this listing was first observed by the watcher, and how long ago.">First seen</span></th>
           <th>Source</th>
           <th class="num"><span class="help" title="Tick once you've reviewed a listing. Seen rows are dimmed but stay in the list, in the same cost/m² order. Re-cleared automatically if the price later changes.">Seen</span></th>
@@ -33,7 +33,7 @@
       <tbody>
         {% for m in matches %}
           <tr{% if m.seen %} class="seen-row"{% endif %}>
-            <td>
+            <td class="stack-head" data-label="">
               {% if m.is_new %}<span class="badge badge-new" title="First seen on the most recent run">NEW</span>{% endif %}
               {% if m.status == "reserved" %}<span class="badge badge-reserved" title="Marked reserved by the agency. Reservations can fall through, so it's still shown.">RESERVED</span>{% endif %}
               {% if m.price_change %}
@@ -42,30 +42,30 @@
                 </span>
               {% endif %}
             </td>
-            <td>{{ m.listing.property_type }}</td>
-            <td>{{ m.listing.neighborhood }}</td>
-            <td>{{ m.listing.address_block|default:"—" }}</td>
-            <td class="num">
-              {% if m.usd_price %}USD {{ m.usd_price|floatformat:0 }}{% else %}—{% endif %}
-              {% if m.converted %}<div class="approx help" title="This listing is priced in ARS; the USD figure is converted at the blue/MEP rate and is approximate. Verify on the source.">price converted (approx.)</div>{% endif %}
-            </td>
-            <td class="num">
-              {% if m.cost_per_m2 %}USD {{ m.cost_per_m2|floatformat:0 }}/m²
+            <td data-label="Type">{{ m.listing.property_type }}</td>
+            <td data-label="Neighborhood">{{ m.listing.neighborhood }}</td>
+            <td data-label="Address">{{ m.listing.address_block|default:"—" }}</td>
+            <td class="num" data-label="Price"><div>
+              <span class="nowrap">{% if m.usd_price %}USD {{ m.usd_price|floatformat:"0g" }}{% else %}—{% endif %}</span>
+              {% if m.converted %}<div class="approx help" title="This listing is priced in ARS; the USD figure is converted at the blue/MEP rate and is approximate. Verify on the source.">converted (approx.)</div>{% endif %}
+            </div></td>
+            <td class="num" data-label="Cost/m²"><div>
+              {% if m.cost_per_m2 %}<span class="nowrap">USD {{ m.cost_per_m2|floatformat:"0g" }}/m²</span>
                 <span class="kind">{{ m.observation.surface_kind }}</span>
               {% else %}—{% endif %}
               {% if m.cost_per_m2 and m.converted %}<div class="approx help" title="Derived from the ARS-converted (approximate) USD price.">approx.</div>{% endif %}
-            </td>
-            <td class="num">
+            </div></td>
+            <td class="num" data-label="m²"><div>
               {% if m.observation.match_m2 %}{{ m.observation.match_m2|floatformat:"-2" }}
                 <span class="kind">{{ m.observation.surface_kind }}</span>
               {% else %}—{% endif %}
-            </td>
-            <td class="num">{% if m.observation.rooms %}{{ m.observation.rooms }}{% else %}—{% endif %}</td>
-            <td>{{ m.listing.site.name }}</td>
-            <td>{{ m.listing.source_agency }}</td>
-            <td class="muted">{{ m.first_seen|date:"Y-m-d" }}<div class="kind">{{ m.days_ago }}</div></td>
-            <td><a href="{{ m.listing.canonical_url }}" target="_blank" rel="noopener">View ↗</a></td>
-            <td class="num">
+            </div></td>
+            <td class="num" data-label="Rooms">{% if m.observation.rooms %}{{ m.observation.rooms }}{% else %}—{% endif %}</td>
+            <td data-label="Site"><div>{{ m.listing.site.name }}
+              {% if m.listing.source_agency and m.listing.source_agency != m.listing.site.name %}<div class="kind">listed by {{ m.listing.source_agency }}</div>{% endif %}</div></td>
+            <td class="muted nowrap" data-label="First seen"><div>{{ m.days_ago }}<div class="kind">{{ m.first_seen|date:"Y-m-d" }}</div></div></td>
+            <td data-label="Source"><a href="{{ m.listing.canonical_url }}" target="_blank" rel="noopener">View ↗</a></td>
+            <td class="num" data-label="Seen">
               <form method="post" action="{% url 'watcher:toggle_seen' %}" class="inline-form">
                 {% csrf_token %}
                 <input type="hidden" name="listing_id" value="{{ m.listing.pk }}">
