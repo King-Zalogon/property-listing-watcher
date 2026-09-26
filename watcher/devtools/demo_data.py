@@ -39,7 +39,7 @@ _LISTINGS = [
     ("hakim", "7001", "Departamento", "Villa Urquiza", "Av. Triunvirato al 4500",
      2, "42", "USD", ["69000"], "active", False, 0),
     ("hakim", "7002", "Departamento", "Villa Urquiza", "Monroe al 5100",
-     3, "61.5", "USD", ["82000", "78500"], "active", False, 12),
+     3, "61.5", "USD", ["84000", "82000", "82000", "78500"], "active", False, 12),
     ("hakim", "7003", "PH", "Villa Urquiza", "Bauness al 2300",
      3, "74", "USD", ["79000"], "reserved", False, 30),
     ("hakim", "7004", "Departamento", "Villa Urquiza", "Pedro Ignacio Rivera al 4800",

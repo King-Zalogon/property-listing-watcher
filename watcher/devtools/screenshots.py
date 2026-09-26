@@ -29,6 +29,7 @@ PAGES = {
     "duplicates": "/duplicates/",
     "sites": "/sites/",
     "runs": "/runs/",
+    "listing": "/listing/2/",  # demo listing 7002: three prices over 12 days
     "candidates": "/candidates/",
     "settings": "/settings/",
     "shutdown": "/shutdown/",  # GET only renders the confirm page
@@ -43,6 +44,8 @@ THEMES = ("dark", "light")
 # Stock Django admin pages: captured for completeness, but their styling is
 # Django's, so automated findings there are noise rather than actionable.
 UNAUDITED_PAGES = {"login", "admin"}
+# Pages that need demo rows to exist (they would 404 in the empty scenario).
+DEMO_ONLY_PAGES = {"listing"}
 SCENARIOS = ("demo", "empty")
 
 # WCAG 2.2 AA: 4.5:1 body text, 3:1 large text; 24x24 CSS px target size.
@@ -269,7 +272,8 @@ def _capture_combo(browser, base_url, state, out_dir, scenario, vp, theme, pages
     shots = []
     is_mobile = vp == "mobile"
     for logged_in in (False, True):
-        names = [p for p in pages if (p == "login") != logged_in]
+        names = [p for p in pages if (p == "login") != logged_in
+                 and not (scenario != "demo" and p in DEMO_ONLY_PAGES)]
         if not names:
             continue
         ctx = browser.new_context(

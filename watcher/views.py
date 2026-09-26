@@ -10,6 +10,7 @@ from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.defaultfilters import floatformat
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 
 from .forms import SearchCriteriaForm
 from .models import (
@@ -26,6 +27,7 @@ from .models import (
 from .services import manual_sync, run_log
 from .services.manual_run import is_running, run_now
 from .services.matching import all_matches
+from .services.price_history import build_chart, price_points
 from .services.roster_triage import approve_candidate, reject_candidate
 
 
@@ -40,6 +42,40 @@ def matches_view(request):
     return render(request, "watcher/matches.html",
                   {"active": "matches", "matches": matches, "paused_sites": paused_sites,
                    **_freshness_context()})
+
+
+def _money(currency, amount):
+    return f"{currency} {floatformat(amount, '0g')}"
+
+
+@login_required
+def listing_view(request, pk):
+    """One listing: current figures, price-history chart, change table, and
+    any cross-site duplicates (pending or confirmed)."""
+    listing = get_object_or_404(Listing.objects.select_related("site"), pk=pk)
+    obs = listing.observations.first()
+    points = price_points(listing)
+    # Two renderings: SVG text scales with its viewBox, so a phone gets its own
+    # narrower geometry instead of a shrunk desktop chart (CSS picks one).
+    chart = build_chart(points, listing.last_seen)
+    chart_sm = build_chart(points, listing.last_seen, width=360, height=220, left=56,
+                           x_tick_count=2)
+    first, last = (points[0], points[-1]) if points else (None, None)
+    total_pct = None
+    if first and first.currency == last.currency and first.price and len(points) > 1:
+        total_pct = float((last.price - first.price) / first.price * 100)
+    flags = (DuplicateFlag.objects.filter(Q(listing_a=listing) | Q(listing_b=listing))
+             .exclude(status=DuplicateFlag.Status.REJECTED)
+             .select_related("listing_a__site", "listing_b__site"))
+    twins = [{"flag": f, "other": f.listing_b if f.listing_a_id == listing.pk else f.listing_a}
+             for f in flags]
+    return render(request, "watcher/listing.html", {
+        "active": "matches", "listing": listing, "obs": obs, "points": points,
+        "changes": list(reversed(points)), "chart": chart, "chart_sm": chart_sm,
+        "total_pct": total_pct, "days_listed": (listing.last_seen - listing.first_seen).days,
+        "observation_count": listing.observations.count(), "twins": twins,
+        "current_price": _money(last.currency, last.price) if last else None,
+    })
 
 
 @login_required
@@ -70,6 +106,10 @@ def toggle_seen_view(request):
     listing = get_object_or_404(Listing, pk=request.POST.get("listing_id"))
     listing.seen = bool(request.POST.get("seen"))
     listing.save(update_fields=["seen"])
+    # The listing page posts here too and wants to come back to itself.
+    nxt = request.POST.get("next")
+    if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}):
+        return redirect(nxt)
     return redirect("watcher:matches")
 
 

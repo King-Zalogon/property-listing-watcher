@@ -170,6 +170,38 @@
     details.site-runs summary{cursor:pointer;color:var(--accent);min-height:24px;}
     details.site-runs ul{margin:var(--space-2) 0 0;padding-left:var(--space-4);text-align:left;}
     details.site-runs li{margin-bottom:var(--space-1);}
+    .crumbs{margin:0 0 var(--space-2);font-size:.9rem;}
+    .status-line{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;}
+    .plain-list{list-style:none;padding:0;margin:0;}
+    .plain-list li{padding:var(--space-2) 0;border-bottom:1px solid var(--border);}
+    .plain-list li:last-child{border-bottom:none;}
+    .seen-toggle{display:inline-flex;align-items:center;gap:var(--space-2);cursor:pointer;min-height:32px;}
+    /* Stat tiles + price chart (listing page). Single series -> no legend; the
+       card title names it. Marks use the accent token; text stays in text tokens. */
+    .stat-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--space-4);margin:var(--space-4) 0;}
+    .stat{background:var(--bg-1);border:1px solid var(--border);border-radius:var(--radius);padding:var(--space-3) var(--space-4);box-shadow:var(--shadow);}
+    .stat-label{font-size:.82rem;color:var(--text-1);}
+    .stat-value{font-size:1.35rem;font-weight:600;margin:var(--space-1) 0;}
+    .price-chart{position:relative;margin:0 0 var(--space-4);}
+    .price-chart svg{width:100%;height:auto;display:block;touch-action:pan-y;}
+    .price-chart .grid{stroke:var(--border);stroke-width:1;}
+    .price-chart .axis{fill:var(--text-1);font-size:12px;}
+    .price-chart .line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;}
+    .price-chart .area{fill:var(--accent);opacity:.1;}
+    .price-chart .marker{fill:var(--accent);stroke:var(--bg-1);stroke-width:2;cursor:pointer;}
+    .price-chart .marker.active,.price-chart .marker:focus-visible{r:6;outline:none;stroke:var(--text-0);}
+    .price-chart .crosshair{stroke:var(--text-2);stroke-width:1;display:none;}
+    .price-chart .crosshair.on{display:inline;}
+    .price-chart svg.chart-lg{max-width:900px;}
+    .price-chart svg.chart-sm{display:none;}
+    @media (max-width:600px){
+      .price-chart svg.chart-lg{display:none;}
+      .price-chart svg.chart-sm{display:block;}
+      .stat-value{font-size:1.15rem;white-space:nowrap;}
+    }
+    .chart-tip{position:absolute;pointer-events:none;background:var(--bg-3);color:var(--text-0);border:1px solid var(--border-strong);
+               border-radius:var(--radius);padding:var(--space-1) var(--space-2);font-size:.85rem;white-space:nowrap;box-shadow:var(--shadow);}
+    .chart-tip span{color:var(--text-1);}
     .banner { padding:var(--space-3) var(--space-4); border-radius:var(--radius); margin:var(--space-3) 0; font-size:.92rem;
               border:1px solid transparent; }
     .banner.ok{background:var(--ok-bg);color:var(--ok-ink);border-color:var(--border);}

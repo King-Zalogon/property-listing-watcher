@@ -45,7 +45,7 @@
             </td>
             <td data-label="Type">{{ m.listing.property_type }}</td>
             <td data-label="Neighborhood">{{ m.listing.neighborhood }}</td>
-            <td data-label="Address">{{ m.listing.address_block|default:"—" }}</td>
+            <td data-label="Address"><a href="{% url 'watcher:listing' m.listing.pk %}" title="Price history and details">{{ m.listing.address_block|default:"(no address)" }}</a></td>
             <td class="num" data-label="Price"><div>
               <span class="nowrap">{% if m.usd_price %}USD {{ m.usd_price|floatformat:"0g" }}{% else %}—{% endif %}</span>
               {% if m.converted %}<div class="approx help" title="This listing is priced in ARS; the USD figure is converted at the blue/MEP rate and is approximate. Verify on the source.">converted (approx.)</div>{% endif %}

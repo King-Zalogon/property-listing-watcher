@@ -70,6 +70,10 @@ Equivalent manual steps, if you'd rather run them yourself:
 listings that match your saved criteria, with a **View ↗** link to each original
 listing. Badges: **NEW** (first seen last run), **RESERVED** (held but shown),
 **up/down %** (price changed). Hover the dotted-underlined terms for help.
+Click a listing's **address** to open its page: current price, cost per m²,
+change since first seen, days on market, a **price-history chart** (hover or
+tab through the points) with a table of every price change, and any matching
+listing on another site (a duplicate flag).
 
 **Control panel & theme:** the sidebar has **Matches · Criteria · Duplicates ·
 Sites · Runs · Candidates · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
