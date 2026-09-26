@@ -71,8 +71,8 @@ listings that match your saved criteria, with a **View ↗** link to each origin
 listing. Badges: **NEW** (first seen last run), **RESERVED** (held but shown),
 **up/down %** (price changed). Hover the dotted-underlined terms for help.
 
-**Control panel & theme:** the top nav has **Matches · Criteria · Duplicates ·
-Sites · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
+**Control panel & theme:** the sidebar has **Matches · Criteria · Duplicates ·
+Sites · Runs · Candidates · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
 default; your choice is remembered). Every page, including Matches, asks you to
 log in (the superuser from setup) the first time. The UI is responsive — it
 works from your phone on the same network too.
@@ -88,7 +88,12 @@ python manage.py run_watch
 #   --no-alerts      don't send notifications this run
 ```
 
-**Check it's healthy:**
+**Check it's healthy:** Matches and Sites show **"Last checked N h ago"**
+under the title, and turn it into a warning banner when no crawl has
+succeeded within the staleness window (24 h by default) — usually a sign the
+Task Scheduler job stopped. The **Runs** page lists every crawl (scheduled,
+**Run now**, or terminal) with per-site results; expand a row's *Sites* cell
+for details. From a terminal:
 ```powershell
 python manage.py status
 ```

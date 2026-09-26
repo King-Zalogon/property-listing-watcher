@@ -1,0 +1,19 @@
+{% load watcher_extras %}
+{% if not freshness %}
+  <p class="freshness muted">No crawl has been recorded yet. Use <strong>Run all</strong> on the
+  <a href="{% url 'watcher:sites' %}">Sites</a> page, or wait for the scheduled run.</p>
+{% elif freshness.stale %}
+  <div class="banner warn" role="status">
+    ⚠ {% if freshness.last_good %}No successful check in over {{ stale_hours }} h — the last one finished
+    {{ freshness.last_good.finished_at|ago }}.{% else %}No run has completed successfully yet.{% endif %}
+    Matches may be out of date. Is the Task Scheduler job running?
+    See <a href="{% url 'watcher:runs' %}">run history</a>.
+  </div>
+{% else %}
+  <p class="freshness muted">
+    Last checked <span title="{{ freshness.last_good.finished_at|date:'Y-m-d H:i' }}">{{ freshness.last_good.finished_at|ago }}</span>
+    ({{ freshness.last_good.get_trigger_display|lower }}{% if freshness.last_good.status == 'partial' %}, with problems{% endif %}){% if freshness.last.status == 'failed' %}
+    · <span class="approx">latest run failed</span>{% endif %}{% if freshness.running %} · a run is in progress{% endif %}
+    · <a href="{% url 'watcher:runs' %}">run history</a>
+  </p>
+{% endif %}

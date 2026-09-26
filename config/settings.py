@@ -121,4 +121,6 @@ WATCHER = {
     # anything newer than the window; never the latest is removed regardless.
     "RETAIN_OBSERVATIONS_MIN": int(os.environ.get("PW_RETAIN_MIN", "10")),
     "RETAIN_OBSERVATIONS_DAYS": int(os.environ.get("PW_RETAIN_DAYS", "550")),  # ~18 months
+    # Run history (WatchRun/SiteRun) kept this long by prune_observations.
+    "RETAIN_RUNS_DAYS": int(os.environ.get("PW_RETAIN_RUNS_DAYS", "180")),
 }

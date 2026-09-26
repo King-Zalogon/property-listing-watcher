@@ -23,7 +23,9 @@ from ..models import (
     SearchCriteria,
     Site,
     SiteHealth,
+    SiteRun,
     SurfaceKind,
+    WatchRun,
 )
 from ..normalize import address_block_key, compute_cost_per_m2
 
@@ -127,6 +129,8 @@ def build_demo_data():
                 if len(prices) > 1 else first_seen)
         listings[pub_id] = listing
 
+    _demo_runs(sites, now)
+
     DuplicateFlag.objects.create(
         listing_a=listings["7002"], listing_b=listings["m-312"],
         match_reason="Same address block (monroe 5100), rooms 3, m² within 1%.")
@@ -149,3 +153,32 @@ def build_demo_data():
         url="https://bonillo.com.ar", platform="xintel",
         status=RosterCandidate.Status.APPROVED, site=sites["bonillo"],
         reason="Onboarded as Xintel site.", decided_at=now - timedelta(days=4))
+
+
+def _demo_runs(sites, now):
+    """Three recent runs: a clean scheduled one, a manual single-site one, and
+    the latest scheduled run where Elite hit a parse anomaly."""
+    specs = [
+        (now - timedelta(hours=26), WatchRun.Trigger.SCHEDULED, "", [
+            ("hakim", SiteRun.Outcome.OK, 70, 1, 0), ("mandia", SiteRun.Outcome.OK, 48, 2, 1),
+            ("elite", SiteRun.Outcome.OK, 24, 0, 1)]),
+        (now - timedelta(hours=5), WatchRun.Trigger.MANUAL, "Mandia", [
+            ("mandia", SiteRun.Outcome.OK, 48, 0, 0)]),
+        (now - timedelta(hours=2), WatchRun.Trigger.SCHEDULED, "", [
+            ("hakim", SiteRun.Outcome.OK, 71, 1, 1), ("mandia", SiteRun.Outcome.OK, 49, 1, 0),
+            ("elite", SiteRun.Outcome.ANOMALY, 0, 0, 0)]),
+    ]
+    for started, trigger, site_filter, rows in specs:
+        run = WatchRun.objects.create(
+            started_at=started, finished_at=started + timedelta(seconds=41 * len(rows)),
+            trigger=trigger, site_filter=site_filter, fx_rate=FX_RATE, fx_source="dolarapi blue",
+            status=(WatchRun.Status.PARTIAL if any(o != SiteRun.Outcome.OK for _, o, *_ in rows)
+                    else WatchRun.Status.OK),
+            match_alerts_sent=sum(new for *_, new, _ in rows))
+        for key, outcome, seen, new, changes in rows:
+            SiteRun.objects.create(
+                run=run, site=sites[key], site_name=sites[key].name, outcome=outcome,
+                pages_fetched=0 if outcome == SiteRun.Outcome.ANOMALY else 3, seen=seen,
+                new_count=new, price_changes=changes,
+                note=("0 of 24 cards had a price — selector drift?"
+                      if outcome == SiteRun.Outcome.ANOMALY else ""))

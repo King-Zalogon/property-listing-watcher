@@ -4,6 +4,7 @@
 {% block content %}
   <h1>Matches</h1>
   <p class="sub">{{ matches|length }} active listing(s) matching your search criteria.</p>
+  {% include "watcher/_freshness.html" %}
 
   {% for h in paused_sites %}
     <div class="banner bad">

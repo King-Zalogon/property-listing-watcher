@@ -11,6 +11,7 @@ urlpatterns = [
     path("duplicates/", views.duplicates_view, name="duplicates"),
     path("sites/", views.sites_view, name="sites"),
     path("sites/run/", views.run_site_view, name="run_site"),
+    path("runs/", views.runs_view, name="runs"),
     path("sites/sync/", views.sync_agencies_view, name="sync_agencies"),
     path("candidates/", views.candidates_view, name="candidates"),
     path("settings/", views.settings_view, name="settings"),

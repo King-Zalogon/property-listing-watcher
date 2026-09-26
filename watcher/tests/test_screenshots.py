@@ -76,3 +76,14 @@ def test_screenshot_ui_end_to_end(tmp_path):
     assert (out / "demo" / "matches--mobile--light.png").stat().st_size > 10_000
     assert (out / "demo" / "login--mobile--light.png").exists()
     assert "2 screenshot(s)" in (out / "report.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.django_db
+def test_demo_data_includes_run_history():
+    from watcher.models import WatchRun
+    from watcher.services.run_log import freshness
+
+    build_demo_data()
+    assert WatchRun.objects.count() == 3
+    assert WatchRun.objects.filter(status=WatchRun.Status.PARTIAL).exists()
+    assert freshness()["stale"] is False
