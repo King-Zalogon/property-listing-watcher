@@ -113,6 +113,8 @@ WATCHER = {
     "SMTP_USER": os.environ.get("PW_SMTP_USER", ""),
     "SMTP_PASSWORD": os.environ.get("PW_SMTP_PASSWORD", ""),
     "ALERT_TO": os.environ.get("PW_ALERT_TO", "zalogonking@gmail.com"),
+    # Base URL of the local UI, for "open in the app" links in alerts.
+    "APP_URL": os.environ.get("PW_APP_URL", "http://127.0.0.1:8000").rstrip("/"),
     # Operational/health alerting thresholds.
     "STALE_HOURS": int(os.environ.get("PW_STALE_HOURS", "24")),  # no success in N hours
     "FX_STALE_DAYS": int(os.environ.get("PW_FX_STALE_DAYS", "3")),  # cached rate too old

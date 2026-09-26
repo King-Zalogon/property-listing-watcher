@@ -158,3 +158,58 @@ def test_email_notifier_uses_smtp(monkeypatch, world):
     assert captured["login"] == ("u@x", "pw")
     assert captured["to"] == "to@x"
     assert captured["host"] == settings.WATCHER["SMTP_HOST"]
+
+
+def test_match_alert_links_app_page_and_groups_price(world, monkeypatch):
+    monkeypatch.setitem(settings.WATCHER, "APP_URL", "http://127.0.0.1:8000")
+    listing = _match(world, "1", price=78500)
+    n = Recording()
+    run_alerts([], notifier=n)
+    item = n.sends[0][1][0]
+    assert "USD 78.500" in item.title
+    assert item.url == "https://h/1"
+    assert item.app_url == f"http://127.0.0.1:8000/listing/{listing.pk}/"
+
+
+def test_dismissed_listing_does_not_alert_new_match(world):
+    from django.utils import timezone
+    listing = _match(world, "1")
+    Listing.objects.filter(pk=listing.pk).update(dismissed_at=timezone.now())
+    assert run_alerts([], notifier=Recording()) == 0
+
+
+def test_duplicate_alert_names_address_and_sites(world):
+    from watcher.models import DuplicateFlag
+    other = Site.objects.create(name="Mandia", base_url="https://m", platform="pixel")
+    a = _match(world, "1", price=90000)          # out of band: no new_match noise
+    b = _match(other, "2", price=90000)
+    DuplicateFlag.objects.create(listing_a=a, listing_b=b, match_reason="same block")
+    n = Recording()
+    run_alerts([], notifier=n)
+    [item] = [i for i in n.sends[0][1] if i.kind == "duplicate"]
+    assert item.title == "DUPLICATE to review: Giribone 2300 (Hakim ~ Mandia)"
+    assert item.app_url.endswith("/duplicates/")
+
+
+def test_email_body_includes_source_and_app_links(monkeypatch):
+    sent = {}
+
+    class FakeSMTP:
+        def __init__(self, host, port):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def login(self, u, p):
+            pass
+        def send_message(self, msg):
+            sent["body"] = msg.get_content()
+
+    monkeypatch.setattr("smtplib.SMTP_SSL", FakeSMTP)
+    monkeypatch.setitem(settings.WATCHER, "SMTP_USER", "u@x")
+    monkeypatch.setitem(settings.WATCHER, "SMTP_PASSWORD", "pw")
+    EmailNotifier().send("subj", [AlertItem("new_match", "t", "d", "https://h/1",
+                                            app_url="http://127.0.0.1:8000/listing/1/")])
+    assert "Source: https://h/1" in sent["body"]
+    assert "In the app: http://127.0.0.1:8000/listing/1/" in sent["body"]
