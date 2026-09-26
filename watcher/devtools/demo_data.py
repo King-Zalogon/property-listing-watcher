@@ -66,7 +66,9 @@ def create_demo_user():
 
 def build_demo_data():
     """Create the demo dataset. Assumes an empty, migrated database."""
-    now = timezone.now()
+    # Anchored to the start of the hour so two captures taken close together
+    # (screenshot_ui --compare) render identical timestamps.
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
     create_demo_user()
 
     sites = {

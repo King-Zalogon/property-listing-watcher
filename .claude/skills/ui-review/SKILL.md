@@ -28,7 +28,17 @@ description: Screenshot the Property Watcher web UI with demo data and review it
    parity.
 
 4. **Fix, then re-run step 1** until the report shows 0 findings and the images
-   look right. Run `python -m pytest -q` before committing — some tests assert
+   look right.
+
+5. **Check the blast radius** of CSS/template changes with a before/after diff.
+   Capture a baseline *before* editing (or from `main` via `git stash`), then:
+   ```bash
+   python manage.py screenshot_ui --out /tmp/shots-before        # before the change
+   python manage.py screenshot_ui --compare /tmp/shots-before     # after the change
+   ```
+   `report.md` gains a "Visual changes vs baseline" list with % of pixels changed
+   and a diff image per page (`screenshots/diff/...`, changes in magenta). Every
+   changed page should be one you meant to change; look at the diffs of the rest. Run `python -m pytest -q` before committing — some tests assert
    rendered markup.
 
 Notes
