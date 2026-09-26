@@ -152,3 +152,140 @@ def test_dismiss_from_web_hides_locally(sb, cloud, match_world):
     pull_triage(cloud)
     match_world.refresh_from_db()
     assert match_world.dismissed_at is not None
+
+
+# -- site requests (web -> laptop) ------------------------------------------------------
+
+def _request(sb, url):
+    sb.psql(f"insert into viewers values ('{VIEWER}') on conflict do nothing;")
+    with _as(sb, VIEWER) as v:
+        assert v.post("/site_requests", json={"url": url}).status_code == 201
+
+
+def _fake_triage(bucket):
+    from watcher.services.roster_triage import TriageOutcome
+
+    def triage(url, fetcher, cmd=None):
+        return TriageOutcome(url=url, name="nueva.com.ar", base_url=url, bucket=bucket,
+                             platform="tokko" if bucket == "approved" else "other",
+                             reason=f"fake {bucket}", listing_count=12, complete=True)
+    return triage
+
+
+class _NoFetch:
+    def close(self):
+        pass
+
+
+@pytest.mark.parametrize("bucket, status", [("approved", "onboarded"), ("needs_review", "needs_review"),
+                                            ("rejected", "rejected")])
+def test_site_request_outcomes(sb, cloud, bucket, status):
+    from watcher.cloud.site_requests import process_site_requests
+    from watcher.models import RosterCandidate, Site
+
+    _request(sb, "https://www.nueva.com.ar/")
+    report = process_site_requests(cloud, fetcher=_NoFetch(), triage=_fake_triage(bucket),
+                                   is_private=lambda url: False)
+    assert [s for _, s, _ in report.processed] == [status]
+    assert sb.psql("select status from site_requests") == status
+    assert RosterCandidate.objects.get().status == bucket          # visible on the laptop too
+    assert Site.objects.filter(enabled=True).exists() == (bucket == "approved")
+    if bucket == "approved":
+        assert sb.psql("select site_id is not null from site_requests") == "t"
+
+
+def test_site_request_for_known_site_is_onboarded_without_crawl(sb, cloud, match_world):
+    from watcher.cloud.site_requests import process_site_requests
+
+    _request(sb, "https://x/")                                      # match_world's site
+    boom = lambda *a, **k: pytest.fail("must not crawl a known site")  # noqa: E731
+    report = process_site_requests(cloud, fetcher=_NoFetch(), triage=boom, is_private=lambda url: False)
+    assert report.processed[0][1] == "onboarded"
+
+
+def test_site_request_errors_are_isolated(sb, cloud):
+    from watcher.cloud.site_requests import process_site_requests
+
+    _request(sb, "https://a.example/")
+    _request(sb, "https://b.example/")
+
+    def flaky(url, fetcher, cmd=None):
+        if "a.example" in url:
+            raise RuntimeError("boom")
+        return _fake_triage("rejected")(url, fetcher)
+
+    report = process_site_requests(cloud, fetcher=_NoFetch(), triage=flaky, is_private=lambda url: False)
+    assert [s for _, s, _ in report.processed] == ["error", "rejected"]
+
+
+# -- cycle + cloud_check ----------------------------------------------------------------
+
+@pytest.fixture
+def configured(sb, settings):
+    settings.WATCHER = {**settings.WATCHER, "SUPABASE_URL": sb.url, "SUPABASE_SERVICE_KEY": sb.service_key,
+                        "VIEWER_EMAILS": [VIEWER]}
+    return sb
+
+
+def test_cycle_pulls_crawls_and_pushes(configured, match_world, monkeypatch):
+    from django.core.management import call_command
+
+    from watcher.management.commands import run_watch as rw
+    from watcher.services.ingest import RunReport
+
+    class _F:
+        def close(self):
+            pass
+    monkeypatch.setattr(rw, "build_fetcher", _F)
+    monkeypatch.setattr(rw, "ingest_site", lambda site, **kw: RunReport(site=site, complete=True, seen=1))
+    call_command("cycle", "--trigger", "scheduled")
+    assert configured.psql("select count(*) from listings") == "1"
+    assert configured.psql("select trigger from runs") == "scheduled"
+
+
+def test_cycle_without_cloud_config_still_crawls(settings, db, monkeypatch):
+    from django.core.management import call_command
+
+    from watcher.models import WatchRun
+    settings.WATCHER = {**settings.WATCHER, "SUPABASE_URL": "", "SUPABASE_SERVICE_KEY": ""}
+    call_command("cycle")
+    assert WatchRun.objects.count() == 1
+
+
+def test_cloud_check_passes_when_configured(configured):
+    from io import StringIO
+
+    from django.core.management import call_command
+    out = StringIO()
+    call_command("cloud_check", stdout=out)
+    assert "Cloud setup looks good" in out.getvalue()
+
+
+def test_cloud_check_flags_anon_key(configured, settings):
+    from django.core.management import CommandError, call_command
+    settings.WATCHER = {**settings.WATCHER, "SUPABASE_SERVICE_KEY": configured.anon_key}
+    with pytest.raises(CommandError):
+        call_command("cloud_check", stdout=__import__("io").StringIO())
+
+
+def test_private_network_request_is_rejected_without_crawl(sb, cloud):
+    from watcher.cloud.site_requests import _private_host, process_site_requests
+
+    _request(sb, "http://192.168.1.1/")
+    boom = lambda *a, **k: pytest.fail("must not crawl a private address")  # noqa: E731
+    report = process_site_requests(cloud, fetcher=_NoFetch(), triage=boom)
+    assert report.processed[0][1] == "rejected"
+    assert _private_host("https://localhost/")
+    public = lambda host, port: [(None, None, None, None, ("190.210.1.1", 0))]  # noqa: E731
+    assert not _private_host("https://agency.com.ar/", resolve=public)
+
+
+def test_stale_processing_request_is_retried(sb, cloud):
+    from watcher.cloud.site_requests import process_site_requests
+
+    _request(sb, "https://c.example/")
+    sb.psql("update site_requests set status = 'processing', updated_at = now() - interval '3 hours';",
+            claims={"role": "service_role"})  # as the laptop: the trigger keeps its timestamp
+    report = process_site_requests(cloud, fetcher=_NoFetch(), triage=_fake_triage("rejected"),
+                                   is_private=lambda url: False)
+    assert [s for _, s, _ in report.processed] == ["rejected"]

@@ -8,7 +8,8 @@ if (!url || !anonKey) {
   console.error("SUPABASE_URL and SUPABASE_ANON_KEY must be set (Vercel → Project → Settings → Environment Variables).");
   process.exit(1);
 }
-if (/service_role/.test(Buffer.from((anonKey.split(".")[1] || ""), "base64").toString())) {
+if (anonKey.startsWith("sb_secret_") ||
+    /service_role/.test(Buffer.from((anonKey.split(".")[1] || ""), "base64").toString())) {
   console.error("Refusing to publish a service_role key: use the anon (public) key.");
   process.exit(1);
 }
