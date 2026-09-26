@@ -151,7 +151,8 @@ def toggle_seen_view(request):
         return redirect("watcher:matches")
     listing = get_object_or_404(Listing, pk=request.POST.get("listing_id"))
     listing.seen = bool(request.POST.get("seen"))
-    listing.save(update_fields=["seen"])
+    listing.triage_updated_at = timezone.now()
+    listing.save(update_fields=["seen", "triage_updated_at"])
     return _back(request)
 
 
@@ -171,18 +172,19 @@ def triage_view(request):
         return redirect("watcher:matches")
     listing = get_object_or_404(Listing, pk=request.POST.get("listing_id"))
     action = request.POST.get("action")
+    listing.triage_updated_at = timezone.now()
     if action == "dismiss":
         listing.dismissed_at = timezone.now()
-        listing.save(update_fields=["dismissed_at"])
+        listing.save(update_fields=["dismissed_at", "triage_updated_at"])
         messages.success(request, f"Dismissed {listing.address_block or listing.property_type}. "
                                   "It comes back if the price drops.")
     elif action == "restore":
         listing.dismissed_at = None
-        listing.save(update_fields=["dismissed_at"])
+        listing.save(update_fields=["dismissed_at", "triage_updated_at"])
         messages.success(request, f"Restored {listing.address_block or listing.property_type}.")
     elif action == "note":
         listing.note = (request.POST.get("note") or "").strip()[:2000]
-        listing.save(update_fields=["note"])
+        listing.save(update_fields=["note", "triage_updated_at"])
         messages.success(request, "Note saved." if listing.note else "Note cleared.")
     else:
         messages.error(request, "Unknown action.")
