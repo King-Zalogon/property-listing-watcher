@@ -6,9 +6,10 @@ floor is honored via ``price_min`` (kickstart §5).
 """
 from dataclasses import dataclass, field
 
+from django.db.models import Prefetch
 from django.utils import timezone
 
-from ..models import Listing, ListingStatus, SearchCriteria
+from ..models import Listing, ListingStatus, Observation, SearchCriteria
 from ..normalize import compute_cost_per_m2
 from .changes import detect_price_change
 
@@ -98,41 +99,49 @@ def _passes(criteria, listing, obs):
     return exclusion_reason(criteria, listing, obs) is None
 
 
-def matches_for(criteria):
-    """Return Match objects for active listings satisfying the criteria."""
-    # Reserved listings are included (labeled) — a reservation can fall through,
-    # so a reserved-but-matching property is still an opportunity for the user.
-    qs = (
-        Listing.objects.filter(
-            status__in=[ListingStatus.ACTIVE, ListingStatus.RESERVED]
-        )
+def _candidates():
+    """Active + reserved listings with only their two newest observations.
+
+    Reserved listings are included (labeled) — a reservation can fall through,
+    so a reserved-but-matching property is still an opportunity for the user.
+    The sliced prefetch keeps this one query no matter how much history each
+    listing has accumulated (every run appends an Observation).
+    """
+    recent = Observation.objects.order_by("-scraped_at", "-id")[:2]
+    return list(
+        Listing.objects.filter(status__in=[ListingStatus.ACTIVE, ListingStatus.RESERVED])
         .select_related("site")
-        .prefetch_related("observations")
+        .prefetch_related(Prefetch("observations", queryset=recent, to_attr="recent_obs"))
     )
-    results = []
-    for listing in qs:
-        obs = listing.observations.first()  # newest (model Meta ordering)
-        if obs and _passes(criteria, listing, obs):
-            results.append(
-                Match(
-                    listing=listing,
-                    observation=obs,
-                    usd_price=obs.usd_price,
-                    converted=bool(obs.converted),
-                    # Derived at render time from the current observation, not
-                    # the stored field -- always reflects usd_price/match_m2
-                    # as shown, regardless of whether cost_per_m2 was backfilled.
-                    cost_per_m2=compute_cost_per_m2(obs.usd_price, obs.match_m2),
-                    is_new=listing.observations.count() == 1,
-                    price_change=detect_price_change(listing),
-                    status=listing.status,
-                    first_seen=listing.first_seen,
-                    days_ago=days_ago_label(listing.first_seen),
-                    seen=listing.seen,
-                    dismissed=listing.dismissed_at is not None,
-                    note=listing.note,
-                )
-            )
+
+
+def _build_match(listing):
+    obs = listing.recent_obs[0]
+    return Match(
+        listing=listing,
+        observation=obs,
+        usd_price=obs.usd_price,
+        converted=bool(obs.converted),
+        # Derived at render time from the current observation, not
+        # the stored field -- always reflects usd_price/match_m2
+        # as shown, regardless of whether cost_per_m2 was backfilled.
+        cost_per_m2=compute_cost_per_m2(obs.usd_price, obs.match_m2),
+        is_new=len(listing.recent_obs) == 1,  # only one observation ever
+        price_change=detect_price_change(listing, listing.recent_obs),
+        status=listing.status,
+        first_seen=listing.first_seen,
+        days_ago=days_ago_label(listing.first_seen),
+        seen=listing.seen,
+        dismissed=listing.dismissed_at is not None,
+        note=listing.note,
+    )
+
+
+def matches_for(criteria, candidates=None):
+    """Return Match objects for active listings satisfying the criteria."""
+    candidates = _candidates() if candidates is None else candidates
+    results = [_build_match(listing) for listing in candidates
+               if listing.recent_obs and _passes(criteria, listing, listing.recent_obs[0])]
     _sort_by_cost_per_m2(results)
     return results
 
@@ -175,8 +184,9 @@ def all_matches():
     ``search_ids``)."""
     by_listing = {}
     out = []
+    candidates = _candidates()  # loaded once, tested against every search
     for criteria in SearchCriteria.objects.filter(enabled=True).order_by("id"):
-        for m in matches_for(criteria):
+        for m in matches_for(criteria, candidates):
             existing = by_listing.get(m.listing.id)
             if existing is None:
                 by_listing[m.listing.id] = existing = m
