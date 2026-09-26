@@ -26,7 +26,7 @@ from .models import (
 )
 from .services import manual_sync, run_log
 from .services.manual_run import is_running, run_now
-from .services.matching import all_matches
+from .services.matching import SORTS, all_matches, triage
 from .services.price_history import build_chart, price_points
 from .services.roster_triage import approve_candidate, reject_candidate
 
@@ -37,11 +37,20 @@ def _freshness_context():
 
 @login_required
 def matches_view(request):
-    matches = all_matches()
+    show = request.GET.get("show", "open")
+    sort = request.GET.get("sort", "cost_m2")
+    hide_seen = request.GET.get("hide_seen") == "1"
+    everything = all_matches()
+    matches, dismissed_count = triage(everything, show=show, sort=sort, hide_seen=hide_seen)
     paused_sites = SiteHealth.objects.filter(paused=True).select_related("site")
-    return render(request, "watcher/matches.html",
-                  {"active": "matches", "matches": matches, "paused_sites": paused_sites,
-                   **_freshness_context()})
+    return render(request, "watcher/matches.html", {
+        "active": "matches", "matches": matches, "total": len(everything),
+        "dismissed_count": dismissed_count, "open_count": len(everything) - dismissed_count,
+        "paused_sites": paused_sites,
+        "show": show, "sort": sort, "hide_seen": hide_seen,
+        "sorts": [(k, label) for k, (label, _) in SORTS.items()],
+        "filtered": show != "open" or hide_seen,
+        **_freshness_context()})
 
 
 def _money(currency, amount):
@@ -106,11 +115,41 @@ def toggle_seen_view(request):
     listing = get_object_or_404(Listing, pk=request.POST.get("listing_id"))
     listing.seen = bool(request.POST.get("seen"))
     listing.save(update_fields=["seen"])
-    # The listing page posts here too and wants to come back to itself.
+    return _back(request)
+
+
+def _back(request):
+    """Redirect to the posted same-host ``next`` URL (keeps the Matches
+    filters or returns to the listing page), else to Matches."""
     nxt = request.POST.get("next")
     if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}):
         return redirect(nxt)
     return redirect("watcher:matches")
+
+
+@login_required
+def triage_view(request):
+    """Dismiss / restore a listing, or save its private note (POST only)."""
+    if request.method != "POST":
+        return redirect("watcher:matches")
+    listing = get_object_or_404(Listing, pk=request.POST.get("listing_id"))
+    action = request.POST.get("action")
+    if action == "dismiss":
+        listing.dismissed_at = timezone.now()
+        listing.save(update_fields=["dismissed_at"])
+        messages.success(request, f"Dismissed {listing.address_block or listing.property_type}. "
+                                  "It comes back if the price drops.")
+    elif action == "restore":
+        listing.dismissed_at = None
+        listing.save(update_fields=["dismissed_at"])
+        messages.success(request, f"Restored {listing.address_block or listing.property_type}.")
+    elif action == "note":
+        listing.note = (request.POST.get("note") or "").strip()[:2000]
+        listing.save(update_fields=["note"])
+        messages.success(request, "Note saved." if listing.note else "Note cleared.")
+    else:
+        messages.error(request, "Unknown action.")
+    return _back(request)
 
 
 @login_required

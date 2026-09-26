@@ -117,6 +117,12 @@ class Listing(models.Model):
     # a UI convenience — auto-cleared when a genuine price change is detected
     # (see services/ingest), since a re-priced listing is worth a fresh look.
     seen = models.BooleanField(default=False)
+    # Triage: "not interested" hides the listing from Matches (reversible). A
+    # later price *drop* restores it (see services/ingest) -- a cheaper price
+    # can change the user's mind; a rise or an unchanged re-scrape never does.
+    dismissed_at = models.DateTimeField(null=True, blank=True)
+    # Private free-text note (e.g. "called agent, no balcony"). Local only.
+    note = models.TextField(blank=True)
 
     # Convenience cache of the latest observation's native price.
     latest_price = models.DecimalField(

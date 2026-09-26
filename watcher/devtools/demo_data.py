@@ -131,6 +131,11 @@ def build_demo_data():
                 if len(prices) > 1 else first_seen)
         listings[pub_id] = listing
 
+    # Triage states: one dismissed listing, one with a private note.
+    Listing.objects.filter(pk=listings["7004"].pk).update(dismissed_at=now - timedelta(days=2))
+    Listing.objects.filter(pk=listings["7001"].pk).update(
+        note="Visit Saturday 11:00 — ask about expensas and the terrace permit.")
+
     _demo_runs(sites, now)
 
     DuplicateFlag.objects.create(

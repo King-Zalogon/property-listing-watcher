@@ -41,6 +41,8 @@ class Match:
     first_seen: object = None      # listing.first_seen (Prompt #20)
     days_ago: str = ""             # "today" / "1 day ago" / "N days ago"
     seen: bool = False             # user has reviewed this listing (Prompt #20)
+    dismissed: bool = False        # "not interested" (hidden from the default view)
+    note: str = ""
 
 
 def exclusion_reason(criteria, listing, obs):
@@ -125,6 +127,8 @@ def matches_for(criteria):
                     first_seen=listing.first_seen,
                     days_ago=days_ago_label(listing.first_seen),
                     seen=listing.seen,
+                    dismissed=listing.dismissed_at is not None,
+                    note=listing.note,
                 )
             )
     _sort_by_cost_per_m2(results)
@@ -135,6 +139,29 @@ def _sort_by_cost_per_m2(matches):
     # Lowest cost/m² first (best value first); null cost/m² sorts last, not
     # first -- stable sort so ties keep their prior relative order.
     matches.sort(key=lambda m: (m.cost_per_m2 is None, m.cost_per_m2 or 0))
+
+
+SORTS = {
+    # key -> (label, sort key). None values always sort last.
+    "cost_m2": ("Cost/m² (low first)", lambda m: (m.cost_per_m2 is None, m.cost_per_m2 or 0)),
+    "price": ("Price (low first)", lambda m: (m.usd_price is None, m.usd_price or 0)),
+    "newest": ("Newest first", lambda m: -m.first_seen.timestamp()),
+    "m2": ("m² (large first)", lambda m: (m.observation.match_m2 is None, -(m.observation.match_m2 or 0))),
+}
+
+
+def triage(matches, *, show="open", sort="cost_m2", hide_seen=False):
+    """Filter/sort for the Matches page. ``show``: open (not dismissed),
+    dismissed, or all. Returns (visible, dismissed_count)."""
+    dismissed_count = sum(1 for m in matches if m.dismissed)
+    if show == "open":
+        matches = [m for m in matches if not m.dismissed]
+    elif show == "dismissed":
+        matches = [m for m in matches if m.dismissed]
+    if hide_seen:
+        matches = [m for m in matches if not m.seen]
+    key = SORTS.get(sort, SORTS["cost_m2"])[1]
+    return sorted(matches, key=key), dismissed_count
 
 
 def all_matches():

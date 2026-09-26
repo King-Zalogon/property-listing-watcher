@@ -75,6 +75,13 @@ change since first seen, days on market, a **price-history chart** (hover or
 tab through the points) with a table of every price change, and any matching
 listing on another site (a duplicate flag).
 
+**Triage:** above the table, switch between **Open** and **Dismissed**, pick a
+sort (cost/m², price, newest, size) and tick **Hide seen**. The **✕** on a row
+(or **Not interested** on the listing page) dismisses a listing: it leaves the
+Open view but comes back automatically if its price **drops**. Use **↺** in the
+Dismissed view to restore it by hand. The listing page has a private **notes**
+box; a note's first words show under the address in the table.
+
 **Control panel & theme:** the sidebar has **Matches · Criteria · Duplicates ·
 Sites · Runs · Candidates · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
 default; your choice is remembered). Every page, including Matches, asks you to
