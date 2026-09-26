@@ -46,12 +46,23 @@ THEMES = ("dark", "light")
 UNAUDITED_PAGES = {"login", "admin"}
 # Pages that need demo rows to exist (they would 404 in the empty scenario).
 DEMO_ONLY_PAGES = {"listing"}
+
+# The web viewer (web/, served by the local Supabase emulator). Hash routes;
+# the ?p= query forces a real page load per capture.
+WEB_PAGES = {
+    "login": "/?p=login#/",
+    "matches": "/?p=matches#/",
+    "listing": "/?p=listing#/listing/2",
+    "sites": "/?p=sites#/sites",
+    "requests": "/?p=requests#/requests",
+}
+TARGETS = ("local", "web")
 SCENARIOS = ("demo", "empty")
 
 # WCAG 2.2 AA: 4.5:1 body text, 3:1 large text; 24x24 CSS px target size.
 _AUDIT_JS = r"""
 (isMobile) => {
-  const out = {overflow: [], contrast: [], unlabeled: [], nameless: [], small_targets: []};
+  const out = {overflow: [], contrast: [], unlabeled: [], nameless: [], small_targets: [], leaked_values: []};
   const vw = document.documentElement.clientWidth;
   const visible = el => {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
@@ -118,6 +129,16 @@ _AUDIT_JS = r"""
     const need = (size >= 24 || (bold && size >= 18.66)) ? 3 : 4.5;
     if (ratio < need && out.contrast.length < 15)
       out.contrast.push(`${desc(el)} ${ratio.toFixed(2)}:1 (needs ${need}:1)`);
+  }
+  // Programming values leaking into the page ("null", "undefined", "NaN",
+  // "[object Object]"): a rendering bug, never intended copy.
+  const leak = /(^|[^\w])(null|undefined|NaN|\[object Object\])([^\w]|$)/;
+  const lw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = lw.nextNode(); n; n = lw.nextNode()) {
+    const el = n.parentElement;
+    if (!el || ['SCRIPT', 'STYLE', 'CODE', 'TEXTAREA'].includes(el.tagName) || !visible(el)) continue;
+    if (leak.test(n.textContent) && out.leaked_values.length < 10)
+      out.leaked_values.push(`${desc(el)}: "${n.textContent.trim().slice(0, 60)}"`);
   }
   // Form controls without an accessible label.
   for (const el of document.querySelectorAll('input, select, textarea')) {
@@ -233,8 +254,57 @@ def _login_state(browser, base_url):
     return state
 
 
+class _Target:
+    """What to capture: the local Django UI or the web viewer."""
+
+    def __init__(self, name):
+        self.name = name
+        self.pages = PAGES if name == "local" else WEB_PAGES
+        # Stock Django admin pages aren't ours to fix; the web login page is.
+        self.unaudited = UNAUDITED_PAGES if name == "local" else set()
+        self.prefix = "" if name == "local" else "web/"
+
+    def server(self, base_dir, scenario):
+        if self.name == "local":
+            return _Server(base_dir, scenario)
+        from .cloudstack import DemoCloud
+        return _WebServer(DemoCloud(empty=scenario == "empty"))
+
+    def login(self, browser, base_url):
+        return _login_state(browser, base_url) if self.name == "local" else _web_login_state(browser, base_url)
+
+    def ready(self, page):
+        if self.name == "web":  # the SPA renders after its data fetches
+            page.wait_for_selector("main h1", timeout=15000)
+
+
+class _WebServer:
+    def __init__(self, cloud):
+        self.cloud = cloud
+
+    def __enter__(self):
+        return self.cloud.__enter__().url
+
+    def __exit__(self, *exc):
+        self.cloud.__exit__(*exc)
+
+
+def _web_login_state(browser, base_url):
+    from .cloudstack import DEMO_VIEWER
+    ctx = browser.new_context()
+    page = ctx.new_page()
+    page.goto(f"{base_url}/")
+    page.fill("#email", DEMO_VIEWER[0])
+    page.fill("#password", DEMO_VIEWER[1])
+    page.click("button[type=submit]")
+    page.wait_for_selector(".topbar:not([hidden])")
+    state = ctx.storage_state()
+    ctx.close()
+    return state
+
+
 def capture(base_dir, out_dir, pages=None, viewports=None, themes=None,
-            scenarios=("demo",), audit=True, log=print, compare_to=None):
+            scenarios=("demo",), audit=True, log=print, compare_to=None, target="local"):
     """Capture screenshots; returns the list of Shot results.
 
     ``compare_to``: a previous output folder; each capture is pixel-diffed
@@ -246,7 +316,8 @@ def capture(base_dir, out_dir, pages=None, viewports=None, themes=None,
             "Playwright is not installed. Run: pip install -r requirements-dev.txt "
             "&& python -m playwright install chromium") from exc
 
-    pages = pages or list(PAGES)
+    target = _Target(target)
+    pages = [p for p in (pages or list(target.pages)) if p in target.pages]
     viewports = viewports or ["desktop", "mobile"]
     themes = themes or list(THEMES)
     out_dir = Path(out_dir)
@@ -265,12 +336,12 @@ def capture(base_dir, out_dir, pages=None, viewports=None, themes=None,
             executable_path=os.environ.get("PW_CHROMIUM_EXECUTABLE") or None)
         try:
             for scenario in scenarios:
-                with _Server(base_dir, scenario) as base_url:
-                    state = _login_state(browser, base_url)
+                with target.server(base_dir, scenario) as base_url:
+                    state = target.login(browser, base_url)
                     for vp in viewports:
                         for theme in themes:
                             shots += _capture_combo(browser, base_url, state, out_dir,
-                                                    scenario, vp, theme, pages, audit, log)
+                                                    scenario, vp, theme, pages, audit, log, target)
         finally:
             browser.close()
     if compare_to:
@@ -317,7 +388,9 @@ def compare(shots, out_dir, baseline_dir, *, tolerance=0.001):
         s.diff_path = rel.as_posix()
 
 
-def _capture_combo(browser, base_url, state, out_dir, scenario, vp, theme, pages, audit, log):
+def _capture_combo(browser, base_url, state, out_dir, scenario, vp, theme, pages, audit, log,
+                   target=None):
+    target = target or _Target("local")
     shots = []
     is_mobile = vp == "mobile"
     for logged_in in (False, True):
@@ -338,14 +411,15 @@ def _capture_combo(browser, base_url, state, out_dir, scenario, vp, theme, pages
         page.on("pageerror", lambda e, errors=errors: errors.append(str(e)))
         for name in names:
             errors.clear()
-            resp = page.goto(base_url + PAGES[name], wait_until="networkidle")
-            rel = Path(scenario) / f"{name}--{vp}--{theme}.png"
+            resp = page.goto(base_url + target.pages[name], wait_until="networkidle")
+            target.ready(page)
+            rel = Path(f"{target.prefix}{scenario}") / f"{name}--{vp}--{theme}.png"
             dest = out_dir / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(dest), full_page=True, animations="disabled")
             shot = Shot(scenario, name, vp, theme, rel.as_posix(),
                         status=resp.status if resp else 0, console_errors=list(errors))
-            if audit and name not in UNAUDITED_PAGES:
+            if audit and name not in target.unaudited:
                 shot.findings = {k: v for k, v in page.evaluate(_AUDIT_JS, is_mobile).items() if v}
             log(f"  {rel.as_posix():45} {'OK' if not shot.issue_count else f'{shot.issue_count} issue(s)'}")
             shots.append(shot)
@@ -359,6 +433,7 @@ _LABELS = {
     "unlabeled": "Form control without label",
     "nameless": "Button/link without accessible name",
     "small_targets": "Tap target < 24x24px",
+    "leaked_values": "null / undefined / NaN shown as text",
 }
 
 

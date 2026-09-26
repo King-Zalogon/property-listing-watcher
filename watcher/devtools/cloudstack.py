@@ -369,10 +369,25 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             file = WEB_DIR / "index.html"  # SPA fallback
         if not file.exists():
             return self._json(404, {"message": "not found"})
+        extra = _vercel_headers()
         ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript",
                  ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json",
-                 ".png": "image/png", ".ico": "image/x-icon"}.get(file.suffix, "application/octet-stream")
-        self._send(200, file.read_bytes(), ctype)
+                 ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain"}.get(
+                     file.suffix, "application/octet-stream")
+        self._send(200, file.read_bytes(), ctype, extra)
+
+
+def _vercel_headers():
+    """The security headers production sends (vercel.json), so a CSP
+    violation shows up in local tests and screenshots, not after deploy."""
+    try:
+        config = json.loads((REPO / "vercel.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    for rule in config.get("headers", []):
+        if rule.get("source") == "/(.*)":
+            return {h["key"]: h["value"] for h in rule["headers"]}
+    return {}
 
 
 def _refresh_email(token):
@@ -392,3 +407,49 @@ def _email_from_bearer(header):
         return claims.get("email")
     except (IndexError, ValueError):
         return None
+
+
+DEMO_VIEWER = ("demo@example.com", "demo-pass")
+
+
+class DemoCloud:
+    """LocalSupabase filled with the demo dataset through the real sync path.
+
+    Seeds a throwaway SQLite DB (seed_demo), then runs ``cloud_sync --push``
+    against the emulator in a subprocess, so what the web viewer shows is
+    exactly what a laptop would push. ``with DemoCloud() as sb: sb.url``.
+    """
+
+    def __init__(self, empty=False, port=None):
+        self.empty = empty
+        self.stack = LocalSupabase(users=dict([DEMO_VIEWER]), port=port)
+        self._tmp = None
+
+    def __enter__(self):
+        import sys
+        sb = self.stack.__enter__()
+        try:
+            self._tmp = tempfile.mkdtemp(prefix="pw-webdemo-")
+            env = {**os.environ, "PW_DB_PATH": str(Path(self._tmp) / "demo.sqlite3"),
+                   "PW_SUPABASE_URL": sb.url, "PW_SUPABASE_SERVICE_KEY": sb.service_key,
+                   "PW_VIEWER_EMAILS": DEMO_VIEWER[0], "PW_NOTIFIER": "none"}
+            manage = [sys.executable, str(REPO / "manage.py")]
+            for args in (["migrate", "-v0"], ["seed_demo", *(["--empty"] if self.empty else [])],
+                         ["cloud_sync", "--push"]):
+                subprocess.run(manage + args, cwd=REPO, env=env, check=True, capture_output=True, text=True)
+            if not self.empty:
+                # A pending and a processed site request, for the Requests page.
+                sb.psql("insert into site_requests (url, note) values "
+                        "('https://www.inmobiliaria-nueva.com.ar/', 'saw a PH in Coghlan');"
+                        "insert into site_requests (url, status, result) values "
+                        "('https://propiedades-norte.com.ar/', 'needs_review', "
+                        "'No known platform; listings rendered client-side.');")
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+        return sb
+
+    def __exit__(self, *exc):
+        self.stack.__exit__(*exc)
+        if self._tmp:
+            shutil.rmtree(self._tmp, ignore_errors=True)

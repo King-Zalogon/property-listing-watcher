@@ -11,6 +11,8 @@ Windows in a conda env (`property-watcher`); cloud sessions install deps via
 python -m pytest -q                    # full suite (~20s, offline fixtures)
 ruff check .                           # lint (config in pyproject.toml); --fix for autofixes
 python manage.py screenshot_ui         # UI screenshots + audit -> screenshots/report.md
+python manage.py screenshot_ui --target web   # same for the web viewer (needs the emulator)
+python manage.py web_dev               # web viewer on the local Supabase emulator + demo data
 python manage.py run_watch --site X    # live crawl (hits real sites; avoid in dev)
 ```
 
