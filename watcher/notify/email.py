@@ -23,7 +23,12 @@ class EmailNotifier(Notifier):
 
         body_lines = []
         for it in items:
-            body_lines += [it.title, f"    {it.detail}", f"    {it.url}", ""]
+            body_lines += [it.title, f"    {it.detail}"]
+            if it.url:
+                body_lines.append(f"    Source: {it.url}")
+            if it.app_url:
+                body_lines.append(f"    In the app: {it.app_url}")
+            body_lines.append("")
         msg = EmailMessage()
         msg["Subject"] = subject
         msg["From"] = user

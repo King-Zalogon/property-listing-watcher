@@ -10,6 +10,10 @@ event never alerts twice across runs.
 """
 from dataclasses import dataclass
 
+from django.conf import settings
+from django.template.defaultfilters import floatformat
+from django.urls import reverse
+
 from ..models import DuplicateFlag, ListingStatus, Notification
 from ..notify import AlertItem, build_notifier
 from .matching import all_matches
@@ -22,17 +26,26 @@ class _Event:
     item: AlertItem
 
 
+def _app_url(name, *args):
+    return settings.WATCHER["APP_URL"] + reverse(f"watcher:{name}", args=args)
+
+
 def _match_item(match, headline, kind):
     listing, obs = match.listing, match.observation
-    price = f"USD {match.usd_price:.0f}" if match.usd_price is not None else "price ?"
+    # Same es-ar grouping as the UI ("USD 78.500").
+    price = f"USD {floatformat(match.usd_price, '0g')}" if match.usd_price is not None else "price ?"
     approx = " (approx.)" if match.converted else ""
     reserved = " [RESERVED]" if match.status == ListingStatus.RESERVED else ""
     title = f"{headline}: {listing.property_type} · {listing.neighborhood} · {price}{approx}{reserved}"
+    vs_area = ""
+    if match.vs_area_pct is not None:
+        vs_area = f" · {match.vs_area_pct:+.0f}% vs area"
     detail = (
         f"{listing.address_block or '(no address)'} · {obs.match_m2 or '?'} {obs.surface_kind} · "
-        f"rooms {obs.rooms or '?'} · {listing.site.name} · by {listing.source_agency}"
+        f"rooms {obs.rooms or '?'} · {listing.site.name} · by {listing.source_agency}{vs_area}"
     )
-    return AlertItem(kind=kind, title=title, detail=detail, url=listing.canonical_url)
+    return AlertItem(kind=kind, title=title, detail=detail, url=listing.canonical_url,
+                     app_url=_app_url("listing", listing.pk))
 
 
 def reset_stale_new_match(matches):
@@ -57,6 +70,10 @@ def collect_events(reports, matches=None):
     events = []
     for match in matches:
         lid = match.listing.id
+        # A dismissed listing stays quiet; a price drop restores it during
+        # ingest (before alerts run), so drops still get through.
+        if match.dismissed:
+            continue
         events.append(_Event("new_match", str(lid), _match_item(match, "NEW MATCH", "new_match")))
         if lid in price_drops:
             ch = price_drops[lid]
@@ -71,14 +88,19 @@ def collect_events(reports, matches=None):
                 _match_item(match, "REOPENED (was reserved)", "reopened"),
             ))
 
-    for flag in DuplicateFlag.objects.filter(status=DuplicateFlag.Status.PENDING):
+    pending = (DuplicateFlag.objects.filter(status=DuplicateFlag.Status.PENDING)
+               .select_related("listing_a__site", "listing_b__site"))
+    for flag in pending:
+        a, b = flag.listing_a, flag.listing_b
         events.append(_Event(
             "duplicate", str(flag.id),
             AlertItem(
                 kind="duplicate",
-                title=f"DUPLICATE to review: listings {flag.listing_a_id} ~ {flag.listing_b_id}",
+                title=(f"DUPLICATE to review: {a.address_block or a.publication_id} "
+                       f"({a.site.name} ~ {b.site.name})"),
                 detail=flag.match_reason,
                 url="",
+                app_url=_app_url("duplicates"),
             ),
         ))
     return events

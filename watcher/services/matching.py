@@ -165,6 +165,25 @@ SORTS = {
 }
 
 
+def changes_since(matches, since):
+    """Listing ids that are new, or dropped in price, after ``since``.
+
+    Dismissed listings are ignored (they're out of the user's way on purpose).
+    Returns (new_ids, price_drop_ids)."""
+    new, drops = set(), set()
+    if since is None:
+        return new, drops
+    for m in matches:
+        if m.dismissed:
+            continue
+        if m.first_seen > since:
+            new.add(m.listing.id)
+        elif (m.price_change and m.price_change.direction == "down"
+              and m.observation.scraped_at > since):
+            drops.add(m.listing.id)
+    return new, drops
+
+
 def triage(matches, *, show="open", sort="cost_m2", hide_seen=False, search=None):
     """Filter/sort for the Matches page. ``show``: open (not dismissed),
     dismissed, or all; ``search``: only matches of that SearchCriteria id.
