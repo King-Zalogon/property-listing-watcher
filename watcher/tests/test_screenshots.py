@@ -1,0 +1,78 @@
+"""seed_demo safety + demo data, and the screenshot_ui pipeline end to end."""
+import importlib.util
+import os
+
+import pytest
+from django.core.management import CommandError, call_command
+from unittest import mock
+
+from watcher.devtools.demo_data import build_demo_data
+from watcher.devtools.screenshots import Shot, write_report
+from watcher.models import DuplicateFlag, Listing, RosterCandidate, Site
+from watcher.services.matching import all_matches
+
+
+@pytest.mark.django_db
+def test_seed_demo_refuses_the_real_database(settings):
+    with mock.patch.dict(settings.DATABASES["default"], NAME=settings.BASE_DIR / "db.sqlite3"):
+        with pytest.raises(CommandError, match="Refusing"):
+            call_command("seed_demo")
+    assert not Site.objects.exists()
+
+
+@pytest.mark.django_db
+def test_demo_data_covers_every_page_state():
+    build_demo_data()
+    matches = all_matches()
+    assert len(matches) == 7                      # in-range listings only
+    assert any(m.is_new for m in matches)
+    assert any(m.price_change for m in matches)
+    assert any(m.converted for m in matches)      # ARS listing
+    assert any(m.status == "reserved" for m in matches)
+    assert any(m.seen for m in matches)
+    assert Site.objects.filter(health__paused=True).exists()
+    assert Site.objects.filter(enabled=False).exists()
+    assert DuplicateFlag.objects.filter(status="pending").count() == 1
+    assert RosterCandidate.objects.filter(status="needs_review").count() == 2
+    assert Listing.objects.count() == 9
+
+
+def test_write_report_lists_findings(tmp_path):
+    shots = [
+        Shot("demo", "matches", "mobile", "dark", "demo/matches--mobile--dark.png", status=200),
+        Shot("demo", "sites", "mobile", "dark", "demo/sites--mobile--dark.png", status=200,
+             console_errors=["boom"], findings={"overflow": ["page scrolls horizontally"]}),
+    ]
+    write_report(shots, tmp_path)
+    md = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "2 screenshot(s), 2 automated finding(s)" in md
+    assert "## demo/sites--mobile--dark.png" in md
+    assert "Console error: boom" in md
+    assert "page scrolls horizontally" in md
+    assert (tmp_path / "report.json").exists()
+
+
+def _chromium_available():
+    if importlib.util.find_spec("playwright") is None:
+        return False
+    from playwright.sync_api import sync_playwright
+    try:
+        with sync_playwright() as pw:
+            pw.chromium.launch(
+                executable_path=os.environ.get("PW_CHROMIUM_EXECUTABLE") or None).close()
+        return True
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(os.environ.get("PW_SKIP_BROWSER_TESTS") == "1" or not _chromium_available(),
+                    reason="Playwright/Chromium not installed")
+def test_screenshot_ui_end_to_end(tmp_path):
+    # Runs its own migrate/seed/runserver in a subprocess against a temp DB,
+    # so it needs no pytest DB access.
+    out = tmp_path / "shots"
+    call_command("screenshot_ui", "--out", str(out), "--pages", "login", "matches",
+                 "--viewports", "mobile", "--themes", "light", "--strict")
+    assert (out / "demo" / "matches--mobile--light.png").stat().st_size > 10_000
+    assert (out / "demo" / "login--mobile--light.png").exists()
+    assert "2 screenshot(s)" in (out / "report.md").read_text(encoding="utf-8")

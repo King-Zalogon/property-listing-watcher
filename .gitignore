@@ -47,3 +47,6 @@ _check.py
 _venta.html
 _elite_*.html
 _mandia_*.html
+
+# --- UI screenshots (manage.py screenshot_ui) ---
+/screenshots/

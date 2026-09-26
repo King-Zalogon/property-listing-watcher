@@ -230,6 +230,28 @@ pytest -q
 
 Parser tests run fully offline against saved raw-HTTP fixtures in
 `watcher/tests/fixtures/` (captured with the same httpx client the scraper uses).
+CI (`.github/workflows/ci.yml`) runs the suite on every PR.
+
+## UI screenshots & design review
+
+`screenshot_ui` captures every page with headless Chromium, using deterministic
+demo data in a **throwaway database** (your `db.sqlite3` is never touched), and
+audits each capture for horizontal overflow, WCAG AA text contrast, unlabeled
+controls, small mobile tap targets and console/HTTP errors.
+
+```powershell
+pip install -r requirements-dev.txt
+python -m playwright install chromium          # once
+
+python manage.py screenshot_ui                 # desktop + mobile, dark + light
+python manage.py screenshot_ui --scenarios demo empty --viewports desktop tablet mobile
+python manage.py screenshot_ui --pages matches sites --viewports mobile --strict
+```
+
+Output: `screenshots/<scenario>/<page>--<viewport>--<theme>.png` and
+`screenshots/report.md` (git-ignored). `--strict` exits non-zero on any finding;
+CI runs it that way and uploads the images as the `ui-screenshots` artifact.
+Claude Code picks up the review loop from `.claude/skills/ui-review/SKILL.md`.
 
 ## Deferred (later milestones)
 
