@@ -16,6 +16,7 @@ python manage.py web_dev               # web viewer on the local Supabase emulat
 python manage.py run_watch --site X    # live crawl (hits real sites; avoid in dev)
 python manage.py cycle                 # scheduled job: pull triage, site requests, crawl, push
 python manage.py cloud_check           # diagnose the Supabase config
+python manage.py synth_eval            # unknown-site config synthesizer vs known adapters (offline)
 scripts/check.sh                       # everything CI runs (use --fast to skip screenshots)
 ```
 
@@ -37,6 +38,10 @@ fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
 - `watcher/views.py` + `templates/watcher/`: server-rendered control panel;
   all CSS lives in `base.html` as tokens (no JS framework, no static build).
 - `watcher/devtools/`: demo data + screenshot/audit tooling (dev only).
+- `watcher/onboarding/synth.py`: builds a GenericConfigAdapter spec for an unknown site
+  (finds cards/fields, validates by parsing); `eval.py`/`synth_eval` score it against
+  the real adapters on fixtures (`test_synth.py` requires 100% recall + prices). When
+  improving it, add the failing page as a fixture + CASES entry first.
 - `watcher/cloud/` + `supabase/migrations/`: push results to / pull web triage from the
   Supabase copy the web viewer reads (`docs/CLOUD.md`). `watcher/devtools/cloudstack.py`
   is a local Supabase emulator (Postgres + PostgREST + fake auth) for tests and dev.

@@ -104,6 +104,7 @@ _TRANSFORMS = {
     "neighborhood_from_classes": _t_neighborhood_from_classes,
     "realhomes_address": _t_realhomes_address,
     "strip": lambda t: (t or "").strip(),
+    "neighborhood": normalize_neighborhood,
 }
 
 
@@ -118,6 +119,15 @@ def _extract(card, fs, base_url):
     elif source == "selector_text":
         node = card.css_first(fs["selector"])
         raw = node.text(separator=" ", strip=True) if node else ""
+    elif source == "selector_text_match":
+        # Several same-selector elements per card (e.g. "Ambientes: 3",
+        # "Superficie: 63 m²"): take the first whose text matches `match`.
+        pattern = re.compile(fs["match"], re.I)
+        for node in card.css(fs["selector"]):
+            text = node.text(separator=" ", strip=True)
+            if pattern.search(text):
+                raw = text
+                break
     elif source == "selector_attr":
         node = card.css_first(fs["selector"])
         raw = (node.attributes.get(fs["attr"]) if node else "") or ""
@@ -199,10 +209,13 @@ class GenericConfigAdapter(Adapter):
         seen = set()
 
         def add(cards):
+            new = 0
             for c in cards:
                 if c.publication_id not in seen:
                     seen.add(c.publication_id)
                     result.listings.append(c)
+                    new += 1
+            return new
 
         enum = self.spec.get("enumeration", {})
         pagination = enum.get("pagination", {"type": "none"})
@@ -223,7 +236,8 @@ class GenericConfigAdapter(Adapter):
                         result.note = f"{idx}: HTTP 200 + substantial body but no cards"
                         return result
                     break  # empty page -> end of this index
-                add(cards)
+                if not add(cards) and page > 1:
+                    break  # the site ignored the page parameter: nothing new
                 if pagination.get("type") == "none":
                     break
                 page += 1
