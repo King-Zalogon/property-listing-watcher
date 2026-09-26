@@ -5,6 +5,7 @@ USD value (computed + stored at ingest), and flagged approximate. The v1 45k
 floor is honored via ``price_min`` (kickstart §5).
 """
 from dataclasses import dataclass, field
+from statistics import median
 
 from django.db.models import Prefetch
 from django.utils import timezone
@@ -46,6 +47,8 @@ class Match:
     note: str = ""
     searches: list = field(default_factory=list)  # names of the searches it matches
     search_ids: list = field(default_factory=list)
+    area: object = None            # AreaStat for this listing's peer group, if big enough
+    vs_area_pct: float | None = None  # cost/m² vs the area median (negative = cheaper)
 
 
 def exclusion_reason(criteria, listing, obs):
@@ -157,6 +160,7 @@ SORTS = {
     "cost_m2": ("Cost/m² (low first)", lambda m: (m.cost_per_m2 is None, m.cost_per_m2 or 0)),
     "price": ("Price (low first)", lambda m: (m.usd_price is None, m.usd_price or 0)),
     "newest": ("Newest first", lambda m: -m.first_seen.timestamp()),
+    "vs_area": ("Cheapest vs area", lambda m: (m.vs_area_pct is None, m.vs_area_pct or 0)),
     "m2": ("m² (large first)", lambda m: (m.observation.match_m2 is None, -(m.observation.match_m2 or 0))),
 }
 
@@ -178,6 +182,56 @@ def triage(matches, *, show="open", sort="cost_m2", hide_seen=False, search=None
     return sorted(matches, key=key), dismissed_count
 
 
+AREA_MIN_SAMPLE = 5
+
+
+@dataclass
+class AreaStat:
+    neighborhood: str
+    surface_kind: str
+    median: object   # Decimal USD/m²
+    count: int
+
+
+def area_medians(candidates):
+    """Median USD/m² per (neighborhood, operation, surface kind) over every
+    active/reserved listing -- not just matches -- so "cheap for the area" is
+    judged against the whole market the watcher sees. Groups smaller than
+    AREA_MIN_SAMPLE are left out (a median of 2 says nothing)."""
+    groups = {}
+    for listing in candidates:
+        if not listing.recent_obs or not listing.neighborhood:
+            continue
+        obs = listing.recent_obs[0]
+        cost = compute_cost_per_m2(obs.usd_price, obs.match_m2)
+        if cost is None:
+            continue
+        key = (listing.neighborhood, listing.operation_type, obs.surface_kind)
+        groups.setdefault(key, []).append(cost)
+    return {key: AreaStat(key[0], key[2], median(costs), len(costs))
+            for key, costs in groups.items() if len(costs) >= AREA_MIN_SAMPLE}
+
+
+def area_comparison(listing, obs):
+    """(AreaStat, pct) for one listing's current observation, or (None, None)."""
+    cost = compute_cost_per_m2(obs.usd_price, obs.match_m2) if obs else None
+    if cost is None:
+        return None, None
+    stat = area_medians(_candidates()).get((listing.neighborhood, listing.operation_type, obs.surface_kind))
+    if stat is None or not stat.median:
+        return None, None
+    return stat, float((cost - stat.median) / stat.median * 100)
+
+
+def _attach_area(match, medians):
+    key = (match.listing.neighborhood, match.listing.operation_type, match.observation.surface_kind)
+    stat = medians.get(key)
+    if stat is None or match.cost_per_m2 is None or not stat.median:
+        return
+    match.area = stat
+    match.vs_area_pct = float((match.cost_per_m2 - stat.median) / stat.median * 100)
+
+
 def all_matches():
     """Matches across every enabled criteria, de-duplicated by listing; each
     Match lists every search it satisfies (``searches``, with ids in
@@ -193,6 +247,9 @@ def all_matches():
                 out.append(m)
             existing.searches.append(criteria.name)
             existing.search_ids.append(criteria.id)
+    medians = area_medians(candidates)
+    for m in out:
+        _attach_area(m, medians)
     # Re-sort after merging: matches_for's per-criteria order doesn't hold
     # once multiple enabled criteria are interleaved.
     _sort_by_cost_per_m2(out)

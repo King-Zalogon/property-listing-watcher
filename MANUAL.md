@@ -82,6 +82,13 @@ Open view but comes back automatically if its price **drops**. Use **↺** in th
 Dismissed view to restore it by hand. The listing page has a private **notes**
 box; a note's first words show under the address in the table.
 
+**Is it a good price?** Under each cost/m², **"−12% vs area"** compares the
+listing with the median USD/m² of *all* active listings the watcher sees in the
+same neighborhood (same operation and m² basis). **▼** in green = cheaper than
+the area; **▲** = pricier. It appears only when at least 5 comparable listings
+exist; hover it for the median and sample size. Sort by **Cheapest vs area** to
+bring the best relative deals to the top.
+
 **Control panel & theme:** the sidebar has **Matches · Criteria · Duplicates ·
 Sites · Runs · Candidates · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
 default; your choice is remembered). Every page, including Matches, asks you to

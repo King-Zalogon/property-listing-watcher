@@ -27,7 +27,7 @@ from .models import (
 )
 from .services import manual_sync, run_log
 from .services.manual_run import is_running, run_now
-from .services.matching import SORTS, all_matches, triage
+from .services.matching import SORTS, all_matches, area_comparison, triage
 from .services.price_history import build_chart, price_points
 from .services.roster_triage import approve_candidate, reject_candidate
 
@@ -94,6 +94,7 @@ def listing_view(request, pk):
         "total_pct": total_pct, "days_listed": (listing.last_seen - listing.first_seen).days,
         "observation_count": listing.observations.count(), "twins": twins,
         "current_price": _money(last.currency, last.price) if last else None,
+        **dict(zip(("area", "vs_area_pct"), area_comparison(listing, obs), strict=True)),
     })
 
 
