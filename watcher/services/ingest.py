@@ -202,10 +202,12 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
                 # change, never on an unchanged re-scrape.
                 if listing.seen:
                     listing.seen = False
-                    listing.save(update_fields=["seen"])
+                    listing.triage_updated_at = timezone.now()
+                    listing.save(update_fields=["seen", "triage_updated_at"])
                 if listing.dismissed_at and change.direction == "down":
                     listing.dismissed_at = None
-                    listing.save(update_fields=["dismissed_at"])
+                    listing.triage_updated_at = timezone.now()
+                    listing.save(update_fields=["dismissed_at", "triage_updated_at"])
                     report.restored.append(listing)
 
         report.seen = len(seen_ids)
