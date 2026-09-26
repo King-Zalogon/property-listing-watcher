@@ -48,7 +48,7 @@ class Command(BaseCommand):
         try:
             public = fetch_public_list(list_url)
         except Exception as exc:
-            raise CommandError(f"Could not fetch the public list ({list_url}): {exc}")
+            raise CommandError(f"Could not fetch the public list ({list_url}): {exc}") from exc
         known = db_site_urls()
 
         if opts["push_new"]:

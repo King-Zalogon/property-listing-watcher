@@ -1,10 +1,10 @@
 """seed_demo safety + demo data, and the screenshot_ui pipeline end to end."""
 import importlib.util
 import os
+from unittest import mock
 
 import pytest
 from django.core.management import CommandError, call_command
-from unittest import mock
 
 from watcher.devtools.demo_data import build_demo_data
 from watcher.devtools.screenshots import Shot, write_report

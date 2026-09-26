@@ -76,12 +76,11 @@ class SearchCriteriaForm(forms.Form):
         }
 
     def _pairs(self):
-        for lo, hi, label in (
+        yield from (
             ("price_min", "price_max", "Price"),
             ("m2_min", "m2_max", "m²"),
             ("rooms_min", "rooms_max", "Rooms"),
-        ):
-            yield lo, hi, label
+        )
 
     def clean(self):
         cleaned = super().clean()

@@ -10,11 +10,9 @@ from decimal import Decimal
 from django.utils import timezone
 
 from ..models import DuplicateFlag, Listing, ListingStatus
+from ..normalize import address_block_key
 
 M2_TOLERANCE = Decimal("2.0")
-
-
-from ..normalize import address_block_key
 
 
 def _block_key(listing):

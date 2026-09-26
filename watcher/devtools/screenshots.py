@@ -280,8 +280,8 @@ def _capture_combo(browser, base_url, state, out_dir, scenario, vp, theme, pages
         ctx.add_init_script(f"try{{localStorage.setItem('pw-theme','{theme}')}}catch(e){{}}")
         page = ctx.new_page()
         errors = []
-        page.on("console", lambda m: m.type == "error" and errors.append(m.text))
-        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m, errors=errors: m.type == "error" and errors.append(m.text))
+        page.on("pageerror", lambda e, errors=errors: errors.append(str(e)))
         for name in names:
             errors.clear()
             resp = page.goto(base_url + PAGES[name], wait_until="networkidle")

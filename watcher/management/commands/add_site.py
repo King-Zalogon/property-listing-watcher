@@ -44,7 +44,8 @@ def _host_variants(base_url):
 
 
 class Command(BaseCommand):
-    help = "Detect a site's platform, dry-run a proposed config, optionally persist it (disabled, or enabled if --auto-approve gates pass)."
+    help = ("Detect a site's platform, dry-run a proposed config, optionally persist it "
+            "(disabled, or enabled if --auto-approve gates pass).")
 
     def add_arguments(self, parser):
         parser.add_argument("base_url")

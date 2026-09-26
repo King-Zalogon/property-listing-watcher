@@ -9,7 +9,7 @@ the separate processes that Windows Task Scheduler spawns.
 import json
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 import httpx
 from django.conf import settings

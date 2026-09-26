@@ -275,8 +275,9 @@ def test_crawl_http_error_is_incomplete_not_anomaly():
 
 
 def test_crawl_respects_xintel_specific_robots_disallow():
-    from watcher.fetch.fetcher import RobotsDisallowed
     import pytest
+
+    from watcher.fetch.fetcher import RobotsDisallowed
     pages = {0: (_page_response([], cantidad_fichas=0), 200)}
     adapter, _ = _adapter(pages, robots_body="User-agent: *\nDisallow: /\n")
     with pytest.raises(RobotsDisallowed):

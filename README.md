@@ -226,6 +226,7 @@ active session, self-email does not.
 ```powershell
 conda activate property-watcher
 pytest -q
+ruff check .        # lint (pip install -r requirements-dev.txt)
 ```
 
 Parser tests run fully offline against saved raw-HTTP fixtures in

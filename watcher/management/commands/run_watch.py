@@ -98,7 +98,8 @@ class Command(BaseCommand):
         for ch in report.price_changes:
             pct = f"{ch.pct:+.1f}%" if ch.pct is not None else "n/a"
             self.stdout.write(
-                f"    price {ch.direction}: {ch.currency} {ch.old_price} -> {ch.new_price} ({pct}) [listing {ch.listing_id}]"
+                f"    price {ch.direction}: {ch.currency} {ch.old_price} -> {ch.new_price} "
+                f"({pct}) [listing {ch.listing_id}]"
             )
         for listing in report.delisted:
             self.stdout.write(f"    delisted: {listing.publication_id} {listing.address_block}")

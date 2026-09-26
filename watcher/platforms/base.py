@@ -8,7 +8,6 @@ completed (the gate for delisting, M1 Change #5).
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Optional
 
 
 @dataclass
@@ -19,11 +18,11 @@ class ParsedListing:
     property_type: str
     neighborhood: str
     address_block: str
-    native_price: Optional[Decimal]
+    native_price: Decimal | None
     native_currency: str
-    covered_m2: Optional[Decimal]
-    total_m2: Optional[Decimal]
-    rooms: Optional[int]
+    covered_m2: Decimal | None
+    total_m2: Decimal | None
+    rooms: int | None
     surface_kind: str = "unknown"
     # Pixel shared-listings network: the agency actually publishing the listing,
     # which may differ from the site owner. Empty -> default to the site owner.
