@@ -1,0 +1,143 @@
+"""The web viewer (web/) end to end: a real browser against the local Supabase
+emulator filled through the real cloud_sync push (DemoCloud). Skipped unless
+Playwright/Chromium and the emulator are available; CI requires them."""
+import os
+
+import pytest
+
+from watcher.devtools import cloudstack
+
+_ok, _why = cloudstack.available()
+if not _ok and os.environ.get("PW_REQUIRE_CLOUDSTACK"):
+    raise RuntimeError(f"PW_REQUIRE_CLOUDSTACK is set but the emulator is unavailable: {_why}")
+playwright = pytest.importorskip("playwright.sync_api")
+expect = playwright.expect
+pytestmark = pytest.mark.skipif(not _ok, reason=f"emulator unavailable: {_why}")
+
+EMAIL, PASSWORD = cloudstack.DEMO_VIEWER
+
+
+@pytest.fixture(scope="module")
+def cloud():
+    with cloudstack.DemoCloud() as sb:
+        sb.users["stranger@example.com"] = "pw"  # can sign in, but isn't a viewer
+        yield sb
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with playwright.sync_playwright() as pw:
+        try:
+            b = pw.chromium.launch(executable_path=os.environ.get("PW_CHROMIUM_EXECUTABLE") or None)
+        except Exception as exc:  # no browser installed
+            if os.environ.get("PW_REQUIRE_CLOUDSTACK"):
+                raise
+            pytest.skip(f"Chromium unavailable: {exc}")
+        yield b
+        b.close()
+
+
+@pytest.fixture
+def page(browser, cloud):
+    ctx = browser.new_context()
+    pg = ctx.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.goto(cloud.url + "/")
+    yield pg
+    ctx.close()
+    assert not errors, f"JavaScript errors: {errors}"
+
+
+def _sign_in(page, email=EMAIL, password=PASSWORD):
+    page.fill("#email", email)
+    page.fill("#password", password)
+    page.click("button[type=submit]")
+
+
+def test_wrong_password_shows_error(page):
+    _sign_in(page, password="nope")
+    expect(page.locator("[role=alert]")).to_contain_text("Invalid login credentials")
+
+
+def test_matches_after_sign_in(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    assert page.locator("h1").inner_text() == "Matches"
+    assert page.locator("article.match").count() == 7            # 8 matches, 1 dismissed
+    assert "Dismissed (1)" in page.locator(".segmented").inner_text()
+    assert "Last synced from the laptop" in page.content()
+    assert "null" not in page.locator("main").inner_text()
+
+
+def test_mark_seen_persists_in_cloud(page, cloud):
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Estomba al 2600")
+    card.locator("input[type=checkbox]").check()
+    page.wait_for_function("document.querySelector('article.match.seen') !== null")
+    assert cloud.psql("select t.seen from triage t join listings l on l.id = t.listing_id "
+                      "where l.address_block = 'Estomba al 2600'") == "t"
+
+
+def test_dismiss_moves_listing_to_dismissed(page, cloud):
+    _sign_in(page)
+    page.locator("article.match", has_text="Olazábal al 4900").get_by_role("button", name="✕ Dismiss").click()
+    page.wait_for_selector("text=Dismissed (2)")
+    page.get_by_role("button", name="Dismissed (2)").click()
+    expect(page.locator("article.match", has_text="Olazábal al 4900")).to_have_count(1)
+    expect(page.locator("article.match")).to_have_count(2)
+
+
+def test_listing_page_chart_and_note(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/2")
+    page.wait_for_selector(".price-chart svg")
+    assert page.locator(".price-chart svg circle.marker").count() == 3
+    page.fill("#note", "Call Monday")
+    page.get_by_role("button", name="Save note").click()
+    page.wait_for_selector("text=Note saved.")
+    assert cloud.psql("select note from triage where listing_id = 2") == "Call Monday"
+
+
+def test_request_a_site(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/requests")
+    page.fill("#req-url", "https://www.agencia-test.com.ar/")
+    page.get_by_role("button", name="Request").click()
+    page.wait_for_selector("text=agencia-test.com.ar")
+    assert cloud.psql("select status from site_requests where url like '%agencia-test%'") == "pending"
+
+
+def test_stranger_sees_nothing(page):
+    _sign_in(page, "stranger@example.com", "pw")
+    page.wait_for_selector("text=No matches yet")
+
+
+def test_sign_out(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.get_by_role("button", name="Sign out").click()
+    page.wait_for_selector("#email")
+
+
+def test_security_headers_served(cloud):
+    import urllib.request
+    with urllib.request.urlopen(cloud.url + "/") as resp:
+        csp = resp.headers["Content-Security-Policy"]
+    assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
+
+
+def test_no_csp_violations(browser, cloud):
+    ctx = browser.new_context()
+    pg = ctx.new_page()
+    violations = []
+    pg.on("console", lambda m: "Content Security Policy" in m.text and violations.append(m.text))
+    pg.goto(cloud.url + "/")
+    _sign_in(pg)
+    pg.wait_for_selector("article.match")
+    pg.goto(cloud.url + "/#/listing/2")
+    pg.wait_for_selector(".price-chart svg")
+    ctx.close()
+    assert not violations

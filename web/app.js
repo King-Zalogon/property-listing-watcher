@@ -1,0 +1,418 @@
+// Property Watcher web viewer: hash-routed single page over the cloud copy.
+//   #/                 matches (filters in the hash query: show, sort, search, hide_seen)
+//   #/listing/<id>     one listing: price history, triage, note
+//   #/sites            site health + recent runs
+//   #/requests         ask the laptop to start watching a new site
+import { api, ApiError, currentEmail, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
+import { priceChart } from "./chart.js";
+import { add, ago, dec, el, fmtDate, money, mount, num, pct, safeUrl, toast } from "./ui.js";
+
+const main = document.getElementById("main");
+const topbar = document.querySelector(".topbar");
+
+// ---- routing ----------------------------------------------------------------
+
+function parseHash() {
+  const raw = location.hash.replace(/^#/, "") || "/";
+  const [path, query = ""] = raw.split("?");
+  return { path, params: new URLSearchParams(query) };
+}
+
+function setParams(params) {
+  const { path } = parseHash();
+  const q = params.toString();
+  history.replaceState(null, "", `#${path}${q ? `?${q}` : ""}`);
+  route();
+}
+
+async function route() {
+  if (!isConfigured()) return renderUnconfigured();
+  if (!isSignedIn()) return renderLogin();
+  topbar.hidden = false;
+  const { path, params } = parseHash();
+  const section = path.startsWith("/listing/") ? "matches" : path.slice(1) || "matches";
+  document.querySelectorAll("[data-nav]").forEach((a) => {
+    const on = a.dataset.nav === section;
+    a.classList.toggle("active", on);
+    if (on) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+  try {
+    if (path.startsWith("/listing/")) await renderListing(path.split("/")[2]);
+    else if (path === "/sites") await renderSites();
+    else if (path === "/requests") await renderRequests();
+    else await renderMatches(params);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) return renderLogin("Your session ended. Please sign in again.");
+    mount(main, el("h1", {}, "Something went wrong"),
+      el("div", { class: "banner bad", role: "alert" }, err.message || String(err)),
+      el("button", { class: "btn", type: "button", onclick: route }, "Try again"));
+  }
+}
+
+window.addEventListener("hashchange", route);
+
+// ---- sign in ------------------------------------------------------------------
+
+function renderUnconfigured() {
+  topbar.hidden = true;
+  mount(main, el("div", { class: "login card" },
+    el("h1", {}, "Not configured"),
+    el("p", { class: "muted" }, "config.js has no Supabase URL / anon key. Set SUPABASE_URL and SUPABASE_ANON_KEY in the Vercel project and redeploy.")));
+}
+
+function renderLogin(message) {
+  topbar.hidden = true;
+  const error = el("div", { class: "banner bad", role: "alert", hidden: !message }, message || "");
+  const email = el("input", { type: "email", name: "email", autocomplete: "username", required: true, id: "email" });
+  const password = el("input", { type: "password", name: "password", autocomplete: "current-password", required: true, id: "password" });
+  const submit = el("button", { class: "btn btn-primary", type: "submit" }, "Sign in");
+  const form = el("form", { class: "login card", onsubmit: async (e) => {
+    e.preventDefault();
+    submit.disabled = true;
+    error.hidden = true;
+    try {
+      await signIn(email.value.trim(), password.value);
+      route();
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+      submit.disabled = false;
+    }
+  } },
+    el("h1", {}, "🏠 Property Watcher"),
+    el("p", { class: "muted" }, "Sign in to browse the listings your laptop found."),
+    error,
+    el("label", { class: "field", for: "email" }, el("span", {}, "E-mail"), email),
+    el("label", { class: "field", for: "password" }, el("span", {}, "Password"), password),
+    submit);
+  mount(main, form);
+  email.focus();
+}
+
+document.getElementById("sign-out").addEventListener("click", async () => {
+  await signOut();
+  location.hash = "#/";
+  renderLogin();
+});
+
+document.getElementById("theme-toggle").addEventListener("click", () => {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  const next = cur === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  try { localStorage.setItem("pw-theme", next); } catch { /* ignore */ }
+});
+
+// ---- shared bits ----------------------------------------------------------------
+
+function triageOf(listing) {
+  return listing.triage || { seen: false, dismissed_at: null, note: "" };
+}
+
+async function saveTriage(listing, fields) {
+  const merged = { ...triageOf(listing), ...fields };
+  const rows = await api.saveTriage(listing.id, {
+    seen: merged.seen, dismissed_at: merged.dismissed_at, note: merged.note || "",
+  });
+  listing.triage = rows && rows[0] ? rows[0] : merged;
+  return listing.triage;
+}
+
+const pct0 = (v) => pct(v, 0);
+
+function vsArea(listing) {
+  if (listing.vs_area_pct === null || listing.vs_area_pct === undefined) return null;
+  const value = listing.vs_area_pct;
+  const cls = value <= -5 ? "below" : value >= 5 ? "above" : "";
+  return el("span", { class: `vs-area ${cls}`,
+    title: `Area median USD ${num(listing.area_median)}/m² across ${listing.area_count} active listings in ${listing.neighborhood}` },
+    `${pct0(value)} vs area`);
+}
+
+function badges(listing) {
+  const out = [];
+  if (listing.is_new) out.push(el("span", { class: "badge badge-new" }, "NEW"));
+  if (listing.status === "reserved") out.push(el("span", { class: "badge badge-reserved" }, "RESERVED"));
+  if (listing.price_change_pct !== null && listing.price_change_pct !== undefined) {
+    const down = listing.price_change_pct < 0;
+    out.push(el("span", { class: `badge ${down ? "badge-down" : "badge-up"}` },
+      `${down ? "down" : "up"} ${pct(listing.price_change_pct, 0)}`));
+  }
+  if (triageOf(listing).dismissed_at) out.push(el("span", { class: "badge badge-muted" }, "DISMISSED"));
+  return out;
+}
+
+async function freshnessLine() {
+  const last = await api.lastPush().catch(() => null);
+  return el("p", { class: "muted kind" },
+    last ? `Last synced from the laptop ${ago(last)} (${fmtDate(new Date(last))}).` : "Not synced from the laptop yet.");
+}
+
+// ---- matches ----------------------------------------------------------------------
+
+const SORTS = {
+  cost_m2: ["Cost/m² (low first)", (m) => m.cost_per_m2 ?? Infinity],
+  price: ["Price (low first)", (m) => m.usd_price ?? Infinity],
+  newest: ["Newest first", (m) => -new Date(m.first_seen || 0).getTime()],
+  vs_area: ["Cheapest vs area", (m) => m.vs_area_pct ?? Infinity],
+  m2: ["m² (large first)", (m) => -(m.m2 ?? -Infinity)],
+};
+
+async function renderMatches(params) {
+  const [rows, fresh] = await Promise.all([api.matches(), freshnessLine()]);
+  const show = params.get("show") || "open";
+  const sort = SORTS[params.get("sort")] ? params.get("sort") : "cost_m2";
+  const hideSeen = params.get("hide_seen") === "1";
+  const search = params.get("search") || "";
+  const searches = [...new Set(rows.flatMap((r) => r.searches || []))].sort();
+
+  const scoped = rows.filter((r) => !search || (r.searches || []).includes(search));
+  const dismissed = scoped.filter((r) => triageOf(r).dismissed_at);
+  let visible = show === "dismissed" ? dismissed : scoped.filter((r) => !triageOf(r).dismissed_at);
+  if (hideSeen) visible = visible.filter((r) => !triageOf(r).seen);
+  const key = SORTS[sort][1];
+  visible.sort((a, b) => key(a) - key(b));
+
+  const update = (k, v) => {
+    const p = new URLSearchParams(params);
+    if (v === null || v === "" || v === false) p.delete(k);
+    else p.set(k, v);
+    setParams(p);
+  };
+  const seg = (value, label) => el("button", { type: "button", class: show === value ? "on" : "",
+    "aria-pressed": String(show === value), onclick: () => update("show", value === "open" ? null : value) }, label);
+  const sortSelect = el("select", { onchange: (e) => update("sort", e.target.value === "cost_m2" ? null : e.target.value),
+    "aria-label": "Sort" }, Object.entries(SORTS).map(([k, [label]]) => el("option", { value: k, selected: k === sort }, label)));
+  const filters = el("div", { class: "filter-bar" },
+    el("div", { class: "segmented", role: "group", "aria-label": "Show" },
+      seg("open", `Open (${scoped.length - dismissed.length})`), seg("dismissed", `Dismissed (${dismissed.length})`)),
+    searches.length > 1 ? el("label", { class: "inline-field" }, "Search",
+      el("select", { onchange: (e) => update("search", e.target.value) },
+        el("option", { value: "" }, "All searches"),
+        searches.map((s) => el("option", { value: s, selected: s === search }, s)))) : null,
+    el("label", { class: "inline-field" }, "Sort", sortSelect),
+    el("label", { class: "inline-field" },
+      el("input", { type: "checkbox", checked: hideSeen, onchange: (e) => update("hide_seen", e.target.checked ? "1" : null) }),
+      "Hide seen"));
+
+  const list = visible.length
+    ? el("div", { class: "matches" }, visible.map((m) => matchCard(m, searches.length > 1)))
+    : el("p", { class: "empty" }, rows.length
+      ? "No listings in this view."
+      : "No matches yet. They appear here after the laptop's next sync.");
+
+  mount(main, 
+    el("h1", {}, "Matches"),
+    el("p", { class: "sub" }, `${rows.length} listing(s) match your searches${dismissed.length ? `, ${dismissed.length} dismissed` : ""}.`),
+    fresh, rows.length ? filters : null, list);
+}
+
+function matchCard(m, showSearches) {
+  const t = triageOf(m);
+  const source = safeUrl(m.canonical_url);
+  const card = el("article", { class: `match${t.seen ? " seen" : ""}` });
+  const seen = el("input", { type: "checkbox", checked: t.seen,
+    "aria-label": `Mark ${m.address_block || m.property_type} as seen` });
+  seen.addEventListener("change", async () => {
+    seen.disabled = true;
+    try {
+      await saveTriage(m, { seen: seen.checked });
+      card.classList.toggle("seen", seen.checked);
+    } catch (err) {
+      seen.checked = !seen.checked;
+      toast(`Couldn't save: ${err.message}`);
+    } finally {
+      seen.disabled = false;
+    }
+  });
+  const dismissed = Boolean(t.dismissed_at);
+  const dismissBtn = el("button", { class: "btn btn-small", type: "button",
+    title: dismissed ? "Back to open matches" : "Not interested: hide from open matches (comes back if the price drops)" },
+    dismissed ? "↺ Restore" : "✕ Dismiss");
+  dismissBtn.addEventListener("click", async () => {
+    dismissBtn.disabled = true;
+    try {
+      await saveTriage(m, { dismissed_at: dismissed ? null : new Date().toISOString() });
+      toast(dismissed ? "Restored." : "Dismissed. It comes back if the price drops.");
+      route();
+    } catch (err) {
+      toast(`Couldn't save: ${err.message}`);
+      dismissBtn.disabled = false;
+    }
+  });
+  add(card,
+    el("div", { class: "match-badges" }, badges(m)),
+    el("div", { class: "match-price" }, money("USD", m.usd_price),
+      m.cost_per_m2 ? el("span", { class: "kind" }, `USD ${num(m.cost_per_m2)}/m²`) : null),
+    vsArea(m),
+    el("div", { class: "match-title" },
+      el("a", { href: `#/listing/${m.id}` }, `${m.property_type || "Listing"} · ${m.address_block || "(no address)"}`)),
+    el("div", { class: "match-meta" },
+      [m.neighborhood, m.m2 ? `${dec(m.m2)} m² ${m.surface_kind}` : null, m.rooms ? `${m.rooms} rooms` : null]
+        .filter(Boolean).join(" · ")),
+    el("div", { class: "match-meta" }, `${m.site ? m.site.name : ""} · first seen ${ago(m.first_seen)}`),
+    m.converted ? el("div", { class: "kind" }, "Priced in ARS; USD converted (approx.)") : null,
+    showSearches && m.searches && m.searches.length ? el("div", { class: "kind" }, `🔎 ${m.searches.join(", ")}`) : null,
+    t.note ? el("div", { class: "note-snippet" }, `📝 ${t.note}`) : null,
+    el("div", { class: "match-actions" },
+      el("label", { class: "seen-toggle" }, seen, "Seen"), dismissBtn,
+      source ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, "Source ↗") : null));
+  return card;
+}
+
+// ---- listing ----------------------------------------------------------------------
+
+async function renderListing(id) {
+  const [m, points] = await Promise.all([api.listing(id), api.pricePoints(id)]);
+  if (!m) {
+    mount(main, el("p", { class: "crumbs" }, el("a", { href: "#/" }, "← Matches")),
+      el("h1", {}, "Listing not found"), el("p", { class: "muted" }, "It may not have been synced yet."));
+    return;
+  }
+  const t = triageOf(m);
+  const source = safeUrl(m.canonical_url);
+  const pts = points.map((p, i) => ({
+    at: new Date(p.at), price: Number(p.price), currency: p.currency,
+    deltaPct: i > 0 && Number(points[i - 1].price) ? ((Number(p.price) - Number(points[i - 1].price)) / Number(points[i - 1].price)) * 100 : null,
+  }));
+  const first = pts[0], last = pts[pts.length - 1];
+  const totalPct = pts.length > 1 && first.currency === last.currency ? ((last.price - first.price) / first.price) * 100 : null;
+  const days = m.first_seen ? Math.floor((new Date(m.last_seen || Date.now()) - new Date(m.first_seen)) / 86400e3) : null;
+
+  const seen = el("input", { type: "checkbox", checked: t.seen, id: "seen" });
+  seen.addEventListener("change", async () => {
+    try { await saveTriage(m, { seen: seen.checked }); toast("Saved."); } catch (err) { toast(`Couldn't save: ${err.message}`); }
+  });
+  const dismissBtn = el("button", { class: "btn", type: "button" }, t.dismissed_at ? "↺ Restore to matches" : "✕ Not interested");
+  dismissBtn.addEventListener("click", async () => {
+    try {
+      await saveTriage(m, { dismissed_at: t.dismissed_at ? null : new Date().toISOString() });
+      route();
+    } catch (err) { toast(`Couldn't save: ${err.message}`); }
+  });
+  const note = el("textarea", { id: "note", maxlength: 2000, placeholder: "e.g. called the agent; no balcony; visit Saturday 11:00" });
+  note.value = t.note || "";
+  const saveNote = el("button", { class: "btn", type: "submit" }, "Save note");
+
+  const chartBox = el("div");
+  const card = el("div", { class: "card" }, el("h2", {}, "Price history"), chartBox);
+  mount(main, 
+    el("p", { class: "crumbs" }, el("a", { href: "#/" }, "← Matches")),
+    el("h1", {}, `${m.property_type || "Listing"} · ${m.address_block || "(no address)"}`),
+    el("p", { class: "sub" }, [m.neighborhood, m.site && m.site.name].filter(Boolean).join(" · "), " · ",
+      source ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, "View on source ↗") : null),
+    el("div", { class: "status-line" }, badges(m),
+      el("label", { class: "seen-toggle", for: "seen" }, seen, "Seen"), dismissBtn),
+    el("div", { class: "stat-row" },
+      stat("Current price", money(m.native_currency, m.native_price),
+        m.converted ? `≈ USD ${num(m.usd_price)} (converted, approx.)` : null),
+      stat("Cost per m²", m.cost_per_m2 ? `USD ${num(m.cost_per_m2)}` : "—",
+        m.m2 ? `${dec(m.m2)} m² ${m.surface_kind}${m.rooms ? ` · ${m.rooms} rooms` : ""}` : null, vsArea(m)),
+      stat("Change since first seen", totalPct === null ? "—" : pct(totalPct),
+        `${Math.max(0, pts.length - 1)} price change(s)`),
+      stat("On market", days === null ? "—" : `${days} day${days === 1 ? "" : "s"}`,
+        m.first_seen ? `first seen ${fmtDate(m.first_seen)}` : null)),
+    card,
+    el("form", { class: "card", onsubmit: async (e) => {
+      e.preventDefault();
+      saveNote.disabled = true;
+      try { await saveTriage(m, { note: note.value.trim() }); toast("Note saved."); }
+      catch (err) { toast(`Couldn't save: ${err.message}`); }
+      finally { saveNote.disabled = false; }
+    } },
+      el("h2", {}, el("label", { for: "note" }, "Your notes")), note,
+      el("p", {}, saveNote, " ", el("span", { class: "kind" }, "Synced to your laptop on its next run."))));
+
+  if (pts.length) {
+    priceChart(chartBox, pts, new Date(m.last_seen || Date.now()));
+    add(chartBox, el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "Date"), el("th", { class: "num" }, "Price"), el("th", { class: "num" }, "Change"))),
+      el("tbody", {}, [...pts].reverse().map((p) => el("tr", {},
+        el("td", {}, fmtDate(p.at)), el("td", { class: "num" }, money(p.currency, p.price)),
+        el("td", { class: "num" }, p.deltaPct === null ? el("span", { class: "muted" }, "first seen")
+          : el("span", { class: `badge ${p.deltaPct < 0 ? "badge-down" : "badge-up"}` }, pct(p.deltaPct)))))))));
+  } else {
+    add(chartBox, el("p", { class: "empty" }, "No price history yet."));
+  }
+}
+
+function stat(label, value, detail, extra) {
+  return el("div", { class: "stat" }, el("div", { class: "stat-label" }, label),
+    el("div", { class: "stat-value" }, value), detail ? el("div", { class: "kind" }, detail) : null, extra || null);
+}
+
+// ---- sites & runs -----------------------------------------------------------------
+
+async function renderSites() {
+  const [sites, runs, fresh] = await Promise.all([api.sites(), api.runs(), freshnessLine()]);
+  const paused = sites.filter((s) => s.paused);
+  mount(main, 
+    el("h1", {}, "Sites & runs"), fresh,
+    paused.map((s) => el("div", { class: "banner bad" }, `⚠ ${s.name} is paused (parse anomaly). `, s.note || "",
+      " Review it on the laptop.")),
+    el("div", { class: "table-wrap" }, el("table", { class: "stack" },
+      el("thead", {}, el("tr", {}, ["Site", "Platform", "Status", "Last run", "Last success"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, sites.map((s) => el("tr", {},
+        el("td", { "data-label": "Site" }, s.name),
+        el("td", { "data-label": "Platform" }, s.platform || "—"),
+        el("td", { "data-label": "Status" }, s.paused ? el("span", { class: "badge badge-bad" }, "paused")
+          : s.enabled ? el("span", { class: "badge badge-ok" }, "on") : el("span", { class: "badge badge-muted" }, "off")),
+        el("td", { "data-label": "Last run" }, ago(s.last_run_at)),
+        el("td", { "data-label": "Last success" }, ago(s.last_success_at))))))),
+    el("h2", {}, "Recent runs"),
+    runs.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
+      el("thead", {}, el("tr", {}, ["Started", "Trigger", "Status", "Summary"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, runs.map((r) => el("tr", {},
+        el("td", { "data-label": "Started" }, `${fmtDate(r.started_at, true)} · ${ago(r.started_at)}`),
+        el("td", { "data-label": "Trigger" }, r.trigger),
+        el("td", { "data-label": "Status" }, el("span", {
+          class: `badge ${r.status === "ok" ? "badge-ok" : r.status === "failed" ? "badge-bad" : "badge-warn"}` }, r.status)),
+        el("td", { "data-label": "Summary" }, r.summary)))))) : el("p", { class: "empty" }, "No runs synced yet."));
+}
+
+// ---- site requests ------------------------------------------------------------------
+
+const REQUEST_BADGE = { pending: "badge-muted", processing: "badge-warn", onboarded: "badge-ok",
+  needs_review: "badge-warn", error: "badge-bad" };
+const REQUEST_LABEL = { pending: "waiting for the laptop", processing: "being checked", onboarded: "now watched",
+  needs_review: "needs review on the laptop", error: "error" };
+
+async function renderRequests() {
+  const rows = await api.requests();
+  const url = el("input", { type: "url", id: "req-url", required: true, placeholder: "https://www.agency.com.ar/" });
+  const note = el("input", { type: "text", id: "req-note", maxlength: 500, placeholder: "optional, e.g. saw a PH in Coghlan" });
+  const submit = el("button", { class: "btn btn-primary", type: "submit" }, "Request");
+  const form = el("form", { class: "card", onsubmit: async (e) => {
+    e.preventDefault();
+    submit.disabled = true;
+    try {
+      await api.requestSite(url.value.trim(), note.value.trim());
+      toast("Requested. The laptop checks it on its next run.");
+      route();
+    } catch (err) {
+      toast(`Couldn't request: ${err.message}`);
+      submit.disabled = false;
+    }
+  } },
+    el("h2", {}, "Watch a new agency site"),
+    el("p", { class: "muted" }, "Your laptop detects the site's platform, tries a scrape and enables it if the result passes its quality checks. Otherwise it's left for you to review on the laptop."),
+    el("label", { class: "field", for: "req-url" }, el("span", {}, "Agency homepage"), url),
+    el("label", { class: "field", for: "req-note" }, el("span", {}, "Note"), note),
+    submit);
+  mount(main, el("h1", {}, "Add a site"), form,
+    el("h2", {}, "Requests"),
+    rows.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
+      el("thead", {}, el("tr", {}, ["Site", "Requested", "Status", "Result", ""].map((h) => el("th", {}, h)))),
+      el("tbody", {}, rows.map((r) => el("tr", {},
+        el("td", { "data-label": "Site" }, r.url, r.note ? el("div", { class: "kind" }, r.note) : null),
+        el("td", { "data-label": "Requested" }, ago(r.requested_at)),
+        el("td", { "data-label": "Status" }, el("span", { class: `badge ${REQUEST_BADGE[r.status] || "badge-muted"}` },
+          REQUEST_LABEL[r.status] || r.status)),
+        el("td", { "data-label": "Result" }, r.result || "—"),
+        el("td", { "data-label": "" }, r.status === "pending" ? el("button", { class: "btn btn-small", type: "button",
+          onclick: async () => {
+            try { await api.withdrawRequest(r.id); route(); } catch (err) { toast(err.message); }
+          } }, "Withdraw") : null)))))) : el("p", { class: "empty" }, "No requests yet."));
+}
+
+route();

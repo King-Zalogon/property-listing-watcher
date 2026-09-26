@@ -53,3 +53,6 @@ _mandia_*.html
 
 # --- local tool binaries (scripts/get-postgrest.sh) ---
 /.tools/
+
+# --- web viewer: generated at deploy time (web/build-config.mjs) ---
+/web/config.js

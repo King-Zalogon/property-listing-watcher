@@ -15,6 +15,8 @@ jobs:
           python-version: "3.11"
       - run: pip install -r requirements-dev.lock
       - run: ruff check --output-format github .
+      - name: Web viewer JS parses
+        run: for f in web/*.js web/*.mjs; do node --check "$f"; done
       - name: Migrations are up to date
         run: python manage.py makemigrations --check --dry-run
       - name: Lock files match requirements*.txt
@@ -63,6 +65,11 @@ jobs:
       - run: >-
           python manage.py screenshot_ui --strict
           --scenarios demo empty --viewports desktop tablet mobile
+      - name: Web viewer screenshots (local Supabase emulator)
+        run: |
+          scripts/get-postgrest.sh
+          python manage.py screenshot_ui --strict --target web --out screenshots/web-viewer \
+            --scenarios demo empty --viewports desktop tablet mobile
       - uses: actions/upload-artifact@v4
         if: always()
         with:
