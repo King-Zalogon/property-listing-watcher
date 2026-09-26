@@ -245,6 +245,8 @@ class Command(BaseCommand):
             SiteConfig.objects.create(
                 site=site,
                 source_type=spec.get("source_type", SiteConfig.SourceType.SELECTORS),
-                selector_origin=SiteConfig.Origin.PRESET,
+                # Synthesized specs (onboarding/synth.py) are induced, not a preset.
+                selector_origin=(SiteConfig.Origin.INDUCED if spec.get("synthesized")
+                                 else SiteConfig.Origin.PRESET),
                 spec=spec,
             )

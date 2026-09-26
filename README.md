@@ -167,6 +167,10 @@ links, confirm parsed fields and inclusion/exclusion look right; the stored
   site, climb the cheapest robust rung that yields the minimal fields, stopping
   early: (1) structured data (REST/JSON-LD/sitemap), (2) platform preset,
   (3) wrapper induction from one example (`onboarding/induction.py`, no LLM),
+  (3b) automatic config synthesis with no example (`onboarding/synth.py`): finds
+  the listing cards and fields on the catalog page and validates the spec by
+  parsing it (used automatically for unknown sites; the result waits for your
+  approval; measure it with `python manage.py synth_eval`),
   (4) a *local* LLM via Ollama as a one-time config author
   (`onboarding/llm.py`). Each rung outputs a stored `SiteConfig`; a human-reviewed
   dry-run gates enabling. **The app runs with no Ollama installed**, and an LLM
