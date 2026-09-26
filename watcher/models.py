@@ -121,8 +121,11 @@ class Listing(models.Model):
     # later price *drop* restores it (see services/ingest) -- a cheaper price
     # can change the user's mind; a rise or an unchanged re-scrape never does.
     dismissed_at = models.DateTimeField(null=True, blank=True)
-    # Private free-text note (e.g. "called agent, no balcony"). Local only.
+    # Private free-text note (e.g. "called agent, no balcony").
     note = models.TextField(blank=True)
+    # When seen / dismissed_at / note last changed (here or in the web viewer);
+    # cloud sync keeps whichever side changed most recently.
+    triage_updated_at = models.DateTimeField(null=True, blank=True)
 
     # Convenience cache of the latest observation's native price.
     latest_price = models.DecimalField(
@@ -494,3 +497,14 @@ class SiteRun(models.Model):
 
     def __str__(self):
         return f"{self.site_name}: {self.outcome}"
+
+
+class SyncState(models.Model):
+    """Small key/value store for cloud-sync bookkeeping (watermarks)."""
+
+    key = models.CharField(max_length=60, primary_key=True)
+    value = models.CharField(max_length=200, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.key}={self.value}"

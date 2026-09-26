@@ -32,6 +32,9 @@ fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
 - `watcher/views.py` + `templates/watcher/`: server-rendered control panel;
   all CSS lives in `base.html` as tokens (no JS framework, no static build).
 - `watcher/devtools/`: demo data + screenshot/audit tooling (dev only).
+- `watcher/cloud/` + `supabase/migrations/`: push results to / pull web triage from the
+  Supabase copy the web viewer reads (`docs/CLOUD.md`). `watcher/devtools/cloudstack.py`
+  is a local Supabase emulator (Postgres + PostgREST + fake auth) for tests and dev.
 
 ## Rules that must not regress
 
@@ -45,6 +48,11 @@ fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
 - **Delisting only after N misses on a complete enumeration**; a partial crawl
   must never delist.
 - An LLM is never called during scheduled crawls (onboarding only, optional).
+
+- **Cloud**: the service_role key stays on the laptop; the web viewer only gets the anon
+  key. Every cloud table has RLS gated on `public.viewers`. Schema changes = a new
+  `supabase/migrations/<timestamp>_*.sql` file (never edit an applied one) plus tests in
+  `test_cloud.py` against the emulator.
 
 ## Conventions
 

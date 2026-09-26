@@ -6,6 +6,8 @@ set -euo pipefail
 cd "$CLAUDE_PROJECT_DIR"
 
 pip install -q -r requirements-dev.lock
+# PostgREST for the local Supabase emulator (cloud tests, web viewer dev).
+scripts/get-postgrest.sh >/dev/null || true
 
 # Cloud containers ship a Chromium under /opt/pw-browsers; point Playwright at
 # it instead of downloading one (its bundled build may not match).
