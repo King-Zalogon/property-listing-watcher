@@ -26,26 +26,26 @@
   </div>
 
   <div class="table-wrap">
-    <table>
+    <table class="stack">
       <thead>
         <tr>
           <th>Site</th><th>Platform</th><th>Enabled</th>
           <th><span class="help" title="Paused after a parse anomaly: the page loaded but no listings could be read.">Paused</span></th>
           <th>Last run</th><th>Last success</th>
-          <th class="num">Active</th><th class="num">Reserved</th><th class="num">Delisted</th><th></th><th></th>
+          <th class="num">Active</th><th class="num">Reserved</th><th class="num">Delisted</th><th><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
       <tbody>
         {% for r in rows %}
           <tr>
-            <td>{{ r.site.name }}</td>
-            <td>{{ r.site.platform }}</td>
-            <td>{% if r.site.enabled %}<span class="badge badge-new">on</span>{% else %}<span class="muted">off</span>{% endif %}</td>
-            <td>{% if r.health.paused %}<span class="badge badge-up">paused</span>{% else %}—{% endif %}</td>
-            <td class="muted">{{ r.health.last_run_at|default:"never" }}</td>
-            <td class="muted">{{ r.health.last_success_at|default:"never" }}</td>
-            <td class="num">{{ r.active }}</td><td class="num">{{ r.reserved }}</td><td class="num">{{ r.delisted }}</td>
-            <td>
+            <td class="stack-head" data-label="">{{ r.site.name }}</td>
+            <td data-label="Platform">{{ r.site.platform }}</td>
+            <td data-label="Enabled">{% if r.site.enabled %}<span class="badge badge-new">on</span>{% else %}<span class="muted">off</span>{% endif %}</td>
+            <td data-label="Paused">{% if r.health.paused %}<span class="badge badge-up">paused</span>{% else %}—{% endif %}</td>
+            <td class="muted" data-label="Last run">{{ r.health.last_run_at|date:"d/m H:i"|default:"never" }}</td>
+            <td class="muted" data-label="Last success">{{ r.health.last_success_at|date:"d/m H:i"|default:"never" }}</td>
+            <td class="num" data-label="Active">{{ r.active }}</td><td class="num" data-label="Reserved">{{ r.reserved }}</td><td class="num" data-label="Delisted">{{ r.delisted }}</td>
+            <td class="actions nowrap" data-label="">
               <form method="post" class="inline-form">
                 {% csrf_token %}
                 <input type="hidden" name="site_id" value="{{ r.site.pk }}">
@@ -55,8 +55,6 @@
                   <button class="btn btn-ok" type="submit" title="Resume crawling this site">Enable</button>
                 {% endif %}
               </form>
-            </td>
-            <td>
               <form method="post" action="{% url 'watcher:run_site' %}" class="inline-form">
                 {% csrf_token %}
                 <input type="hidden" name="site_id" value="{{ r.site.pk }}">
