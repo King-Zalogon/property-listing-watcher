@@ -143,5 +143,9 @@ export const api = {
   requestSite: (url, note) => rest("/site_requests", {
     method: "POST", body: { url, note }, prefer: "return=representation",
   }),
+  decideRequest: (id, decision) => rest(`/site_requests?id=eq.${encodeURIComponent(id)}`, {
+    method: "PATCH", body: { decision, decided_at: decision ? new Date().toISOString() : null },
+    prefer: "return=minimal",
+  }),
   withdrawRequest: (id) => rest(`/site_requests?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
