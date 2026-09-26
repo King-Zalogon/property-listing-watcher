@@ -113,6 +113,14 @@ WATCHER = {
     "SMTP_USER": os.environ.get("PW_SMTP_USER", ""),
     "SMTP_PASSWORD": os.environ.get("PW_SMTP_PASSWORD", ""),
     "ALERT_TO": os.environ.get("PW_ALERT_TO", "zalogonking@gmail.com"),
+    # Cloud copy for the web viewer (Supabase). The service_role key bypasses
+    # row-level security: it stays in .env on this laptop only.
+    "SUPABASE_URL": os.environ.get("PW_SUPABASE_URL", "").rstrip("/"),
+    "SUPABASE_SERVICE_KEY": os.environ.get("PW_SUPABASE_SERVICE_KEY", ""),
+    # E-mails allowed to read the cloud copy (comma-separated); synced to
+    # public.viewers, which every row-level-security policy checks.
+    "VIEWER_EMAILS": [e.strip().lower() for e in os.environ.get("PW_VIEWER_EMAILS", "").split(",")
+                      if e.strip()],
     # Base URL of the local UI, for "open in the app" links in alerts.
     "APP_URL": os.environ.get("PW_APP_URL", "http://127.0.0.1:8000").rstrip("/"),
     # Operational/health alerting thresholds.

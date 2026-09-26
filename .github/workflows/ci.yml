@@ -40,7 +40,11 @@ jobs:
           cache-dependency-path: requirements*.lock
       - run: pip install -r requirements-dev.lock
       - run: python -m playwright install --with-deps chromium
+      - name: Local Supabase emulator (Postgres + PostgREST) for cloud tests
+        run: scripts/get-postgrest.sh
       - run: python -m pytest -q
+        env:
+          PW_REQUIRE_CLOUDSTACK: "1"
 
   ui-screenshots:
     # Captures every page (demo + empty data, 3 viewports, both themes) and

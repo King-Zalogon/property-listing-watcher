@@ -50,3 +50,6 @@ _mandia_*.html
 
 # --- UI screenshots (manage.py screenshot_ui) ---
 /screenshots/
+
+# --- local tool binaries (scripts/get-postgrest.sh) ---
+/.tools/
