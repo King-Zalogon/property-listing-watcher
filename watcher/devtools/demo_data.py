@@ -100,6 +100,11 @@ def build_demo_data():
         name="Villa Urquiza — venta USD 45–80k", neighborhoods=["Villa Urquiza"],
         operation_type=Operation.SALE, price_currency=Currency.USD,
         price_min=45000, price_max=80000, m2_min=35)
+    SearchCriteria.objects.create(
+        name="2+ rooms up to USD 75k", neighborhoods=["Villa Urquiza", "Coghlan"],
+        operation_type=Operation.SALE, price_currency=Currency.USD, price_max=75000, rooms_min=2)
+    SearchCriteria.objects.create(name="Rentals in Belgrano", enabled=False,
+                                  operation_type=Operation.RENT, neighborhoods=["Belgrano"])
 
     listings = {}
     for (site_key, pub_id, ptype, hood, address, rooms, m2, currency, prices,

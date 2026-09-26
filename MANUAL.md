@@ -178,6 +178,14 @@ auto-added by default.
 
 ## 4. Editing your search criteria
 
+You can keep **several saved searches** (e.g. "Villa Urquiza up to USD 80k" and
+"Coghlan 2+ rooms"). A listing is a match when it fits **any** enabled one. On
+the **Criteria** page, pick a search from the tabs to edit it; **＋ New search**
+and **Duplicate** create one that starts **disabled** (tick *Enabled* when it's
+ready), and **Delete this search** removes it. On **Matches**, the *Search*
+selector narrows the table to one search, and a 🔎 tag under a listing says
+which search it matched when it doesn't match all of them.
+
 Open the **Criteria** page in the top nav (in-app, no admin needed) — or
 Admin → **Search criteria**. On save you get a message listing exactly what
 changed (e.g. "Price max: 80000 → 90000"). Fields, in plain language:

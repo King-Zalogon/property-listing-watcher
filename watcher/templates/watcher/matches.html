@@ -18,10 +18,18 @@
   {% if total %}
     <form method="get" class="filter-bar" aria-label="Filter and sort matches">
       <div class="segmented" role="group" aria-label="Show">
-        <a href="?show=open&amp;sort={{ sort }}{% if hide_seen %}&amp;hide_seen=1{% endif %}" class="{% if show == 'open' %}on{% endif %}" {% if show == 'open' %}aria-current="true"{% endif %}>Open ({{ open_count }})</a>
-        <a href="?show=dismissed&amp;sort={{ sort }}{% if hide_seen %}&amp;hide_seen=1{% endif %}" class="{% if show == 'dismissed' %}on{% endif %}" {% if show == 'dismissed' %}aria-current="true"{% endif %}>Dismissed ({{ dismissed_count }})</a>
+        <a href="?show=open&amp;sort={{ sort }}{% if hide_seen %}&amp;hide_seen=1{% endif %}{% if search %}&amp;search={{ search }}{% endif %}" class="{% if show == 'open' %}on{% endif %}" {% if show == 'open' %}aria-current="true"{% endif %}>Open ({{ open_count }})</a>
+        <a href="?show=dismissed&amp;sort={{ sort }}{% if hide_seen %}&amp;hide_seen=1{% endif %}{% if search %}&amp;search={{ search }}{% endif %}" class="{% if show == 'dismissed' %}on{% endif %}" {% if show == 'dismissed' %}aria-current="true"{% endif %}>Dismissed ({{ dismissed_count }})</a>
       </div>
       <input type="hidden" name="show" value="{{ show }}">
+      {% if searches|length > 1 %}
+        <label class="inline-field">Search
+          <select name="search" onchange="this.form.submit()">
+            <option value="">All searches</option>
+            {% for s in searches %}<option value="{{ s.pk }}" {% if s.pk == search %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+          </select>
+        </label>
+      {% endif %}
       <label class="inline-field">Sort
         <select name="sort" onchange="this.form.submit()">
           {% for key, label in sorts %}<option value="{{ key }}" {% if key == sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
@@ -60,7 +68,8 @@
                 </span>
               {% endif %}
             </td>
-            <td data-label="Property"><div>{{ m.listing.property_type|default:"—" }}<div class="kind">{{ m.listing.neighborhood }}</div></div></td>
+            <td data-label="Property"><div>{{ m.listing.property_type|default:"—" }}<div class="kind">{{ m.listing.neighborhood }}</div>
+              {% if searches|length > 1 and m.searches|length < searches|length %}{% for name in m.searches %}<div class="kind search-tag" title="Matches the search “{{ name }}”">🔎 {{ name|truncatechars:24 }}</div>{% endfor %}{% endif %}</div></td>
             <td data-label="Address"><div><a href="{% url 'watcher:listing' m.listing.pk %}" title="Price history, notes and details">{{ m.listing.address_block|default:"(no address)" }}</a>
               {% if m.note %}<div class="kind note-snippet" title="{{ m.note }}">📝 {{ m.note|truncatechars:48 }}</div>{% endif %}</div></td>
             <td class="num" data-label="Price"><div>
