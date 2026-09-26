@@ -118,6 +118,7 @@ def build_demo_data():
             address_block=address, address_block_key=address_block_key(address),
             source_agency=site.name, first_seen=first_seen, last_seen=now,
             status=ListingStatus(status), seen=seen,
+            triage_updated_at=first_seen + timedelta(hours=1) if seen else None,
             latest_price=Decimal(prices[-1]), latest_currency=currency)
         for i, price in enumerate(prices):
             native = Decimal(price)
@@ -137,9 +138,11 @@ def build_demo_data():
         listings[pub_id] = listing
 
     # Triage states: one dismissed listing, one with a private note.
-    Listing.objects.filter(pk=listings["7004"].pk).update(dismissed_at=now - timedelta(days=2))
+    Listing.objects.filter(pk=listings["7004"].pk).update(
+        dismissed_at=now - timedelta(days=2), triage_updated_at=now - timedelta(days=2))
     Listing.objects.filter(pk=listings["7001"].pk).update(
-        note="Visit Saturday 11:00 — ask about expensas and the terrace permit.")
+        note="Visit Saturday 11:00 — ask about expensas and the terrace permit.",
+        triage_updated_at=now - timedelta(days=1))
 
     _demo_runs(sites, now)
 
