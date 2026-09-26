@@ -411,3 +411,80 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.kind}:{self.key}"
+
+
+class WatchRun(models.Model):
+    """One invocation of ``run_watch`` (scheduled, manual button, or CLI).
+
+    The durable record of what each crawl did, so the UI can show "last
+    checked" and run history, and so the in-app "Run now" button can report
+    results without parsing command output.
+    """
+
+    class Trigger(models.TextChoices):
+        SCHEDULED = "scheduled", "Scheduled"
+        MANUAL = "manual", "Run now (in app)"
+        CLI = "cli", "Command line"
+
+    class Status(models.TextChoices):
+        RUNNING = "running", "Running"
+        OK = "ok", "OK"
+        PARTIAL = "partial", "Partial"  # some site failed / paused / incomplete
+        FAILED = "failed", "Failed"     # the run itself crashed
+
+    started_at = models.DateTimeField(default=timezone.now, db_index=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    trigger = models.CharField(max_length=10, choices=Trigger.choices, default=Trigger.CLI)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.RUNNING)
+    site_filter = models.CharField(max_length=200, blank=True)
+    fx_rate = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    fx_source = models.CharField(max_length=80, blank=True)
+    new_duplicate_flags = models.PositiveIntegerField(default=0)
+    match_alerts_sent = models.PositiveIntegerField(default=0)
+    health_alerts_sent = models.PositiveIntegerField(default=0)
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-started_at", "-id"]
+
+    def __str__(self):
+        return f"run {self.pk} {self.trigger} {self.status} @ {self.started_at:%Y-%m-%d %H:%M}"
+
+    @property
+    def duration(self):
+        if self.finished_at is None:
+            return None
+        return self.finished_at - self.started_at
+
+
+class SiteRun(models.Model):
+    """Per-site outcome within a WatchRun (mirrors ingest.RunReport)."""
+
+    class Outcome(models.TextChoices):
+        OK = "ok", "OK"
+        INCOMPLETE = "incomplete", "Incomplete (no delisting)"
+        ANOMALY = "anomaly", "Parse anomaly (paused)"
+        SKIPPED = "skipped", "Skipped (paused)"
+        FAILED = "failed", "Failed"
+
+    run = models.ForeignKey(WatchRun, on_delete=models.CASCADE, related_name="site_runs")
+    # SET_NULL + a name copy so history survives deleting a site.
+    site = models.ForeignKey(Site, on_delete=models.SET_NULL, null=True, blank=True,
+                             related_name="site_runs")
+    site_name = models.CharField(max_length=200)
+    outcome = models.CharField(max_length=12, choices=Outcome.choices)
+    pages_fetched = models.PositiveIntegerField(default=0)
+    seen = models.PositiveIntegerField(default=0)
+    new_count = models.PositiveIntegerField(default=0)
+    price_changes = models.PositiveIntegerField(default=0)
+    reactivated = models.PositiveIntegerField(default=0)
+    reopened = models.PositiveIntegerField(default=0)
+    delisted = models.PositiveIntegerField(default=0)
+    note = models.TextField(blank=True)
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.site_name}: {self.outcome}"

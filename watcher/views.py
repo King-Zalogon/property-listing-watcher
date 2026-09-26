@@ -6,6 +6,7 @@ import time
 from django.conf import settings as dj_settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.defaultfilters import floatformat
 from django.utils import timezone
@@ -19,11 +20,17 @@ from .models import (
     SearchCriteria,
     Site,
     SiteHealth,
+    SiteRun,
+    WatchRun,
 )
-from .services import manual_sync
+from .services import manual_sync, run_log
 from .services.manual_run import is_running, run_now
 from .services.matching import all_matches
 from .services.roster_triage import approve_candidate, reject_candidate
+
+
+def _freshness_context():
+    return {"freshness": run_log.freshness(), "stale_hours": dj_settings.WATCHER["STALE_HOURS"]}
 
 
 @login_required
@@ -31,7 +38,23 @@ def matches_view(request):
     matches = all_matches()
     paused_sites = SiteHealth.objects.filter(paused=True).select_related("site")
     return render(request, "watcher/matches.html",
-                  {"active": "matches", "matches": matches, "paused_sites": paused_sites})
+                  {"active": "matches", "matches": matches, "paused_sites": paused_sites,
+                   **_freshness_context()})
+
+
+@login_required
+def runs_view(request):
+    runs = (WatchRun.objects.prefetch_related("site_runs")
+            .annotate(sites_total=Count("site_runs"),
+                      sites_ok=Count("site_runs", filter=Q(site_runs__outcome=SiteRun.Outcome.OK)),
+                      total_new=Sum("site_runs__new_count", default=0),
+                      total_price_changes=Sum("site_runs__price_changes", default=0),
+                      total_delisted=Sum("site_runs__delisted", default=0))
+            # Explicit: Meta.ordering is ignored on GROUP BY (annotated) queries.
+            .order_by("-started_at", "-id")[:50])
+    return render(request, "watcher/runs.html", {
+        "active": "runs", "runs": runs,
+        "retain_days": dj_settings.WATCHER["RETAIN_RUNS_DAYS"], **_freshness_context()})
 
 
 @login_required
@@ -133,6 +156,7 @@ def sites_view(request):
         "sync_in_progress": manual_sync.is_running(),
         "pending_candidates": RosterCandidate.objects.filter(
             status=RosterCandidate.Status.NEEDS_REVIEW).count(),
+        **_freshness_context(),
     })
 
 

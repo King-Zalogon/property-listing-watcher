@@ -28,6 +28,7 @@ PAGES = {
     "criteria": "/criteria/",
     "duplicates": "/duplicates/",
     "sites": "/sites/",
+    "runs": "/runs/",
     "candidates": "/candidates/",
     "settings": "/settings/",
     "shutdown": "/shutdown/",  # GET only renders the confirm page
