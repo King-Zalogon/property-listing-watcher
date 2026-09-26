@@ -10,6 +10,9 @@ description: Screenshot the Property Watcher web UI with demo data and review it
    python manage.py screenshot_ui --scenarios demo empty --viewports desktop tablet mobile
    ```
    Faster while iterating: `--pages matches sites --viewports mobile --themes light`.
+   The **web viewer** (`web/`) is captured with `--target web` (runs on the local
+   Supabase emulator; needs `scripts/get-postgrest.sh` + a Postgres server).
+   Output for it lands under `screenshots/web/...`.
    Output: `screenshots/<scenario>/<page>--<viewport>--<theme>.png` + `screenshots/report.md`.
    If Playwright is missing: `pip install -r requirements-dev.txt && python -m playwright install chromium`.
 

@@ -11,7 +11,7 @@ screenshots/report.md (automated findings). Needs the dev extras:
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from watcher.devtools.screenshots import PAGES, SCENARIOS, THEMES, VIEWPORTS, capture
+from watcher.devtools.screenshots import PAGES, SCENARIOS, TARGETS, THEMES, VIEWPORTS, WEB_PAGES, capture
 
 
 class Command(BaseCommand):
@@ -20,7 +20,10 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--out", default=str(settings.BASE_DIR / "screenshots"),
                             help="Output folder (wiped first). Default: ./screenshots")
-        parser.add_argument("--pages", nargs="+", choices=list(PAGES))
+        parser.add_argument("--target", choices=TARGETS, default="local",
+                            help="local = the Django UI; web = the web viewer (web/) on the "
+                                 "local Supabase emulator.")
+        parser.add_argument("--pages", nargs="+", choices=sorted(set(PAGES) | set(WEB_PAGES)))
         parser.add_argument("--viewports", nargs="+", choices=list(VIEWPORTS),
                             default=["desktop", "mobile"])
         parser.add_argument("--themes", nargs="+", choices=list(THEMES), default=list(THEMES))
@@ -38,7 +41,8 @@ class Command(BaseCommand):
             shots = capture(settings.BASE_DIR, opts["out"], pages=opts["pages"],
                             viewports=opts["viewports"], themes=opts["themes"],
                             scenarios=opts["scenarios"], audit=not opts["no_audit"],
-                            log=self.stdout.write, compare_to=opts["compare"])
+                            log=self.stdout.write, compare_to=opts["compare"],
+                            target=opts["target"])
         except RuntimeError as exc:
             raise CommandError(str(exc)) from exc
         issues = sum(s.issue_count for s in shots)

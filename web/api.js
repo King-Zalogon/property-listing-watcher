@@ -1,0 +1,147 @@
+// Supabase access without a client library: Auth (GoTrue) for the session,
+// PostgREST for data. Only the public anon key is used; row-level security
+// decides what the signed-in viewer may read or write.
+const CONFIG = window.PW_CONFIG || {};
+const SESSION_KEY = "pw-session";
+
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function isConfigured() {
+  return Boolean(CONFIG.supabaseUrl && CONFIG.anonKey);
+}
+
+function loadSession() {
+  try {
+    return JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function saveSession(session) {
+  try {
+    if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    else localStorage.removeItem(SESSION_KEY);
+  } catch { /* storage blocked: session lasts for this page only */ }
+  memorySession = session;
+}
+
+let memorySession = loadSession();
+
+export function currentEmail() {
+  return memorySession && memorySession.email;
+}
+
+async function authRequest(path, body) {
+  const resp = await fetch(`${CONFIG.supabaseUrl}/auth/v1${path}`, {
+    method: "POST",
+    headers: { apikey: CONFIG.anonKey, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new ApiError(data.error_description || data.msg || data.message || "Sign-in failed", resp.status);
+  }
+  return data;
+}
+
+function sessionFrom(data) {
+  return {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+    expires_at: Date.now() + (data.expires_in || 3600) * 1000,
+    email: (data.user && data.user.email) || "",
+  };
+}
+
+export async function signIn(email, password) {
+  const data = await authRequest("/token?grant_type=password", { email, password });
+  saveSession(sessionFrom(data));
+}
+
+export async function signOut() {
+  const s = memorySession;
+  saveSession(null);
+  if (s) {
+    fetch(`${CONFIG.supabaseUrl}/auth/v1/logout`, {
+      method: "POST", headers: { apikey: CONFIG.anonKey, Authorization: `Bearer ${s.access_token}` },
+    }).catch(() => {});
+  }
+}
+
+async function accessToken() {
+  const s = memorySession;
+  if (!s) return null;
+  if (Date.now() < s.expires_at - 60_000) return s.access_token;
+  try {
+    const data = await authRequest("/token?grant_type=refresh_token", { refresh_token: s.refresh_token });
+    const fresh = sessionFrom(data);
+    fresh.email = fresh.email || s.email;
+    saveSession(fresh);
+    return fresh.access_token;
+  } catch {
+    saveSession(null);
+    return null;
+  }
+}
+
+export function isSignedIn() {
+  return Boolean(memorySession);
+}
+
+// PostgREST request. `path` like "/listings?select=*"; throws ApiError(401)
+// when the session is gone so the app can show the sign-in form.
+export async function rest(path, { method = "GET", body, prefer } = {}) {
+  const token = await accessToken();
+  if (!token) throw new ApiError("Signed out", 401);
+  const headers = { apikey: CONFIG.anonKey, Authorization: `Bearer ${token}` };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (prefer) headers.Prefer = prefer;
+  const resp = await fetch(`${CONFIG.supabaseUrl}/rest/v1${path}`, {
+    method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (resp.status === 401) {
+    saveSession(null);
+    throw new ApiError("Session expired", 401);
+  }
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({}));
+    throw new ApiError(err.message || `Request failed (${resp.status})`, resp.status);
+  }
+  if (resp.status === 204 || method === "DELETE") return null;
+  const text = await resp.text();
+  return text ? JSON.parse(text) : null;
+}
+
+// ---- queries used by the views -------------------------------------------
+
+const LISTING_COLS = "*,site:sites(name,base_url),triage(seen,dismissed_at,note,updated_at)";
+
+export const api = {
+  matches: () => rest(`/listings?select=${LISTING_COLS}&is_match=is.true&status=in.(active,reserved)`),
+  listing: async (id) => {
+    const rows = await rest(`/listings?select=${LISTING_COLS}&id=eq.${encodeURIComponent(id)}`);
+    return rows[0] || null;
+  },
+  pricePoints: (id) => rest(`/price_points?listing_id=eq.${encodeURIComponent(id)}&order=at.asc`),
+  sites: () => rest("/sites?order=name.asc"),
+  runs: () => rest("/runs?order=started_at.desc&limit=30"),
+  lastPush: async () => {
+    const rows = await rest("/sync_meta?key=eq.last_push_at&select=value");
+    return rows[0] ? rows[0].value : null;
+  },
+  saveTriage: (listingId, fields) => rest("/triage?on_conflict=listing_id", {
+    method: "POST", body: { listing_id: listingId, ...fields },
+    prefer: "resolution=merge-duplicates,return=representation",
+  }),
+  requests: () => rest("/site_requests?order=requested_at.desc&limit=50"),
+  requestSite: (url, note) => rest("/site_requests", {
+    method: "POST", body: { url, note }, prefer: "return=representation",
+  }),
+  withdrawRequest: (id) => rest(`/site_requests?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" }),
+};
