@@ -20,7 +20,10 @@ class ToastNotifier(Notifier):
             from winotify import Notification as Toast  # lazy, optional
 
             toast = Toast(app_id=self.app_id, title=subject, msg=body)
-            # Deep-link the first item so a click opens the source listing.
+            # Deep-link the first item: its page in the app (price history,
+            # notes) and the source listing.
+            if items and items[0].app_url:
+                toast.add_actions(label="Open in app", launch=items[0].app_url)
             if items and items[0].url:
                 toast.add_actions(label="Open listing", launch=items[0].url)
             toast.show()

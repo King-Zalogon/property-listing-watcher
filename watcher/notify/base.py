@@ -9,6 +9,7 @@ class AlertItem:
     title: str    # one-line headline
     detail: str   # block / m2 / site / agency
     url: str      # source link (attribution preserved)
+    app_url: str = ""  # the matching page in the local app (listing / duplicates)
 
 
 class Notifier(ABC):

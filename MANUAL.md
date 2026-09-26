@@ -82,6 +82,11 @@ Open view but comes back automatically if its price **drops**. Use **↺** in th
 Dismissed view to restore it by hand. The listing page has a private **notes**
 box; a note's first words show under the address in the table.
 
+**Since your last visit:** when you come back to Matches after a while (30+
+minutes), a blue strip says what changed meanwhile, e.g. *"3 new · 2 price
+drops"*, and those rows get a blue edge. **Show only these** narrows the table
+to them. Dismissed listings are left out.
+
 **Is it a good price?** Under each cost/m², **"−12% vs area"** compares the
 listing with the median USD/m² of *all* active listings the watcher sees in the
 same neighborhood (same operation and m² basis). **▼** in green = cheaper than
@@ -92,8 +97,9 @@ bring the best relative deals to the top.
 **Control panel & theme:** the sidebar has **Matches · Criteria · Duplicates ·
 Sites · Runs · Candidates · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
 default; your choice is remembered). Every page, including Matches, asks you to
-log in (the superuser from setup) the first time. The UI is responsive — it
-works from your phone on the same network too.
+log in (the superuser from setup) the first time. The UI is responsive (narrow
+windows get a card layout), but the server only listens on this computer
+(127.0.0.1), so it isn't reachable from your phone or other devices.
 
 **Run a scrape manually:** click **Run now** next to a site (or **Run all** at
 the top) on the **Sites** page — no terminal needed. See section 3a. Or from a

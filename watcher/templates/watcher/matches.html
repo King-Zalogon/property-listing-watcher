@@ -2,9 +2,24 @@
 {% block title %}Matches · Property Watcher{% endblock %}
 {% block main_class %}wide{% endblock %}
 {% block content %}
+  {% load watcher_extras %}
   <h1>Matches</h1>
   <p class="sub">{{ total }} active listing(s) match your search criteria{% if dismissed_count %}, {{ dismissed_count }} dismissed{% endif %}.</p>
   {% include "watcher/_freshness.html" %}
+
+  {% if since %}
+    {% if new_since or drops_since %}
+      <div class="since-strip" role="status">
+        <span>Since your last visit <span class="muted" title="{{ since|date:'Y-m-d H:i' }}">({{ since|ago }})</span>:</span>
+        {% if new_since %}<strong>{{ new_since }} new</strong>{% endif %}
+        {% if new_since and drops_since %}·{% endif %}
+        {% if drops_since %}<strong>{{ drops_since }} price drop{{ drops_since|pluralize }}</strong>{% endif %}
+        {% if changed_only %}<a href="?">show all matches</a>{% else %}<a href="?changed=1">show only these</a>{% endif %}
+      </div>
+    {% else %}
+      <p class="freshness muted">Nothing new since your last visit ({{ since|ago }}).</p>
+    {% endif %}
+  {% endif %}
 
   {% for h in paused_sites %}
     <div class="banner bad">
@@ -58,7 +73,7 @@
       </thead>
       <tbody>
         {% for m in matches %}
-          <tr{% if m.seen %} class="seen-row"{% endif %}>
+          <tr class="{% if m.seen %}seen-row{% endif %}{% if m.listing.id in new_ids or m.listing.id in drop_ids %} since-row{% endif %}">
             <td class="stack-head" data-label="">
               {% if m.is_new %}<span class="badge badge-new" title="First seen on the most recent run">NEW</span>{% endif %}
               {% if m.status == "reserved" %}<span class="badge badge-reserved" title="Marked reserved by the agency. Reservations can fall through, so it's still shown.">RESERVED</span>{% endif %}
