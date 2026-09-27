@@ -12,6 +12,7 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from ..models import (
+    ConfigProposal,
     Currency,
     DuplicateFlag,
     Listing,
@@ -95,6 +96,12 @@ def build_demo_data():
         expected_fields_present=False,
         note="0 of 24 cards had a price — selector drift? Paused until reviewed.")
     SiteHealth.objects.create(site=sites["bonillo"])
+    # The repair step (services/config_repair) already found a replacement
+    # config for the paused site: the Matches banner offers Apply / Dismiss.
+    ConfigProposal.objects.create(
+        site=sites["elite"], spec={"card_selector": "div.property-card", "fields": {}, "synthesized": True},
+        listings=23, with_price=23, known=24, found_again=22, complete=True,
+        page_url="https://elitepropiedades.com.ar/venta/")
 
     SearchCriteria.objects.create(
         name="Villa Urquiza — venta USD 45–80k", neighborhoods=["Villa Urquiza"],

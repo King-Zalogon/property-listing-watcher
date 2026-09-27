@@ -303,6 +303,10 @@ class SiteHealth(models.Model):
     parse_anomaly = models.BooleanField(default=False)
     paused = models.BooleanField(default=False)
     note = models.TextField(blank=True)
+    repair_checked_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text="Last time a replacement config was looked for while paused (services/config_repair).",
+    )
 
     def __str__(self):
         state = "paused" if self.paused else "ok"
@@ -390,6 +394,35 @@ class RosterCandidate(models.Model):
 
     def __str__(self):
         return f"{self.url} [{self.status}]"
+
+
+class ConfigProposal(models.Model):
+    """A replacement scraper config generated for a site paused by a parse
+    anomaly (services/config_repair). Never applied automatically: the user
+    applies or dismisses it (human-in-the-loop, like RosterCandidate)."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending review"
+        APPLIED = "applied", "Applied"
+        DISMISSED = "dismissed", "Dismissed"
+
+    site = models.ForeignKey(Site, on_delete=models.CASCADE, related_name="config_proposals")
+    spec = models.JSONField()
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    listings = models.PositiveIntegerField(help_text="Listings the dry-run crawl found.")
+    with_price = models.PositiveIntegerField()
+    known = models.PositiveIntegerField(help_text="Active listings already stored for the site.")
+    found_again = models.PositiveIntegerField(help_text="How many of those the new config finds.")
+    complete = models.BooleanField(default=False)
+    page_url = models.URLField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"proposal[{self.site_id}] {self.status}"
 
 
 class Notification(models.Model):
