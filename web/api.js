@@ -147,5 +147,10 @@ export const api = {
     method: "PATCH", body: { decision, decided_at: decision ? new Date().toISOString() : null },
     prefer: "return=minimal",
   }),
+  proposals: () => rest("/config_proposals?status=eq.pending&order=created_at.desc"),
+  decideProposal: (id, decision) => rest(`/config_proposals?id=eq.${encodeURIComponent(id)}`, {
+    method: "PATCH", body: { decision, decided_at: decision ? new Date().toISOString() : null },
+    prefer: "return=minimal",
+  }),
   withdrawRequest: (id) => rest(`/site_requests?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
