@@ -326,8 +326,11 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
 
 - **A site shows `paused=True`** — its layout probably changed and the scraper
   couldn't parse it (breakage detection paused it so it won't record garbage).
-  The matches page also shows a red banner. Fix: check the site in a browser; if
-  its structure changed, the adapter/config needs updating. To retry once you
+  The matches page also shows a red banner. The next run tries to generate a
+  replacement scraper config from the live site; if it finds most of the
+  listings you already have, the banner shows what it found with **Apply and
+  resume** / **Dismiss** (nothing changes until you choose). Otherwise check the
+  site in a browser; the adapter/config may need a manual update. To retry once you
   believe it's fine: `python manage.py run_watch --site <name> --force-paused`.
   You'll also have received a "PAUSED" health alert, and a "RESUMED" one when it
   recovers.
