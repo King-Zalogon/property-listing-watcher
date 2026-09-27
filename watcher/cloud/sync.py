@@ -22,6 +22,7 @@ from ..normalize import compute_cost_per_m2
 from ..services.matching import _candidates, all_matches
 from ..services.price_history import price_points
 from ..services.run_log import summarize
+from .repairs import pull_proposal_decisions, push_proposals
 from .site_requests import publish_candidates
 
 RUNS_TO_PUSH = 100
@@ -32,11 +33,13 @@ class SyncReport:
     pushed: dict = field(default_factory=dict)   # table -> rows
     pulled_triage: int = 0
     applied_triage: int = 0
+    repairs: list = field(default_factory=list)  # proposal decisions acted on
 
     def line(self):
         pushed = ", ".join(f"{k}={v}" for k, v in self.pushed.items())
+        repairs = "".join(f"; {m}" for m in self.repairs)
         return (f"pushed [{pushed or 'nothing'}]; triage pulled={self.pulled_triage} "
-                f"applied={self.applied_triage}")
+                f"applied={self.applied_triage}{repairs}")
 
 
 # -- watermarks ---------------------------------------------------------------
@@ -157,6 +160,7 @@ def push(client, report=None):
     report.pushed["triage"] = client.upsert(
         "triage", triage_rows(_get("triage_pushed_at")), on_conflict="listing_id")
     report.pushed["candidates"] = publish_candidates(client)
+    report.pushed["proposals"] = push_proposals(client)
     client.upsert("sync_meta", [_row(key="last_push_at", value=started.isoformat(),
                                      updated_at=started)], on_conflict="key")
     _set("prices_pushed_at", started)
@@ -195,7 +199,13 @@ def pull_triage(client, report=None):
     return report
 
 
+def pull(client, report=None):
+    """Everything the web wrote: triage, then decisions on repair proposals."""
+    report = pull_triage(client, report)
+    report.repairs = pull_proposal_decisions(client)
+    return report
+
+
 def sync(client):
     """Pull first (so web edits aren't overwritten), then push."""
-    report = pull_triage(client)
-    return push(client, report)
+    return push(client, pull(client))

@@ -25,6 +25,10 @@
   Candidates page. The web only records the decision; the laptop re-checks
   and applies it next cycle, and a decision taken on the laptop closes the
   web row on the next push.
+- **Broken sites**: when the laptop generates a replacement scraper config for
+  a site paused by a parse anomaly (`config_proposals`), the web's Sites page
+  shows it with Apply / Dismiss. The web only records the decision; the next
+  cycle's pull step carries it out before crawling.
 
 Schema: `supabase/migrations/*.sql`. Sync: `watcher/cloud/`
 (`python manage.py cloud_sync`).

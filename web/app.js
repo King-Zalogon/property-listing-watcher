@@ -344,12 +344,11 @@ function stat(label, value, detail, extra) {
 // ---- sites & runs -----------------------------------------------------------------
 
 async function renderSites() {
-  const [sites, runs, fresh] = await Promise.all([api.sites(), api.runs(), freshnessLine()]);
+  const [sites, runs, fresh, proposals] = await Promise.all([api.sites(), api.runs(), freshnessLine(), api.proposals()]);
   const paused = sites.filter((s) => s.paused);
   mount(main, 
     el("h1", {}, "Sites & runs"), fresh,
-    paused.map((s) => el("div", { class: "banner bad" }, `⚠ ${s.name} is paused (parse anomaly). `, s.note || "",
-      " Review it on the laptop.")),
+    paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id))),
     el("div", { class: "table-wrap" }, el("table", { class: "stack" },
       el("thead", {}, el("tr", {}, ["Site", "Platform", "Status", "Last run", "Last success"].map((h) => el("th", {}, h)))),
       el("tbody", {}, sites.map((s) => el("tr", {},
@@ -368,6 +367,30 @@ async function renderSites() {
         el("td", { "data-label": "Status" }, el("span", {
           class: `badge ${r.status === "ok" ? "badge-ok" : r.status === "failed" ? "badge-bad" : "badge-warn"}` }, r.status)),
         el("td", { "data-label": "Summary" }, r.summary)))))) : el("p", { class: "empty" }, "No runs synced yet."));
+}
+
+// A paused site's banner: what the laptop's generated replacement config
+// found, with Apply / Dismiss (recorded here, carried out by the laptop).
+function pausedBanner(site, p) {
+  const banner = el("div", { class: "banner bad" }, el("div", {}, `⚠ ${site.name} is paused (parse anomaly). `, site.note || ""));
+  if (!p) {
+    banner.append(el("div", { class: "banner-detail" }, "The laptop looks for a replacement scraper config on its next run."));
+    return banner;
+  }
+  const known = p.known ? `, including ${p.found_again} of the ${p.known} already stored` : "";
+  banner.append(el("div", { class: "banner-detail" },
+    `A replacement scraper config was generated: it finds ${p.listings} listing${p.listings === 1 ? "" : "s"} ` +
+    `(${p.with_price} with a price)${known}${p.complete ? "" : "; pagination looked incomplete"}.`));
+  const act = (label, decision, cls = "btn btn-small") => el("button", { class: cls, type: "button", onclick: async () => {
+    try { await api.decideProposal(p.id, decision); route(); } catch (err) { toast(`Couldn't save: ${err.message}`); }
+  } }, label);
+  banner.append(p.decision
+    ? el("div", { class: "request-decision" },
+      el("span", {}, `${p.decision === "apply" ? "Apply" : "Dismiss"}: carried out on the laptop's next run.`),
+      act("Undo", null))
+    : el("div", { class: "request-decision" },
+      act("Apply and resume", "apply", "btn btn-small btn-primary"), act("Dismiss", "dismiss")));
+  return banner;
 }
 
 // ---- site requests ------------------------------------------------------------------
