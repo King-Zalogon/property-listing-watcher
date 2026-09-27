@@ -163,3 +163,16 @@ def test_roster_candidate_is_reviewable_on_the_web(page, cloud):
     expect(row).to_contain_text("Found by the laptop's agency sweep")
     expect(row).to_contain_text("only 3 listings enumerated")
     expect(row.get_by_role("button", name="✕ Reject")).to_be_visible()
+
+
+def test_apply_a_repair_proposal_for_a_paused_site(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/sites")
+    banner = page.locator(".banner.bad", has_text="Elite")
+    expect(banner).to_contain_text("finds 23 listings (23 with a price), including 22 of the 24 already stored")
+    banner.get_by_role("button", name="Apply and resume").click()
+    expect(banner).to_contain_text("carried out on the laptop's next run")
+    assert cloud.psql("select decision from config_proposals") == "apply"
+    banner.get_by_role("button", name="Undo").click()
+    expect(banner.get_by_role("button", name="Apply and resume")).to_be_visible()

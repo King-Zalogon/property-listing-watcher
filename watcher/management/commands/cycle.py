@@ -20,7 +20,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from watcher.cloud.client import CloudClient, is_configured
 from watcher.cloud.site_requests import process_site_requests
-from watcher.cloud.sync import SyncReport, pull_triage, push
+from watcher.cloud.sync import SyncReport, pull, push
 from watcher.models import WatchRun
 
 
@@ -42,7 +42,7 @@ class Command(BaseCommand):
         client = CloudClient() if cloud else None
         try:
             if cloud:
-                self._step("pull", failures, lambda: pull_triage(client, SyncReport()).line())
+                self._step("pull", failures, lambda: pull(client, SyncReport()).line())
                 if not opts["no_requests"]:
                     report = self._step("sites", failures, lambda: process_site_requests(client))
                     if report and report.processed and not opts["no_crawl"]:
