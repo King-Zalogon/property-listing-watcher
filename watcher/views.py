@@ -17,6 +17,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 
 from .forms import SearchCriteriaForm
 from .models import (
+    ConfigProposal,
     DuplicateFlag,
     Listing,
     ListingStatus,
@@ -28,6 +29,7 @@ from .models import (
     WatchRun,
 )
 from .services import manual_sync, run_log
+from .services.config_repair import apply_proposal, dismiss_proposal
 from .services.manual_run import is_running, run_now
 from .services.matching import SORTS, all_matches, area_comparison, changes_since, triage
 from .services.price_history import build_chart, price_points
@@ -73,7 +75,9 @@ def matches_view(request):
         everything_view = everything
     matches, dismissed_count = triage(everything_view, show=show, sort=sort, hide_seen=hide_seen,
                                       search=search)
-    paused_sites = SiteHealth.objects.filter(paused=True).select_related("site")
+    paused_sites = list(SiteHealth.objects.filter(paused=True).select_related("site"))
+    for h in paused_sites:
+        h.proposal = h.site.config_proposals.filter(status=ConfigProposal.Status.PENDING).first()
     return render(request, "watcher/matches.html", {
         "active": "matches", "matches": matches, "total": len(everything),
         "dismissed_count": dismissed_count,
@@ -347,6 +351,21 @@ def candidates_view(request):
         "active": "candidates", "pending": pending, "recent": recent,
         "sync_in_progress": manual_sync.is_running(),
     })
+
+
+@login_required
+def repair_view(request):
+    """Apply or dismiss a replacement config proposed for a paused site."""
+    if request.method == "POST":
+        proposal = get_object_or_404(ConfigProposal, pk=request.POST.get("proposal_id"),
+                                     status=ConfigProposal.Status.PENDING)
+        if request.POST.get("action") == "apply":
+            messages.success(request, apply_proposal(proposal))
+        elif request.POST.get("action") == "dismiss":
+            messages.info(request, dismiss_proposal(proposal))
+        else:
+            messages.error(request, "Unknown action.")
+    return redirect("watcher:matches")
 
 
 @login_required
