@@ -339,3 +339,59 @@ def test_laptop_applies_web_decisions(sb, cloud, decision, status, monkeypatch):
     assert row == f"{status}/-"                      # decision consumed
     cand.refresh_from_db()
     assert cand.status == ("approved" if decision == "approve" else "rejected")
+
+
+# -- roster candidates published to the web ----------------------------------------
+
+def test_roster_candidates_are_published_once(sb, cloud):
+    from watcher.cloud.sync import push
+    from watcher.models import RosterCandidate
+
+    RosterCandidate.objects.create(url="https://sweep.com.ar", reason="Only 3 listings; partial?",
+                                   status=RosterCandidate.Status.NEEDS_REVIEW)
+    RosterCandidate.objects.create(url="https://done.com.ar", status=RosterCandidate.Status.REJECTED)
+    _needs_review_request(sb, "https://www.web-asked.com.ar/")    # already on the web
+    RosterCandidate.objects.create(url="https://web-asked.com.ar", status=RosterCandidate.Status.NEEDS_REVIEW)
+    assert push(cloud).pushed["candidates"] == 1
+    push(cloud)                                                     # idempotent
+    rows = sb.psql("select url || '|' || source || '|' || status || '|' || result from site_requests "
+                   "order by id")
+    assert rows.splitlines() == ["https://www.web-asked.com.ar/|web|needs_review|",
+                                 "https://sweep.com.ar|roster|needs_review|Only 3 listings; partial?"]
+
+
+def test_viewer_cannot_forge_a_roster_request(sb, cloud):
+    with _as(sb, VIEWER) as v:
+        r = v.post("/site_requests", json={"url": "https://x.com.ar/", "source": "roster"})
+    assert r.status_code in (401, 403)
+
+
+@pytest.mark.parametrize("local, status", [("approved", "onboarded"), ("rejected", "rejected")])
+def test_decision_on_the_laptop_closes_the_web_request(sb, cloud, local, status):
+    from watcher.cloud.sync import push
+    from watcher.models import RosterCandidate, Site
+
+    req = _needs_review_request(sb)
+    site = Site.objects.create(name="Nueva", base_url="https://nueva.com.ar", platform="other")
+    RosterCandidate.objects.create(url="https://nueva.com.ar", status=local, reason="Checked by hand",
+                                   site=site if local == "approved" else None)
+    push(cloud)
+    row = sb.psql(f"select status || '|' || coalesce(site_id::text, '-') from site_requests where id = {req}")
+    assert row == f"{status}|{site.id if local == 'approved' else '-'}"
+
+
+def test_web_decision_on_a_candidate_already_decided_locally(sb, cloud, monkeypatch):
+    from watcher.cloud.site_requests import process_site_requests
+    from watcher.models import RosterCandidate
+
+    req = _needs_review_request(sb)
+    RosterCandidate.objects.create(url="https://nueva.com.ar", status=RosterCandidate.Status.REJECTED,
+                                   reason="Rentals only")
+    with _as(sb, VIEWER) as v:
+        v.patch("/site_requests", params={"id": f"eq.{req}"}, json={"decision": "approve"})
+
+    def never(*a, **k):
+        raise AssertionError("must not re-check a candidate decided on the laptop")
+
+    process_site_requests(cloud, fetcher=_NoFetch(), approve=never)
+    assert sb.psql(f"select status || '|' || result from site_requests where id = {req}") == "rejected|Rentals only"
