@@ -88,6 +88,8 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .banner.warn { background:var(--warn-bg); color:var(--warn-ink); }
 .banner.bad { background:var(--danger-bg); color:var(--danger-ink); }
 .banner.ok { background:var(--ok-bg); color:var(--ok-ink); }
+.banner-detail { margin-top:var(--space-1); }
+.banner .request-decision { justify-content:flex-start; margin-top:var(--space-2); }
 
 .badge { display:inline-block; padding:.12rem var(--space-2); border-radius:var(--radius-full); font-size:.72rem;
          font-weight:700; letter-spacing:.02em; }

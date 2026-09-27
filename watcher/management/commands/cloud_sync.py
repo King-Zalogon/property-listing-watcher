@@ -9,7 +9,7 @@ Needs PW_SUPABASE_URL + PW_SUPABASE_SERVICE_KEY in .env (see docs/CLOUD.md).
 from django.core.management.base import BaseCommand, CommandError
 
 from watcher.cloud.client import CloudClient, CloudError
-from watcher.cloud.sync import SyncReport, pull_triage, push, sync
+from watcher.cloud.sync import SyncReport, pull, push, sync
 
 
 class Command(BaseCommand):
@@ -26,7 +26,7 @@ class Command(BaseCommand):
                 if opts["push"]:
                     report = push(client)
                 elif opts["pull"]:
-                    report = pull_triage(client, SyncReport())
+                    report = pull(client, SyncReport())
                 else:
                     report = sync(client)
         except CloudError as exc:

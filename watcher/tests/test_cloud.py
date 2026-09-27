@@ -395,3 +395,49 @@ def test_web_decision_on_a_candidate_already_decided_locally(sb, cloud, monkeypa
 
     process_site_requests(cloud, fetcher=_NoFetch(), approve=never)
     assert sb.psql(f"select status || '|' || result from site_requests where id = {req}") == "rejected|Rentals only"
+
+
+# -- repair proposals decided on the web -------------------------------------------
+
+def _proposal():
+    from watcher.models import ConfigProposal, Platform, Site, SiteHealth
+    site = Site.objects.create(name="Rota", base_url="https://rota.com.ar", platform=Platform.TOKKO)
+    SiteHealth.objects.create(site=site, paused=True, parse_anomaly=True)
+    return ConfigProposal.objects.create(site=site, spec={"card_selector": "div.card", "fields": {}},
+                                         listings=9, with_price=8, known=6, found_again=6)
+
+
+def test_viewer_can_only_decide_on_a_pending_proposal(sb, cloud):
+    from watcher.cloud.sync import push
+    p = _proposal()
+    push(cloud)
+    with _as(sb, VIEWER) as v:
+        assert v.patch("/config_proposals", params={"id": f"eq.{p.id}"},
+                       json={"decision": "apply"}).status_code == 204
+        forged = v.patch("/config_proposals", params={"id": f"eq.{p.id}"}, json={"status": "applied"})
+        assert forged.status_code in (401, 403)
+    sb.psql(f"update config_proposals set status = 'dismissed' where id = {p.id};",
+            claims={"role": "service_role"})
+    with _as(sb, VIEWER) as v:
+        v.patch("/config_proposals", params={"id": f"eq.{p.id}"}, json={"decision": "dismiss"})
+    assert sb.psql(f"select decision from config_proposals where id = {p.id}") == "apply"
+
+
+@pytest.mark.parametrize("decision, status, paused", [("apply", "applied", False),
+                                                       ("dismiss", "dismissed", True)])
+def test_laptop_carries_out_web_proposal_decisions(sb, cloud, decision, status, paused):
+    from watcher.cloud.sync import SyncReport, pull, push
+    from watcher.models import SiteHealth
+    p = _proposal()
+    push(cloud)
+    with _as(sb, VIEWER) as v:
+        v.patch("/config_proposals", params={"id": f"eq.{p.id}"}, json={"decision": decision})
+    report = pull(cloud, SyncReport())
+    assert len(report.repairs) == 1 and "from the web" in report.line()
+    p.refresh_from_db()
+    assert p.status == status
+    assert SiteHealth.objects.get(site=p.site).paused is paused
+    assert sb.psql(f"select status || '|' || coalesce(decision, '-') from config_proposals "
+                   f"where id = {p.id}") == f"{status}|-"
+    push(cloud)                                                    # idempotent afterwards
+    assert pull(cloud, SyncReport()).repairs == []
