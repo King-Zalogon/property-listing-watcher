@@ -8,6 +8,7 @@ from django.core.management.base import BaseCommand
 from watcher.fetch.fetcher import build_fetcher
 from watcher.models import Site, SiteHealth, WatchRun
 from watcher.services.alerts import run_alerts
+from watcher.services.config_repair import needs_repair, propose_repair
 from watcher.services.currency import fetch_fx_rate
 from watcher.services.dedup import find_duplicate_candidates
 from watcher.services.health_alerts import run_operational_alerts
@@ -27,6 +28,10 @@ class Command(BaseCommand):
             "--force-paused",
             action="store_true",
             help="Also run sites currently paused by a parse anomaly.",
+        )
+        parser.add_argument(
+            "--no-repair", action="store_true",
+            help="Don't look for replacement configs for paused sites.",
         )
         parser.add_argument(
             "--no-alerts", action="store_true", help="Skip sending notifications this run."
@@ -85,6 +90,8 @@ class Command(BaseCommand):
                 if report is not None:
                     reports.append(report)
                     record_site(run, report)
+            if not options["no_repair"]:
+                self._repair(sites, fetcher)
         finally:
             fetcher.close()
 
@@ -101,6 +108,19 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING(f"health alerts sent: {ops}") if ops
                               else "health alerts: no change")
         finish_run(run, new_duplicate_flags=len(created), match_alerts=sent, health_alerts=ops)
+
+    def _repair(self, sites, fetcher):
+        """Paused sites: look for a replacement config (same fetcher, so the
+        politeness gap holds). Proposals wait for the user; never applied here."""
+        for site in sites:
+            if not needs_repair(site):
+                continue
+            try:
+                proposal, msg = propose_repair(site, fetcher)
+            except Exception as exc:  # a failed repair attempt never fails the run
+                proposal, msg = None, f"{type(exc).__name__}: {exc}"
+            style = self.style.WARNING if proposal else self.style.NOTICE
+            self.stdout.write(style(f"[{site.name}] repair: {msg}"))
 
     def _run_one(self, site, fx, fetcher):
         report = ingest_site(site, fx=fx, fetcher=fetcher)

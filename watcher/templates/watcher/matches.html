@@ -25,8 +25,22 @@
     <div class="banner bad">
       ⚠ <strong>{{ h.site.name }}</strong> is <span class="help" title="The site returned a page but no listings could be parsed — usually the site's layout changed. Scraping is halted for it until you review.">paused (parse anomaly)</span>.
       {% if h.note %}<div class="banner-detail">{{ h.note }}</div>{% endif %}
-      Review it in the <a href="/admin/watcher/sitehealth/">site health admin</a>, or run
-      <code>python manage.py status</code> for details.
+      {% if h.proposal %}{% with p=h.proposal %}
+        <div class="banner-detail">A replacement scraper config was generated from the live site: it finds
+          <strong>{{ p.listings }}</strong> listing{{ p.listings|pluralize }} ({{ p.with_price }} with a price){% if p.known %}, including
+          {{ p.found_again }} of the {{ p.known }} already stored{% endif %}{% if not p.complete %}; pagination looked incomplete{% endif %}.</div>
+        <form method="post" action="{% url 'watcher:repair' %}" class="banner-actions">
+          {% csrf_token %}
+          <input type="hidden" name="proposal_id" value="{{ p.pk }}">
+          <button class="btn btn-ok" type="submit" name="action" value="apply"
+                  title="Use the generated config and resume crawling this site">Apply and resume</button>
+          <button class="btn" type="submit" name="action" value="dismiss"
+                  title="Keep the site paused and ignore this config">Dismiss</button>
+        </form>
+      {% endwith %}{% else %}
+        The next run looks for a replacement config automatically. Details: the
+        <a href="/admin/watcher/sitehealth/">site health admin</a> or <code>python manage.py status</code>.
+      {% endif %}
     </div>
   {% endfor %}
 
