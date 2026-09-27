@@ -4,10 +4,13 @@ Each pending request is triaged exactly like a public-roster candidate
 (services/roster_triage.triage_url): detect the platform, dry-run a crawl
 (robots.txt + rate limit enforced), apply the add_site auto-approve gates.
   approved      -> Site created enabled   -> request 'onboarded'
-  needs_review  -> RosterCandidate (Candidates page on the laptop) -> 'needs_review'
-  rejected      -> RosterCandidate kept for the record             -> 'rejected'
+  needs_review  -> RosterCandidate                -> 'needs_review'
+  rejected      -> RosterCandidate kept for the record -> 'rejected'
 Human-in-the-loop is preserved: anything short of a clean pass waits for the
-user on the laptop.
+user, who approves or rejects it in the web viewer or on the laptop's
+Candidates page. Needs-review candidates from the roster sweep are published
+the same way (source 'roster'), and a decision taken on the laptop is
+reflected back so the web never shows a stale "needs review".
 """
 import ipaddress
 import socket
@@ -71,6 +74,16 @@ def _set(client, req_id, **values):
                   {**values, "updated_at": timezone.now().isoformat()})
 
 
+def _local_outcome(cand):
+    """(status, result, site_id) when the candidate was already decided on the
+    laptop, else None."""
+    if cand.status == RosterCandidate.Status.APPROVED:
+        return "onboarded", f"Approved on the laptop: {cand.reason}", cand.site_id
+    if cand.status == RosterCandidate.Status.REJECTED:
+        return "rejected", cand.reason or "Rejected on the laptop.", None
+    return None
+
+
 def process_decisions(client, report, approve=approve_candidate, reject=reject_candidate):
     """Act on approve / reject decisions the user made in the web viewer for
     requests that needed review (approval re-checks the site first)."""
@@ -82,6 +95,8 @@ def process_decisions(client, report, approve=approve_candidate, reject=reject_c
         try:
             if cand is None:
                 status, result, site_id = "error", "No local candidate for this URL; request it again.", None
+            elif _local_outcome(cand):
+                status, result, site_id = _local_outcome(cand)
             elif req["decision"] == "approve":
                 ok, msg = approve(cand)
                 cand.refresh_from_db()
@@ -134,7 +149,7 @@ def process_site_requests(client, fetcher=None, triage=triage_url, limit=MAX_PER
                         status, site_id = "onboarded", site.id
                         result = f"Now watched: {o.reason}"
                     elif o.bucket == "needs_review":
-                        status, result = "needs_review", f"{o.reason} Review it on the laptop's Candidates page."
+                        status, result = "needs_review", o.reason
                     else:
                         status, result = "rejected", o.reason
             except Exception as exc:  # never let one request break the cycle
@@ -145,3 +160,28 @@ def process_site_requests(client, fetcher=None, triage=triage_url, limit=MAX_PER
         if owns_fetcher:
             fetcher.close()
     return report
+
+
+def publish_candidates(client):
+    """Mirror the laptop's needs-review candidates into site_requests: add the
+    roster sweep's ones the web hasn't seen, and close requests whose candidate
+    was approved or rejected on the laptop. Returns the number of rows written."""
+    rows = client.select("site_requests", {"select": "id,url,status"})
+    known = {normalize_url(r["url"]) for r in rows}
+    written = 0
+    for req in rows:
+        if req["status"] != "needs_review":
+            continue
+        cand = RosterCandidate.objects.filter(url=normalize_url(req["url"])).first()
+        outcome = cand and _local_outcome(cand)
+        if outcome:
+            status, result, site_id = outcome
+            _set(client, req["id"], status=status, result=result[:1000], site_id=site_id, decision=None)
+            written += 1
+    new = [{"url": c.url, "status": "needs_review", "result": c.reason[:1000], "source": "roster",
+            "requested_at": c.created_at.isoformat()}
+           for c in RosterCandidate.objects.filter(status=RosterCandidate.Status.NEEDS_REVIEW).order_by("created_at")
+           if normalize_url(c.url) not in known]
+    if new:
+        client.insert("site_requests", new)
+    return written + len(new)

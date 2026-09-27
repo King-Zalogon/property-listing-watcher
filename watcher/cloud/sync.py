@@ -22,6 +22,7 @@ from ..normalize import compute_cost_per_m2
 from ..services.matching import _candidates, all_matches
 from ..services.price_history import price_points
 from ..services.run_log import summarize
+from .site_requests import publish_candidates
 
 RUNS_TO_PUSH = 100
 
@@ -155,6 +156,7 @@ def push(client, report=None):
     report.pushed["runs"] = client.upsert("runs", list(run_rows()))
     report.pushed["triage"] = client.upsert(
         "triage", triage_rows(_get("triage_pushed_at")), on_conflict="listing_id")
+    report.pushed["candidates"] = publish_candidates(client)
     client.upsert("sync_meta", [_row(key="last_push_at", value=started.isoformat(),
                                      updated_at=started)], on_conflict="key")
     _set("prices_pushed_at", started)

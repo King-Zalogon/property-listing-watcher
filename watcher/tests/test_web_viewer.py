@@ -147,8 +147,19 @@ def test_approve_a_site_that_needs_review(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/requests")
-    page.get_by_role("button", name="✓ Approve").click()
-    expect(page.locator(".request-decision")).to_contain_text("applied on the laptop's next run")
+    row = page.locator("tr", has_text="propiedades-norte")
+    row.get_by_role("button", name="✓ Approve").click()
+    expect(row.locator(".request-decision")).to_contain_text("applied on the laptop's next run")
     assert cloud.psql("select decision from site_requests where url like '%propiedades-norte%'") == "approve"
-    page.get_by_role("button", name="Undo").click()
-    expect(page.get_by_role("button", name="✓ Approve")).to_be_visible()
+    row.get_by_role("button", name="Undo").click()
+    expect(row.get_by_role("button", name="✓ Approve")).to_be_visible()
+
+
+def test_roster_candidate_is_reviewable_on_the_web(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/requests")
+    row = page.locator("tr", has_text="inmobiliaria-ejemplo")
+    expect(row).to_contain_text("Found by the laptop's agency sweep")
+    expect(row).to_contain_text("only 3 listings enumerated")
+    expect(row.get_by_role("button", name="✕ Reject")).to_be_visible()
