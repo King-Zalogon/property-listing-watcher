@@ -19,6 +19,12 @@
   `PW_VIEWER_EMAILS`, synced by the laptop), so an open sign-up reads nothing.
 - **Triage** syncs both ways; the side that changed most recently wins. Sync
   always pulls before pushing.
+- **Sites needing review** (web requests the laptop couldn't auto-approve, plus
+  the roster sweep's (`sync_roster`) needs-review candidates, published with
+  `source = 'roster'`) are approved or rejected on the web or on the laptop's
+  Candidates page. The web only records the decision; the laptop re-checks
+  and applies it next cycle, and a decision taken on the laptop closes the
+  web row on the next push.
 
 Schema: `supabase/migrations/*.sql`. Sync: `watcher/cloud/`
 (`python manage.py cloud_sync`).

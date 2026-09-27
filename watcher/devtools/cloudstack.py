@@ -434,16 +434,21 @@ class DemoCloud:
                    "PW_SUPABASE_URL": sb.url, "PW_SUPABASE_SERVICE_KEY": sb.service_key,
                    "PW_VIEWER_EMAILS": DEMO_VIEWER[0], "PW_NOTIFIER": "none"}
             manage = [sys.executable, str(REPO / "manage.py")]
-            for args in (["migrate", "-v0"], ["seed_demo", *(["--empty"] if self.empty else [])],
-                         ["cloud_sync", "--push"]):
-                subprocess.run(manage + args, cwd=REPO, env=env, check=True, capture_output=True, text=True)
+            def run(*args):
+                subprocess.run(manage + list(args), cwd=REPO, env=env, check=True,
+                               capture_output=True, text=True)
+            run("migrate", "-v0")
+            run("seed_demo", *(["--empty"] if self.empty else []))
             if not self.empty:
-                # A pending and a processed site request, for the Requests page.
+                # A pending and a processed web request for the Requests page;
+                # the push then adds the roster sweep's other needs-review
+                # candidate (inmobiliaria-ejemplo) as a 'roster' request.
                 sb.psql("insert into site_requests (url, note) values "
                         "('https://www.inmobiliaria-nueva.com.ar/', 'saw a PH in Coghlan');"
-                        "insert into site_requests (url, status, result) values "
+                        "insert into site_requests (url, status, result, requested_at) values "
                         "('https://propiedades-norte.com.ar/', 'needs_review', "
-                        "'No known platform; listings rendered client-side.');")
+                        "'No known platform; listings rendered client-side.', now() - interval '2 days');")
+            run("cloud_sync", "--push")
         except BaseException:
             self.__exit__(None, None, None)
             raise
