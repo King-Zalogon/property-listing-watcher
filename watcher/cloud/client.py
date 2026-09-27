@@ -62,6 +62,14 @@ class CloudClient:
                 headers={"Prefer": "resolution=merge-duplicates,return=minimal"}))
         return len(rows)
 
+    def insert(self, table, rows):
+        """Plain insert (tables without a natural key); returns count."""
+        rows = list(rows)
+        for i in range(0, len(rows), CHUNK):
+            self._check(self._http.post(f"/{table}", json=rows[i:i + CHUNK],
+                                        headers={"Prefer": "return=minimal"}))
+        return len(rows)
+
     def select(self, table, params=None):
         return self._check(self._http.get(f"/{table}", params=params or {})).json()
 

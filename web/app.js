@@ -395,21 +395,28 @@ async function renderRequests() {
     }
   } },
     el("h2", {}, "Watch a new agency site"),
-    el("p", { class: "muted" }, "On its next run your laptop detects the site's platform (or works out a scraper config for an unknown one), tries a scrape, and enables it if the result passes its quality checks. Anything less certain waits for your review: approve or reject it below."),
+    el("p", { class: "muted" }, "On its next run your laptop detects the site's platform (or works out a scraper config for an unknown one), tries a scrape, and enables it if the result passes its quality checks. Anything less certain waits for your review below, together with agencies the laptop's own sweep couldn't decide on."),
     el("label", { class: "field", for: "req-url" }, el("span", {}, "Agency homepage"), url),
     el("label", { class: "field", for: "req-note" }, el("span", {}, "Note"), note),
     submit);
   mount(main, el("h1", {}, "Add a site"), form,
     el("h2", {}, "Requests"),
     rows.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
-      el("thead", {}, el("tr", {}, ["Site", "Requested", "Status", "Result", ""].map((h) => el("th", {}, h)))),
+      el("thead", {}, el("tr", {}, ["Site", "Added", "Status", "Result", ""].map((h) => el("th", {}, h)))),
       el("tbody", {}, rows.map((r) => el("tr", {},
-        el("td", { "data-label": "Site" }, el("div", {}, r.url, r.note ? el("div", { class: "kind" }, r.note) : null)),
-        el("td", { "data-label": "Requested" }, ago(r.requested_at)),
+        el("td", { "data-label": "Site" }, el("div", {}, r.url, requestOrigin(r))),
+        el("td", { "data-label": "Added" }, ago(r.requested_at)),
         el("td", { "data-label": "Status" }, el("span", { class: `badge ${REQUEST_BADGE[r.status] || "badge-muted"}` },
           REQUEST_LABEL[r.status] || r.status)),
         el("td", { "data-label": "Result" }, r.result || "—"),
         el("td", { "data-label": "" }, requestActions(r))))))) : el("p", { class: "empty" }, "No requests yet."));
+}
+
+// Web requests show the user's note; the laptop's roster sweep adds the
+// agencies it couldn't decide on by itself.
+function requestOrigin(r) {
+  if (r.source === "roster") return el("div", { class: "kind" }, "Found by the laptop's agency sweep");
+  return r.note ? el("div", { class: "kind" }, r.note) : null;
 }
 
 function requestActions(r) {
