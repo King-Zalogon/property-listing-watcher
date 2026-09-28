@@ -148,6 +148,46 @@ def _is_name_token(t):
     return t.isalpha() and t not in _CONNECTOR_TOKENS and t not in _STREET_TYPE_TOKENS
 
 
+def _tokens(text):
+    return re.sub(r"[.,;:º°#]", " ", text).split()
+
+
+def _house_number_index(tokens):
+    """Index of the house number: the first digit-run AFTER a real street-name
+    word, or None."""
+    seen_name = False
+    for i, t in enumerate(tokens):
+        if t.isdigit():
+            if seen_name:
+                return i
+        elif _is_name_token(t):
+            seen_name = True
+    return None
+
+
+def _primary_segment(s):
+    """The comma-separated part of ``s`` that holds the street and house number.
+
+    Usually the first part: what follows a comma is a locality or postcode
+    ("Bolivia 4333, C1419DTQ CABA"). Some agencies publish the street name
+    inverted as "SURNAME, NAME, TITLE." ("VEGA, NICETO, CNEL. al 5800 1º",
+    Issue #43), so the first part holds no house number and cutting there
+    would key every listing on the street as plain "vega". When the first part
+    has no house number, the name-only parts after it are re-joined up to the
+    first part carrying a number ("vega niceto cnel al 5800 1").
+    """
+    parts = s.split(",")
+    if _house_number_index(_tokens(parts[0])) is not None:
+        return parts[0]
+    for i in range(1, len(parts)):
+        tokens = _tokens(parts[i])
+        if any(t.isdigit() for t in tokens):
+            return " ".join(parts[: i + 1])
+        if not all(t.isalpha() for t in tokens):
+            break  # e.g. a postcode like "c1414": not part of the street name
+    return parts[0]
+
+
 def address_block_key(raw):
     """Canonical cross-platform key for an address block.
 
@@ -165,35 +205,31 @@ def address_block_key(raw):
     (Prompt #21). Now the leading day stays part of the street and 700/2800 are
     the numbers used.
 
+    A comma normally starts a locality/postcode clause and is cut, except for
+    street names published inverted ('VEGA, NICETO, CNEL. al 5800' ->
+    'vega niceto cnel 5800', Issue #43); see _primary_segment.
+
     Returns '' (a "cannot compare" sentinel, never matched by dedup) for an
     empty address, an intersection/corner reference, or anything that reduces to
-    no real street name.
+    no real street name. A street with no house number returns the bare street
+    name, which dedup also refuses to compare.
     """
     if not raw:
         return ""
     s = _fold_accents(raw).lower()
-    # Drop a trailing cross-street / locality clause: everything from the first
-    # comma, "e/" (entre) or " entre " onward is secondary context, not the
-    # primary address ("9 de Julio 3900, E/ S. del Estero y Santa Fé").
-    s = re.split(r",|\be/|\bentre\b", s, maxsplit=1)[0]
-    s = re.sub(r"[.,;:º°#]", " ", s)
-    tokens = s.split()
+    # Drop a trailing cross-street clause: everything from "e/" (entre) or
+    # " entre " onward is secondary context ("9 de Julio 3900, E/ S. del Estero
+    # y Santa Fé"). Commas are handled by _primary_segment.
+    s = re.split(r"\be/|\bentre\b", s, maxsplit=1)[0]
+    tokens = _tokens(_primary_segment(s))
     if not tokens:
         return ""
     # Intersection: no single street number -> decline (empty key).
     if any(t in _INTERSECTION_TOKENS for t in tokens):
         return ""
 
-    # House number = first digit-run appearing AFTER a real street-name word.
-    number, house_idx = "", None
-    seen_name = False
-    for i, t in enumerate(tokens):
-        if t.isdigit():
-            if seen_name:
-                number, house_idx = t, i
-                break
-        elif _is_name_token(t):
-            seen_name = True
+    house_idx = _house_number_index(tokens)
+    number = tokens[house_idx] if house_idx is not None else ""
 
     street_tokens = tokens[:house_idx] if house_idx is not None else tokens
     while street_tokens and street_tokens[-1] in _CONNECTOR_TOKENS:  # trailing "al"

@@ -171,3 +171,58 @@ def test_reject_stale_pending_flags_resolves_false_positive(two_sites):
     assert stale.status == DuplicateFlag.Status.REJECTED
     assert stale.user_decision_at is not None
     assert genuine.status == DuplicateFlag.Status.PENDING
+
+
+# --- Issue #43: comma-inverted streets / number-less keys -------------------
+
+def test_flag13_inverted_vega_two_blocks_apart_not_flagged(two_sites):
+    # figueroahermida "Vega al 5800" (39 m² covered) vs luisio "Vega al 5600"
+    # (40 m² covered): both keyed "vega" before the fix.
+    a, b = two_sites
+    _obs(_listing(a, "1", addr="VEGA, NICETO, CNEL. al 5800 1º"), price="90000", m2="39", kind="covered", rooms=2)
+    _obs(_listing(b, "2", addr="VEGA, NICETO, CNEL. al 5600 4º B"), price="95000", m2="40", kind="covered", rooms=2)
+    find_duplicate_candidates()
+    assert DuplicateFlag.objects.count() == 0
+
+
+def test_inverted_street_same_block_still_flagged(two_sites):
+    # Human-in-the-loop preserved: the same block on both sides is still flagged.
+    a, b = two_sites
+    _obs(_listing(a, "1", addr="VEGA, NICETO, CNEL. al 5800 1º"), price="90000", m2="39", kind="covered", rooms=2)
+    _obs(_listing(b, "2", addr="Vega, Niceto, Cnel. 5820"), price="95000", m2="40", kind="covered", rooms=2)
+    created = find_duplicate_candidates()
+    assert len(created) == 1
+    assert DuplicateFlag.objects.get().status == DuplicateFlag.Status.PENDING
+
+
+@pytest.mark.parametrize("addr", ["Vega", "25 de Mayo", "Av. Cabildo"])
+def test_numberless_key_never_anchors_a_duplicate(two_sites, addr):
+    a, b = two_sites
+    _obs(_listing(a, "1", addr=addr), price="80000", m2="47")
+    _obs(_listing(b, "2", addr=addr), price="80000", m2="47")
+    find_duplicate_candidates()
+    assert DuplicateFlag.objects.count() == 0
+
+
+def test_stale_numberless_stored_key_never_matches(two_sites):
+    # Rows keyed "vega" by the old normalizer and not yet re-keyed.
+    a, b = two_sites
+    la = _listing(a, "1", addr="VEGA, NICETO, CNEL. al 5800 1º"); _obs(la, price="90000", m2="39")
+    lb = _listing(b, "2", addr="VEGA, NICETO, CNEL. al 5600 4º B"); _obs(lb, price="95000", m2="40")
+    Listing.objects.filter(pk__in=[la.pk, lb.pk]).update(address_block_key="vega")
+    find_duplicate_candidates()
+    assert DuplicateFlag.objects.count() == 0
+
+
+def test_reject_stale_pending_flags_clears_flag13(two_sites):
+    a, b = two_sites
+    la = _listing(a, "1", addr="VEGA, NICETO, CNEL. al 5800 1º"); _obs(la, price="90000", m2="39", kind="covered")
+    lb = _listing(b, "2", addr="VEGA, NICETO, CNEL. al 5600 4º B"); _obs(lb, price="95000", m2="40", kind="covered")
+    Listing.objects.filter(pk__in=[la.pk, lb.pk]).update(address_block_key="vega")
+    flag = DuplicateFlag.objects.create(
+        listing_a=la, listing_b=lb, match_reason="same block (vega)",
+        status=DuplicateFlag.Status.PENDING,
+    )
+    assert [f.pk for f in reject_stale_pending_flags()] == [flag.pk]
+    flag.refresh_from_db()
+    assert flag.status == DuplicateFlag.Status.REJECTED
