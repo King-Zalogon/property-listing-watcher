@@ -96,3 +96,30 @@ def test_different_intersections_do_not_collide():
     a = address_block_key("3 de Febrero y Blanco Encalada")
     b = address_block_key("Cabildo y Juramento")
     assert a == "" and b == ""
+
+
+# --- Issue #43: comma-inverted street names ---------------------------------
+
+@pytest.mark.parametrize("raw,expected", [
+    # "SURNAME, NAME, TITLE. al NNNN": the house number is after the commas.
+    ("VEGA, NICETO, CNEL. al 5800 1º", "vega niceto cnel 5800"),
+    ("VEGA, NICETO, CNEL. al 5600 4º B", "vega niceto cnel 5600"),
+    ("Vega, Niceto 5634", "vega niceto 5600"),
+    # A first part without a house number still re-joins its number.
+    ("25 de Mayo, 700", "25 de mayo 700"),
+    # A trailing locality/postcode is still cut, never re-joined.
+    ("Vega, C1414 CABA", "vega"),
+    ("Bolivia 4333, C1419DTQ CABA", "bolivia 4300"),
+])
+def test_comma_inverted_street_keeps_house_number(raw, expected):
+    assert address_block_key(raw) == expected
+
+
+def test_inverted_vega_addresses_two_blocks_apart_differ():
+    # Flag #13: figueroahermida (al 5800) vs luisio (al 5600).
+    assert (address_block_key("VEGA, NICETO, CNEL. al 5800 1º")
+            != address_block_key("VEGA, NICETO, CNEL. al 5600 4º B"))
+
+
+def test_cross_street_comma_clause_still_dropped():
+    assert address_block_key("9 de Julio 3900, E/ S. del Estero y Santa Fé") == "9 de julio 3900"
