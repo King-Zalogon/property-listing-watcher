@@ -21,14 +21,19 @@ def _block_key(listing):
 
 
 def _is_degenerate_key(key):
-    """A key that carries no real street identity and must never anchor a match.
+    """A key that cannot place a listing on one block, so must never anchor a match.
 
     Empty, or containing no alphabetic character (e.g. a legacy '0' produced by
     the pre-Prompt-#21 normalizer, which collapsed every date-named street to
-    that single value). Enforced independently of the normalizer so even a stale
-    stored key can't cause a false duplicate. Two unknowns are not sameness.
+    that single value), or a street with no house-number block ('vega', a stale
+    key from the comma-inverted "VEGA, NICETO, CNEL. al 5800" bug, Issue #43):
+    a street name alone matches every listing on the street. Enforced
+    independently of the normalizer so even a stale stored key can't cause a
+    false duplicate. Two unknowns are not sameness.
     """
-    return not key or not any(c.isalpha() for c in key)
+    if not key or not any(c.isalpha() for c in key):
+        return True
+    return not key.split()[-1].isdigit()
 
 
 def find_duplicate_candidates():
@@ -63,8 +68,9 @@ def _looks_same(a, b):
     if a.property_type.lower() != b.property_type.lower():
         return False
     # Match on the canonical cross-platform address key. A degenerate key on
-    # EITHER side (empty, or street-less like a legacy '0') can never anchor a
-    # duplicate -- decline to compare rather than guess (Prompt #21).
+    # EITHER side (empty, street-less like a legacy '0', or number-less like
+    # 'vega') can never anchor a duplicate -- decline to compare rather than
+    # guess (Prompt #21, Issue #43).
     key_a, key_b = _block_key(a), _block_key(b)
     if _is_degenerate_key(key_a) or _is_degenerate_key(key_b) or key_a != key_b:
         return False
