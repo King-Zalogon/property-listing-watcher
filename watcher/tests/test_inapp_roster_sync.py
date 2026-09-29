@@ -244,3 +244,190 @@ def test_candidate_reject_action_passes_reason(admin_client, db, monkeypatch):
                         lambda cand, reason="": captured.update(reason=reason) or (True, "rejected"))
     r = admin_client.post("/candidates/", {"candidate_id": c.pk, "action": "reject", "reason": "nope"})
     assert r.status_code == 302 and captured["reason"] == "nope"
+
+
+# --- Issue #47: time-boxed sync, every click makes progress ------------------
+
+class _Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+class _SlowInner:
+    """Stands in for the shared Fetcher: each request costs `cost` fake seconds."""
+    user_agent, delay = "UA", 5.0
+
+    def __init__(self, clock, cost):
+        self.clock, self.cost, self.urls = clock, cost, []
+
+    def get(self, url, headers=None, check_robots=True):
+        self.urls.append(url)
+        self.clock.t += self.cost
+        return _Resp("<html/>")
+
+    def close(self):
+        pass
+
+
+def _fake_triage(pages):
+    """Triage that crawls pages[url] requests, swallowing errors like adapters do."""
+    def triage(url, fetcher, cmd=None):
+        for i in range(pages[url]):
+            try:
+                fetcher.get(f"{url}/p{i}")
+            except Exception:
+                break
+        return _outcome(url, "rejected", platform=Platform.OTHER, reason="no adapter")
+    return triage
+
+
+@pytest.fixture
+def slow_net(monkeypatch):
+    clock = _Clock()
+    inner = _SlowInner(clock, cost=10)
+    built = {}
+
+    def build(**kw):
+        built.update(kw)
+        return inner
+    monkeypatch.setattr(roster_triage, "_clock", clock)
+    monkeypatch.setattr(roster_triage, "build_fetcher", build)
+    monkeypatch.setattr(roster_triage, "log_rejections_to_github", lambda cands, **k: len(cands))
+    return types.SimpleNamespace(clock=clock, inner=inner, built=built)
+
+
+def test_slow_candidate_is_capped_and_cannot_stall_later_ones(db, slow_net, monkeypatch):
+    # a.com needs 100 requests x 10s: before #47 it alone outlasted the 300s
+    # subprocess timeout, was never saved, and every click retried it first.
+    pages = {"https://a.com": 100, "https://b.com": 2, "https://c.com": 2}
+    monkeypatch.setattr(roster_triage, "triage_url", _fake_triage(pages))
+
+    summary = sync_roster(urls=list(pages), budget_seconds=180)
+
+    a = RosterCandidate.objects.get(url="https://a.com")
+    assert a.status == "needs_review" and "per-site time limit" in a.reason
+    assert RosterCandidate.objects.get(url="https://b.com").status == "rejected"
+    assert RosterCandidate.objects.get(url="https://c.com").status == "rejected"
+    assert summary["processed"] == 3 and summary["stopped_early"] is False
+    # a.com stopped at its 90s cap: 9 requests, the 10th refused before the network.
+    assert len([u for u in slow_net.inner.urls if u.startswith("https://a.com")]) == 9
+
+
+def test_run_budget_stops_between_candidates_and_defers_the_cut_one(db, slow_net, monkeypatch):
+    monkeypatch.setattr(roster_triage, "fetch_public_list",
+                        lambda: {"https://a.com", "https://b.com", "https://c.com"})
+    pages = {"https://a.com": 7, "https://b.com": 7, "https://c.com": 1}   # 70s each
+    monkeypatch.setattr(roster_triage, "triage_url", _fake_triage(pages))
+    out = []
+
+    summary = sync_roster(budget_seconds=120, stdout=types.SimpleNamespace(write=out.append))
+
+    # a.com finished; b.com hit the run's 120s budget (not its own cap), so it
+    # isn't saved and runs first on the next click.
+    assert list(RosterCandidate.objects.values_list("url", flat=True)) == ["https://a.com"]
+    assert summary["processed"] == 1 and summary["total_new"] == 3
+    assert summary["stopped_early"] is True and summary["github_logged"] == 1
+    assert out[-1].startswith("SUMMARY processed=1 total_new=3") and out[-1].endswith("stopped_early=1")
+
+    seen = []
+    monkeypatch.setattr(roster_triage, "triage_url",
+                        lambda url, fetcher, cmd=None: seen.append(url) or _outcome(url, "rejected", reason="r"))
+    sync_roster(budget_seconds=120)
+    assert seen == ["https://b.com", "https://c.com"]         # the next click makes progress
+
+
+def test_killed_run_leaves_an_unfinished_row_so_the_next_click_moves_on(db, no_net, monkeypatch):
+    monkeypatch.setattr(roster_triage, "fetch_public_list", lambda: {"https://a.com", "https://b.com"})
+    monkeypatch.setattr(roster_triage, "log_rejections_to_github", lambda cands, **k: 0)
+
+    def killed(url, fetcher, cmd=None):
+        raise KeyboardInterrupt  # the subprocess timeout kills the run mid-triage
+    monkeypatch.setattr(roster_triage, "triage_url", killed)
+    with pytest.raises(KeyboardInterrupt):
+        sync_roster()
+    a = RosterCandidate.objects.get(url="https://a.com")
+    assert a.status == "needs_review" and a.reason == roster_triage.UNFINISHED_REASON
+
+    seen = []
+    monkeypatch.setattr(roster_triage, "triage_url",
+                        lambda url, fetcher, cmd=None: seen.append(url) or _outcome(url, "rejected", reason="r"))
+    sync_roster()
+    assert seen == ["https://b.com"]
+
+
+def test_retriage_of_existing_row_keeps_its_data_until_replaced(db, slow_net, monkeypatch):
+    RosterCandidate.objects.create(url="https://b.com", status="needs_review", reason="2nd theme")
+    monkeypatch.setattr(roster_triage, "triage_url",
+                        _fake_triage({"https://a.com": 1, "https://b.com": 20}))
+    # Budget smaller than one candidate's cap: b.com is cut by the run budget.
+    sync_roster(urls=["https://a.com", "https://b.com"], budget_seconds=50)
+    assert RosterCandidate.objects.get(url="https://b.com").reason == "2nd theme"
+
+
+def test_first_candidate_of_a_run_is_never_deferred(db, slow_net, monkeypatch):
+    monkeypatch.setattr(roster_triage, "triage_url", _fake_triage({"https://a.com": 20}))
+    summary = sync_roster(urls=["https://a.com"], budget_seconds=50)
+    assert summary["processed"] == 1
+    assert "per-site time limit" in RosterCandidate.objects.get(url="https://a.com").reason
+
+
+def test_budgeted_sync_keeps_politeness_guardrails(db, slow_net, monkeypatch, settings):
+    monkeypatch.setattr(roster_triage, "triage_url", _fake_triage({"https://a.com": 1}))
+    sync_roster(urls=["https://a.com"], budget_seconds=180)
+    # Only per-request cost is tightened; delay + User-Agent come from settings.
+    assert slow_net.built == {"timeout": roster_triage.BUDGETED_REQUEST_TIMEOUT,
+                              "max_retries": roster_triage.BUDGETED_MAX_RETRIES}
+    from watcher.fetch.fetcher import build_fetcher
+    f = build_fetcher(timeout=15.0, max_retries=2)
+    try:
+        assert f.delay == settings.WATCHER["REQUEST_DELAY_SECONDS"] >= 5
+        assert f.user_agent == settings.WATCHER["USER_AGENT"]
+    finally:
+        f.close()
+
+
+def test_budget_fetcher_throttles_and_checks_robots_through_the_shared_fetcher(monkeypatch):
+    import httpx
+
+    from watcher.fetch import fetcher as fetch_mod
+    from watcher.fetch.fetcher import Fetcher, RobotsDisallowed, SiteClient
+
+    requested, sleeps = [], []
+
+    def handler(request):
+        requested.append(str(request.url))
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /private\n")
+        return httpx.Response(200, text="ok")
+    inner = Fetcher("UA", delay_seconds=5.0)
+    inner._client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(fetch_mod.time, "sleep", sleeps.append)
+    bf = roster_triage._BudgetFetcher(inner)
+    bf.start(roster_triage._clock() + 60)
+
+    client = SiteClient(bf, Site(name="x", base_url="https://x.com", platform=Platform.OTHER))
+    client.get("https://x.com/")
+    with pytest.raises(RobotsDisallowed):
+        client.get("https://x.com/private")
+    assert requested == ["https://x.com/robots.txt", "https://x.com/"]   # robots first
+    assert sleeps and all(s > 4 for s in sleeps)              # the >=5s throttle still applies
+    inner.close()
+
+
+def test_manual_sync_passes_budget_and_banner_reports_the_stop(monkeypatch, settings):
+    calls = []
+    out = ("SUMMARY processed=4 total_new=30 approved=0 rejected=3 needs_review=1 "
+           "github_logged=3 stopped_early=1")
+    monkeypatch.setattr(manual_sync.subprocess, "run",
+                        lambda cmd, **k: calls.append(cmd) or types.SimpleNamespace(returncode=0, stdout=out, stderr=""))
+    res = manual_sync.sync_now()
+    assert calls[0][-4:] == ["--limit", "12", "--budget", str(manual_sync.BUDGET_SECONDS)]
+    assert manual_sync.BUDGET_SECONDS + 40 + 60 + 5 < manual_sync.TIMEOUT_SECONDS
+    assert res.ok and "Checked 4 new candidate(s)" in res.message
+    assert f"Stopped at the {manual_sync.BUDGET_SECONDS}s time limit" in res.message
+    assert "26 more not yet processed" in res.message
+    # Older output without the field still parses.
+    assert "Stopped" not in manual_sync._summarize(out.replace(" stopped_early=1", ""))

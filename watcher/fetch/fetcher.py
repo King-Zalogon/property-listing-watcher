@@ -77,14 +77,19 @@ class SiteClient:
         return self.fetcher.get(url, check_robots=True)
 
 
-def build_fetcher():
-    """Construct a Fetcher from settings.WATCHER policy."""
+def build_fetcher(timeout=None, max_retries=None):
+    """Construct a Fetcher from settings.WATCHER policy.
+
+    `timeout`/`max_retries` may only tighten a time-boxed caller's per-request
+    cost (the in-app roster sync); the User-Agent and the delay between
+    requests always come from settings.
+    """
     from django.conf import settings
 
     cfg = settings.WATCHER
     return Fetcher(
         user_agent=cfg["USER_AGENT"],
         delay_seconds=cfg["REQUEST_DELAY_SECONDS"],
-        timeout=cfg["REQUEST_TIMEOUT_SECONDS"],
-        max_retries=cfg["MAX_RETRIES"],
+        timeout=timeout if timeout is not None else cfg["REQUEST_TIMEOUT_SECONDS"],
+        max_retries=max_retries if max_retries is not None else cfg["MAX_RETRIES"],
     )
