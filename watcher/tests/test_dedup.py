@@ -137,7 +137,7 @@ def test_genuine_duplicate_still_fires_after_fix(two_sites):
     # normal street address must still flag.
     a, b = two_sites
     _obs(_listing(a, "1", addr="Av. San Martin 4978", agency="A"), price="80000", m2="47")
-    _obs(_listing(b, "2", addr="San Martín 4955", agency="B"), price="85000", m2="48")
+    _obs(_listing(b, "2", addr="San Martín 4978", agency="B"), price="85000", m2="48")
     created = find_duplicate_candidates()
     assert len(created) == 1
 
@@ -158,7 +158,7 @@ def test_reject_stale_pending_flags_resolves_false_positive(two_sites):
     )
     # Genuine pair (same street) -> must remain pending.
     ga = _listing(a, "3", addr="Av. San Martin 4978"); _obs(ga, price="80000", m2="47")
-    gb = _listing(b, "4", addr="San Martín 4955"); _obs(gb, price="85000", m2="48")
+    gb = _listing(b, "4", addr="San Martín 4978"); _obs(gb, price="85000", m2="48")
     genuine = DuplicateFlag.objects.create(
         listing_a=ga, listing_b=gb, match_reason="same block",
         status=DuplicateFlag.Status.PENDING,
@@ -221,6 +221,44 @@ def test_reject_stale_pending_flags_clears_flag13(two_sites):
     Listing.objects.filter(pk__in=[la.pk, lb.pk]).update(address_block_key="vega")
     flag = DuplicateFlag.objects.create(
         listing_a=la, listing_b=lb, match_reason="same block (vega)",
+        status=DuplicateFlag.Status.PENDING,
+    )
+    assert [f.pk for f in reject_stale_pending_flags()] == [flag.pk]
+    flag.refresh_from_db()
+    assert flag.status == DuplicateFlag.Status.REJECTED
+
+
+# --- Issue #44: exact, differing house numbers are different properties -----
+
+def _pair(two_sites, addr_a, addr_b, *, m2_a="67.88", m2_b="66"):
+    a, b = two_sites
+    _obs(_listing(a, "1", addr=addr_a), price="100000", m2=m2_a)
+    _obs(_listing(b, "2", addr=addr_b), price="100000", m2=m2_b)
+    find_duplicate_candidates()
+    return DuplicateFlag.objects.all()
+
+
+def test_flag16_exact_different_numbers_not_flagged(two_sites):
+    # Hakim "Victorica al 3136 PB C" vs dlaurenzano "Victorica 3140": both key
+    # "victorica 3100", but 3136 and 3140 are different buildings.
+    assert _pair(two_sites, "Victorica al 3136 PB C", "Victorica 3140").count() == 0
+
+
+def test_round_number_side_still_flagged(two_sites):
+    # "5600" is a block approximation, so the block-level comparison applies.
+    assert _pair(two_sites, "Monroe al 5600", "Monroe 5634", m2_a="60", m2_b="61").count() == 1
+
+
+def test_same_exact_number_with_unit_still_flagged(two_sites):
+    assert _pair(two_sites, "Mendoza 5235 2°13", "Mendoza 5235", m2_a="60", m2_b="61").count() == 1
+
+
+def test_reject_stale_pending_flags_clears_exact_different_pair(two_sites):
+    a, b = two_sites
+    la = _listing(a, "1", addr="Victorica al 3136 PB C"); _obs(la, price="1", m2="67.88")
+    lb = _listing(b, "2", addr="Victorica 3140"); _obs(lb, price="1", m2="66")
+    flag = DuplicateFlag.objects.create(
+        listing_a=la, listing_b=lb, match_reason="block match",
         status=DuplicateFlag.Status.PENDING,
     )
     assert [f.pk for f in reject_stale_pending_flags()] == [flag.pk]

@@ -2,7 +2,7 @@
 emitted by the three platforms."""
 import pytest
 
-from watcher.normalize import address_block_key
+from watcher.normalize import address_block_key, exact_house_number
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -123,3 +123,25 @@ def test_inverted_vega_addresses_two_blocks_apart_differ():
 
 def test_cross_street_comma_clause_still_dropped():
     assert address_block_key("9 de Julio 3900, E/ S. del Estero y Santa Fé") == "9 de julio 3900"
+
+
+# --- Issue #44: exact house numbers -----------------------------------------
+
+@pytest.mark.parametrize("raw,expected", [
+    ("Victorica al 3136 PB C", 3136),
+    ("Victorica 3140", 3140),
+    ("Mendoza 5235 2°13", 5235),           # floor/unit is not the house number
+    ("25 de Mayo al 715", 715),            # leading day is part of the street
+    ("Monroe al 5600", None),              # round "00" = block approximation
+    ("Victorica 3100", None),
+    ("Vega", None),
+    ("", None),
+    ("Calle A y Calle B 100", None),       # intersection
+    ("VEGA, NICETO, CNEL. al 5834 1º", 5834),   # inverted street (#43) still counts
+    # A plain postcode/unit after a comma is not the house number.
+    ("Monroe, Belgrano, 1428", None),
+    ("Monroe, Belgrano, 3° piso", None),
+    ("Bolivia 4333, C1419DTQ Cdad. Autónoma de Buenos Aires", 4333),
+])
+def test_exact_house_number(raw, expected):
+    assert exact_house_number(raw) == expected

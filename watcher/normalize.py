@@ -165,27 +165,43 @@ def _house_number_index(tokens):
     return None
 
 
-def _primary_segment(s):
-    """The comma-separated part of ``s`` that holds the street and house number.
+def _primary_parts(s):
+    """The comma-separated parts of ``s`` that hold the street and house number.
 
-    Usually the first part: what follows a comma is a locality or postcode
+    Usually just the first part: what follows a comma is a locality or postcode
     ("Bolivia 4333, C1419DTQ CABA"). Some agencies publish the street name
     inverted as "SURNAME, NAME, TITLE." ("VEGA, NICETO, CNEL. al 5800 1º",
     Issue #43), so the first part holds no house number and cutting there
     would key every listing on the street as plain "vega". When the first part
-    has no house number, the name-only parts after it are re-joined up to the
-    first part carrying a number ("vega niceto cnel al 5800 1").
+    has no house number, the name-only parts after it are kept up to the
+    first part carrying a number (["vega", " niceto", " cnel al 5800 1"]).
     """
     parts = s.split(",")
     if _house_number_index(_tokens(parts[0])) is not None:
-        return parts[0]
+        return parts[:1]
     for i in range(1, len(parts)):
         tokens = _tokens(parts[i])
         if any(t.isdigit() for t in tokens):
-            return " ".join(parts[: i + 1])
+            return parts[: i + 1]
         if not all(t.isalpha() for t in tokens):
             break  # e.g. a postcode like "c1414": not part of the street name
-    return parts[0]
+    return parts[:1]
+
+
+def _primary_segment(s):
+    """``_primary_parts`` re-joined into one string ("vega  niceto  cnel al 5800 1")."""
+    return " ".join(_primary_parts(s))
+
+
+def _prepare(raw):
+    """Fold ``raw`` and cut the trailing cross-street clause.
+
+    Everything from "e/" (entre) or " entre " onward is secondary context
+    ("9 de Julio 3900, E/ S. del Estero y Santa Fé"). Commas are handled by
+    _primary_parts.
+    """
+    s = _fold_accents(raw).lower()
+    return re.split(r"\be/|\bentre\b", s, maxsplit=1)[0]
 
 
 def address_block_key(raw):
@@ -207,7 +223,7 @@ def address_block_key(raw):
 
     A comma normally starts a locality/postcode clause and is cut, except for
     street names published inverted ('VEGA, NICETO, CNEL. al 5800' ->
-    'vega niceto cnel 5800', Issue #43); see _primary_segment.
+    'vega niceto cnel 5800', Issue #43); see _primary_parts.
 
     Returns '' (a "cannot compare" sentinel, never matched by dedup) for an
     empty address, an intersection/corner reference, or anything that reduces to
@@ -216,12 +232,7 @@ def address_block_key(raw):
     """
     if not raw:
         return ""
-    s = _fold_accents(raw).lower()
-    # Drop a trailing cross-street clause: everything from "e/" (entre) or
-    # " entre " onward is secondary context ("9 de Julio 3900, E/ S. del Estero
-    # y Santa Fé"). Commas are handled by _primary_segment.
-    s = re.split(r"\be/|\bentre\b", s, maxsplit=1)[0]
-    tokens = _tokens(_primary_segment(s))
+    tokens = _tokens(_primary_segment(_prepare(raw)))
     if not tokens:
         return ""
     # Intersection: no single street number -> decline (empty key).
@@ -246,3 +257,36 @@ def address_block_key(raw):
         block = (int(number) // 100) * 100
         return f"{street} {block}"
     return street
+
+
+def exact_house_number(raw):
+    """The house number of ``raw`` as an int, only when it is precise; else None.
+
+    Reads the same street/number parse as ``address_block_key`` so the two can't
+    drift. Returns None ("can't tell") when:
+
+    * there is no house number, or ``raw`` is empty or an intersection;
+    * the number ends in ``00`` ("Monroe al 5600"): agencies round to the block,
+      so it is an approximation, not a specific door;
+    * the number comes from a later comma part that starts with the digits
+      itself ("Monroe, Belgrano, 1428" / "Monroe, Belgrano, 3° piso"): that is a
+      postcode or unit, not a house number. An inverted street ("VEGA, NICETO,
+      CNEL. al 5800") has a word before its number, so it still counts.
+
+    Floor/unit tokens after the number ("Mendoza 5235 2°13") are ignored.
+    """
+    if not raw:
+        return None
+    parts = _primary_parts(_prepare(raw))
+    tokens = _tokens(" ".join(parts))
+    if any(t in _INTERSECTION_TOKENS for t in tokens):
+        return None
+    idx = _house_number_index(tokens)
+    if idx is None:
+        return None
+    if len(parts) > 1:
+        last = _tokens(parts[-1])
+        if last and last[0].isdigit():
+            return None
+    number = int(tokens[idx])
+    return None if number % 100 == 0 else number
