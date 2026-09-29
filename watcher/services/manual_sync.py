@@ -7,8 +7,12 @@ RosterCandidate rows itself; the view reads them back for display, so the
 parsed summary here is only for the flash banner.
 
 The timeout ceiling is higher than run_watch's because triage crawls each new
-candidate (robots + homepage + enumeration at >=5s/request); --limit keeps the
-per-run candidate count bounded so a click still finishes within it.
+candidate (robots + homepage + enumeration at >=5s/request). A fixed --limit
+alone could not keep a click within it (Issue #47: one dead host or big catalog
+took longer than the whole timeout, and the next click retried the same
+candidate), so the command also gets a --budget: it stops cleanly between
+candidates and caps each one, leaving time for the rejection logging and the
+SUMMARY line. The hard timeout stays as a safety net.
 """
 import re
 import subprocess
@@ -20,6 +24,10 @@ from django.conf import settings
 
 TIMEOUT_SECONDS = 300
 DEFAULT_LIMIT = 12
+# Worst case within TIMEOUT_SECONDS: ~5s startup + BUDGET_SECONDS (roster fetch
+# included) + ~40s for a request in flight at the deadline + up to 60s for the
+# `gh` rejection log = ~285s.
+BUDGET_SECONDS = 180
 
 _lock = threading.Lock()
 
@@ -27,6 +35,7 @@ _SUMMARY_RE = re.compile(
     r"SUMMARY processed=(?P<processed>\d+) total_new=(?P<total_new>\d+) "
     r"approved=(?P<approved>\d+) rejected=(?P<rejected>\d+) "
     r"needs_review=(?P<needs_review>\d+) github_logged=(?P<github_logged>\d+)"
+    r"(?: stopped_early=(?P<stopped_early>[01]))?"
 )
 
 
@@ -46,7 +55,7 @@ def sync_now(limit=DEFAULT_LIMIT):
         return SyncResult(ok=False, message="A sync is already in progress. Try again in a moment.")
     try:
         cmd = [sys.executable, str(settings.BASE_DIR / "manage.py"),
-               "sync_roster", "--limit", str(limit)]
+               "sync_roster", "--limit", str(limit), "--budget", str(BUDGET_SECONDS)]
         try:
             proc = subprocess.run(
                 cmd, cwd=str(settings.BASE_DIR), capture_output=True, text=True,
@@ -80,5 +89,7 @@ def _summarize(stdout):
     if int(d["github_logged"]):
         msg += f" ({d['github_logged']} logged to the public triage issue)"
     if left > 0:
+        if d["stopped_early"] == "1":
+            msg += f". Stopped at the {BUDGET_SECONDS}s time limit"
         msg += f". {left} more not yet processed — click again to continue."
     return msg + "."

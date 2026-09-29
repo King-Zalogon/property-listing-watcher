@@ -8,6 +8,7 @@ persists results the UI can display and act on.
     python manage.py sync_roster                 # triage new roster URLs (bounded by --limit)
     python manage.py sync_roster --limit 8       # cap candidates processed this run
     python manage.py sync_roster --url https://x --url https://y   # (re)triage a specific set
+    python manage.py sync_roster --budget 180    # time-box the run (the in-app button does this)
 
 Never loosens robots.txt / the >=5s throttle — a single shared fetcher spans the
 whole run.
@@ -30,7 +31,13 @@ class Command(BaseCommand):
             "--url", action="append",
             help="Triage a specific URL instead of the roster diff (repeatable).",
         )
+        parser.add_argument(
+            "--budget", type=int, default=0,
+            help="Stop cleanly between candidates after this many seconds and cap each "
+                 "candidate's triage time (Issue #47). Default 0: no limit.",
+        )
 
     def handle(self, *args, **opts):
         limit = opts["limit"] or None  # 0 -> None (no cap)
-        sync_roster(limit=limit, urls=opts.get("url"), stdout=self.stdout)
+        sync_roster(limit=limit, urls=opts.get("url"), stdout=self.stdout,
+                    budget_seconds=opts["budget"] or None)
