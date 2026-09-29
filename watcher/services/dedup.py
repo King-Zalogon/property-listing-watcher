@@ -1,8 +1,9 @@
 """Cross-site duplicate detection (basic rule; dormant until a 2nd site exists).
 
 Candidates match on stable physical attributes — normalized address block +
-covered m2 (within tolerance) + property type + rooms. Price is NEVER a key
-(the same unit is often listed at different prices). Matches create a *pending*
+covered m2 (within tolerance) + property type + rooms. Two *exact* house numbers
+that differ (Issue #44) rule a pair out even inside the same 100-block. Price is
+NEVER a key (the same unit is often listed at different prices). Matches create a *pending*
 DuplicateFlag for human review; nothing is auto-resolved (kickstart §3.8, §5).
 """
 from decimal import Decimal
@@ -10,7 +11,7 @@ from decimal import Decimal
 from django.utils import timezone
 
 from ..models import DuplicateFlag, Listing, ListingStatus
-from ..normalize import address_block_key
+from ..normalize import address_block_key, exact_house_number
 
 M2_TOLERANCE = Decimal("2.0")
 
@@ -73,6 +74,13 @@ def _looks_same(a, b):
     # guess (Prompt #21, Issue #43).
     key_a, key_b = _block_key(a), _block_key(b)
     if _is_degenerate_key(key_a) or _is_degenerate_key(key_b) or key_a != key_b:
+        return False
+    # Same 100-block, but if BOTH sides give a precise door number (not a round
+    # "...00" block approximation) and they differ, they are different buildings
+    # ("Victorica al 3136" vs "Victorica 3140", Issue #44). If either side is
+    # approximate or missing, fall back to the block-level comparison.
+    num_a, num_b = exact_house_number(a.address_block), exact_house_number(b.address_block)
+    if num_a is not None and num_b is not None and num_a != num_b:
         return False
     oa = a.observations.first()
     ob = b.observations.first()
