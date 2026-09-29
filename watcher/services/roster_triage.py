@@ -10,10 +10,19 @@ to RosterCandidate and the auto-approve/auto-reject side effects.
 robots.txt + the >=5s throttle are unchanged — a single shared Fetcher spans a
 whole sync, so its throttle spaces every request (incl. any Xintel candidates
 sharing xintelapi.com.ar) exactly as the CLI sweeps did.
+
+Time-boxed runs (Issue #47): the in-app button passes a `budget_seconds`, and
+each candidate is also capped (`CANDIDATE_BUDGET_SECONDS`) by `_BudgetFetcher`,
+which refuses further requests past the deadline. A candidate that hits its own
+cap goes to needs-review; one cut by the run's budget is left for the next
+click, where it runs first with a full cap. Each new candidate is also saved as
+an "unfinished" needs-review row before triage starts, so even a hard-killed
+run never makes the next click redo the same candidate.
 """
 import io
 import re
 import subprocess
+import time
 import unicodedata
 from dataclasses import dataclass, field
 
@@ -29,8 +38,54 @@ from .agency_list import db_site_urls, fetch_public_list, normalize_url
 TARGET_NB = ("villa urquiza", "urquiza", "colegiales", "saavedra", "coghlan",
              "nunez", "belgrano")
 
+# Time-boxed (in-app) sync, Issue #47. A healthy Tokko candidate is robots +
+# homepage + ~10 catalog pages at >=5s each (~60s); a dead host used to cost
+# ~105s per request (30s timeout x 3 attempts + back-off), 4 requests with the
+# www fallback. Budgeted runs use shorter requests so one in-flight request
+# overruns a deadline by at most ~40s (15s x 2 attempts + 5s back-off + 5s throttle).
+CANDIDATE_BUDGET_SECONDS = 90
+MIN_START_SECONDS = 20      # don't start a candidate with less budget left than this
+BUDGETED_REQUEST_TIMEOUT = 15.0
+BUDGETED_MAX_RETRIES = 2
+UNFINISHED_REASON = ("Triage started but did not finish (the sync was stopped). "
+                     "Approve re-checks it; Reject drops it.")
+
+_clock = time.monotonic     # patched in tests
+
 ISSUE_NUMBER = 20                                  # running public triage/rejection log
 CODE_REPO = "King-Zalogon/property-listing-watcher"  # where Issue #20 lives (overridable via settings)
+
+
+class TriageBudgetExceeded(Exception):
+    """A time-boxed triage ran out of time; no further requests are made."""
+
+
+class _BudgetFetcher:
+    """Wraps the run's single shared Fetcher and refuses requests past a deadline.
+
+    Every request still goes through the wrapped Fetcher (same throttle, same
+    User-Agent; SiteClient still checks robots.txt), so politeness is
+    unchanged. Adapters and load_robots swallow some exceptions, so the caller
+    checks `tripped` afterwards instead of trusting the outcome. Once tripped,
+    every later get() raises before touching the network.
+    """
+
+    def __init__(self, fetcher):
+        self._fetcher = fetcher
+        self.deadline = None
+        self.tripped = False
+
+    def start(self, deadline):
+        self.deadline, self.tripped = deadline, False
+
+    def get(self, url, headers=None, check_robots=True):
+        if self.deadline is not None and _clock() >= self.deadline:
+            self.tripped = True
+            raise TriageBudgetExceeded(url)
+        return self._fetcher.get(url, headers=headers, check_robots=check_robots)
+
+    def __getattr__(self, name):  # user_agent, delay, close, ...
+        return getattr(self._fetcher, name)
 
 
 def _make_cmd():
@@ -178,17 +233,20 @@ def _onboard(o, cmd):
     return site
 
 
-def sync_roster(limit=None, urls=None, stdout=None):
+def sync_roster(limit=None, urls=None, stdout=None, budget_seconds=None):
     """Fetch roster, triage new candidates, persist results + side effects.
 
     `urls` (normalized) overrides the roster-diff source (used to (re)triage a
-    specific set, e.g. backfilling known needs-review URLs). Returns a summary
-    dict. Auto-rejections are appended to the public log (Issue #20).
+    specific set, e.g. backfilling known needs-review URLs). `budget_seconds`
+    time-boxes the run (see the module docstring); None means no limit (CLI).
+    Returns a summary dict. Auto-rejections are appended to the public log
+    (Issue #20), including on a run stopped by its budget.
     """
     def emit(s):
         if stdout:
             stdout.write(s)
 
+    run_deadline = _clock() + budget_seconds if budget_seconds else None
     if urls:
         targets = sorted({normalize_url(u) for u in urls if normalize_url(u)})
     else:
@@ -201,11 +259,45 @@ def sync_roster(limit=None, urls=None, stdout=None):
         targets = targets[:limit]
 
     cmd = _make_cmd()
-    fetcher = build_fetcher()
+    if run_deadline is None:
+        fetcher = build_fetcher()
+    else:
+        fetcher = _BudgetFetcher(build_fetcher(timeout=BUDGETED_REQUEST_TIMEOUT,
+                                               max_retries=BUDGETED_MAX_RETRIES))
     approved, rejected, review = [], [], []
+    stopped_early = False
     try:
         for url in targets:
+            if run_deadline is not None:
+                left = run_deadline - _clock()
+                if left < MIN_START_SECONDS:
+                    stopped_early = True
+                    break
+                own_deadline = _clock() + CANDIDATE_BUDGET_SECONDS
+                fetcher.start(min(own_deadline, run_deadline))
+            # Saved before triage so a killed run can't make the next click
+            # redo this candidate forever (Issue #47). Existing rows (--url
+            # re-triage) keep their data until the new outcome replaces it.
+            _, placeholder = RosterCandidate.objects.get_or_create(
+                url=url, defaults={"status": RosterCandidate.Status.NEEDS_REVIEW,
+                                   "reason": UNFINISHED_REASON})
             o = triage_url(url, fetcher, cmd)
+            if run_deadline is not None and fetcher.tripped:
+                if own_deadline > run_deadline and (approved or rejected or review):
+                    # Cut by the run's budget, not its own cap: retry it first
+                    # (with a full cap) on the next click. The run's first
+                    # candidate is never deferred, so every click makes progress.
+                    if placeholder:
+                        RosterCandidate.objects.filter(url=url).delete()
+                    stopped_early = True
+                    emit(f"DEFERRED {url} — run budget of {budget_seconds}s reached")
+                    break
+                o = TriageOutcome(
+                    url=url, name=o.name, base_url=o.base_url, bucket="needs_review",
+                    platform=o.platform,
+                    reason=(f"triage stopped at the {CANDIDATE_BUDGET_SECONDS}s per-site time limit "
+                            f"(slow, unreachable or very large site). Approve re-checks it "
+                            f"without the limit; Reject drops it."))
             if o.bucket == "approved":
                 site = _onboard(o, cmd)
                 cand = _persist_candidate(o)
@@ -223,14 +315,17 @@ def sync_roster(limit=None, urls=None, stdout=None):
         fetcher.close()
 
     logged = log_rejections_to_github(rejected)
+    processed = len(approved) + len(rejected) + len(review)
     summary = {
-        "processed": len(targets), "total_new": total_new,
+        "processed": processed, "total_new": total_new,
         "approved": len(approved), "rejected": len(rejected),
         "needs_review": len(review), "github_logged": logged,
+        "stopped_early": stopped_early,
     }
     emit(f"SUMMARY processed={summary['processed']} total_new={summary['total_new']} "
          f"approved={summary['approved']} rejected={summary['rejected']} "
-         f"needs_review={summary['needs_review']} github_logged={summary['github_logged']}")
+         f"needs_review={summary['needs_review']} github_logged={summary['github_logged']} "
+         f"stopped_early={int(stopped_early)}")
     return summary
 
 
