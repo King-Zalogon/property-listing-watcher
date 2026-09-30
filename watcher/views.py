@@ -33,7 +33,7 @@ from .services.config_repair import apply_proposal, dismiss_proposal
 from .services.manual_run import is_running, run_now
 from .services.matching import SORTS, all_matches, area_comparison, changes_since, triage
 from .services.price_history import build_chart, price_points
-from .services.roster_triage import approve_candidate, reject_candidate
+from .services.roster_triage import reject_candidate
 
 # Two Matches loads closer together than this count as the same visit, so a
 # reload doesn't wipe the "since your last visit" summary.
@@ -335,7 +335,7 @@ def candidates_view(request):
         cand = get_object_or_404(RosterCandidate, pk=request.POST.get("candidate_id"))
         action = request.POST.get("action")
         if action == "approve":
-            ok, msg = approve_candidate(cand)
+            ok, msg = manual_sync.approve_now(cand.pk)
         elif action == "reject":
             ok, msg = reject_candidate(cand, reason=(request.POST.get("reason") or "").strip())
         else:
