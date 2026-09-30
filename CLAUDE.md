@@ -66,20 +66,32 @@ fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
 
 ## Working autonomously (the user reviews after the fact)
 
-The user wants continuous improvement without waiting on them; they review
-merged work and steer by interrupting. Loop:
+The user wants progress without waiting on them; they review merged work and
+steer by interrupting. Work is driven from the GitHub backlog. **Follow
+[`docs/GITHUB_WORK_MANAGEMENT_PROTOCOL.md`](docs/GITHUB_WORK_MANAGEMENT_PROTOCOL.md)**
+for task selection (priority labels, then bugs before enhancements, then
+unblocking, then oldest), claiming, the plan posted on the Issue, validation,
+merging and the final-report template. `AGENTS.md` only points here and there.
 
-1. Branch `claude/...` from the latest `main` (restart it after each merge).
-2. Build the change with tests; for UI, run the `ui-review` skill (both targets
-   when `web/` is touched).
-3. `scripts/check.sh` must pass locally (the emulator and Chromium are set up by
-   the session hook: `PW_CHROMIUM_EXECUTABLE`, `.tools/postgrest`).
-4. Push, open a PR (clear summary + test plan), subscribe, wait for CI.
-5. When CI is green and nothing is waiting on a review thread, **merge it yourself**
-   (merge commit), then continue with the next improvement.
-6. Keep PRs focused (one feature/fix each). Never touch the real Supabase project,
-   the user's `.env`, or live agency sites from a dev session; use the emulator
-   and fixtures.
+Rules that hold in every case:
+
+- One Issue-numbered branch per task, from the latest `origin/main`:
+  `<work-type>/<issue-number>-<short-kebab>` (`fix`, `feat`, `docs`, `refactor`,
+  `test`, `chore`). This replaces the old `claude/...` naming. Never work on `main`.
+- Build the change with tests; for UI, run the `ui-review` skill (both targets
+  when `web/` is touched).
+- The full `scripts/check.sh` must pass locally (the emulator and Chromium are set
+  up by the session hook: `PW_CHROMIUM_EXECUTABLE`, `.tools/postgrest`).
+- Open a PR (clear summary + test plan), subscribe, wait for CI. When CI is green
+  and nothing is waiting on a review thread, **merge it yourself** (merge commit).
+- Keep PRs focused (one feature/fix each). Never touch the real Supabase project,
+  the user's `.env`, the real `db.sqlite3`, or live agency sites from a dev
+  session; use the emulator and fixtures.
+
+**Cloud vs. Windows:** in a Claude Code cloud container the fresh clone *is* the
+canonical repository (don't look for a Windows path or conda env). The
+native-Windows rules (canonical path, no extra worktrees or clones) apply only on
+the user's machines.
 
 Things only the user can do (accounts, secrets, deploy settings) go in
 `docs/SETUP_CLOUD.md` as short checklists; don't block on them.
