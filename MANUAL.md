@@ -310,6 +310,17 @@ So scrapes run on their own a few times a day:
 5. **Conditions**: start only if a network connection is available.
 6. Click **Run** once to test, then check `run_watch.log`.
 
+**Only one crawl at a time.** Every crawl (scheduled `cycle`, **Run now**,
+**Check for new agencies**, **Approve**, or `run_watch` in a terminal) takes a
+lock file, `crawl.lock`, so the "≥5 s between requests across all sites" rule
+holds even across processes. In the app, a click while another crawl runs shows
+"A crawl is already in progress". A **scheduled** run that finds the lock taken
+*waits up to 15 minutes* for it, then *skips* the site requests and crawl for
+that cycle (logged in `run_watch.log`; the web-triage pull/push still run and the
+next interval catches up). A terminal run fails fast with exit code 75. If a
+crawl crashed and left `crawl.lock` behind, it is taken over automatically once
+its process is gone (or after 2 hours); you never need to delete it by hand.
+
 For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
 
 > **Limit to understand:** if the PC is off or the task never fires, *nothing

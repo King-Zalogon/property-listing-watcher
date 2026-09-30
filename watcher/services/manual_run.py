@@ -16,6 +16,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from ..models import WatchRun
+from . import crawl_lock
 from .run_log import finish_run, summarize
 
 TIMEOUT_SECONDS = 90
@@ -34,7 +35,7 @@ class RunResult:
 
 
 def is_running():
-    return _lock.locked()
+    return _lock.locked() or crawl_lock.is_held()
 
 
 def run_now(site_name=None):
@@ -45,6 +46,8 @@ def run_now(site_name=None):
     if not _lock.acquire(blocking=False):
         return RunResult(ok=False, message="A run is already in progress. Try again in a moment.")
     try:
+        if crawl_lock.is_held():  # another process (scheduled run, sync...) is crawling
+            return RunResult(ok=False, message=f"{crawl_lock.BUSY_MESSAGE}. Try again in a moment.")
         cmd = [sys.executable, str(settings.BASE_DIR / "manage.py"), "run_watch",
                "--trigger", WatchRun.Trigger.MANUAL]
         started = timezone.now()
@@ -67,6 +70,8 @@ def run_now(site_name=None):
                 message=f"Run timed out after {TIMEOUT_SECONDS}s and was stopped. "
                         f"Check the DB or run_watch.log directly.",
             )
+        if proc.returncode == crawl_lock.EXIT_BUSY:  # lost the race for the lock
+            return RunResult(ok=False, message=f"{crawl_lock.BUSY_MESSAGE}. Try again in a moment.")
         if proc.returncode != 0:
             tail = (proc.stderr or proc.stdout or "").strip()[-300:]
             return RunResult(ok=False, message=f"Run failed (exit {proc.returncode}): {tail or 'see server logs'}")
