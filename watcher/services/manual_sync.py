@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from django.conf import settings
 
-from . import roster_triage
+from . import crawl_lock, roster_triage
 
 TIMEOUT_SECONDS = 300
 DEFAULT_LIMIT = 12
@@ -53,7 +53,7 @@ class SyncResult:
 
 
 def is_running():
-    return _lock.locked()
+    return _lock.locked() or crawl_lock.is_held()
 
 
 def approve_now(candidate_id):
@@ -63,6 +63,8 @@ def approve_now(candidate_id):
     if not _lock.acquire(blocking=False):
         return False, "A sync or approval is already in progress. Try again in a moment."
     try:
+        if crawl_lock.is_held():  # another process (scheduled run, Run now...) is crawling
+            return False, f"{crawl_lock.BUSY_MESSAGE}. Try again in a moment."
         cmd = [sys.executable, str(settings.BASE_DIR / "manage.py"), "approve_candidate",
                str(int(candidate_id)), "--budget", str(APPROVE_BUDGET_SECONDS)]
         try:
@@ -85,6 +87,8 @@ def sync_now(limit=DEFAULT_LIMIT):
     if not _lock.acquire(blocking=False):
         return SyncResult(ok=False, message="A sync is already in progress. Try again in a moment.")
     try:
+        if crawl_lock.is_held():
+            return SyncResult(ok=False, message=f"{crawl_lock.BUSY_MESSAGE}. Try again in a moment.")
         cmd = [sys.executable, str(settings.BASE_DIR / "manage.py"),
                "sync_roster", "--limit", str(limit), "--budget", str(BUDGET_SECONDS)]
         try:
@@ -99,6 +103,8 @@ def sync_now(limit=DEFAULT_LIMIT):
                         f"Partial results (any processed before the timeout) are saved; "
                         f"click again to continue.",
             )
+        if proc.returncode == crawl_lock.EXIT_BUSY:  # lost the race for the lock
+            return SyncResult(ok=False, message=f"{crawl_lock.BUSY_MESSAGE}. Try again in a moment.")
         if proc.returncode != 0:
             tail = (proc.stderr or proc.stdout or "").strip()[-300:]
             return SyncResult(ok=False, message=f"Sync failed (exit {proc.returncode}): {tail or 'see server logs'}")

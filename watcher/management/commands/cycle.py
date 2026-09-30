@@ -22,6 +22,7 @@ from watcher.cloud.client import CloudClient, is_configured
 from watcher.cloud.site_requests import process_site_requests
 from watcher.cloud.sync import SyncReport, pull, push
 from watcher.models import WatchRun
+from watcher.services import crawl_lock
 
 
 class Command(BaseCommand):
@@ -43,15 +44,7 @@ class Command(BaseCommand):
         try:
             if cloud:
                 self._step("pull", failures, lambda: pull(client, SyncReport()).line())
-                if not opts["no_requests"]:
-                    report = self._step("sites", failures, lambda: process_site_requests(client))
-                    if report and report.processed and not opts["no_crawl"]:
-                        # Keep the >=5s politeness gap between the requests' last
-                        # fetch and the crawl's first (they use separate fetchers).
-                        time.sleep(settings.WATCHER["REQUEST_DELAY_SECONDS"])
-            if not opts["no_crawl"]:
-                self._step("crawl", failures, lambda: call_command(
-                    "run_watch", "--trigger", opts["trigger"], stdout=self.stdout, stderr=self.stderr))
+            self._crawl_steps(opts, cloud, client, failures)
             if cloud:
                 self._step("push", failures, lambda: push(client).line())
         finally:
@@ -60,6 +53,30 @@ class Command(BaseCommand):
         if failures:
             raise CommandError(f"cycle finished with failed step(s): {', '.join(failures)}")
         self.stdout.write(self.style.SUCCESS("cycle complete."))
+
+    def _crawl_steps(self, opts, cloud, client, failures):
+        """Site requests + crawl make live requests, so they run under the
+        cross-process crawl lock (Issue #58). If a manual crawl is still running
+        after the wait, skip them (the next scheduled cycle catches up); pull
+        and push touch only the cloud copy and always run."""
+        wants_requests = cloud and not opts["no_requests"]
+        if opts["no_crawl"] and not wants_requests:
+            return
+        try:
+            scheduled = opts["trigger"] == WatchRun.Trigger.SCHEDULED
+            with crawl_lock.hold("cycle", wait=crawl_lock.SCHEDULED_WAIT_SECONDS if scheduled else 0):
+                if wants_requests:
+                    report = self._step("sites", failures, lambda: process_site_requests(client))
+                    if report and report.processed and not opts["no_crawl"]:
+                        # Keep the >=5s politeness gap between the requests' last
+                        # fetch and the crawl's first (they use separate fetchers).
+                        time.sleep(settings.WATCHER["REQUEST_DELAY_SECONDS"])
+                if not opts["no_crawl"]:
+                    self._step("crawl", failures, lambda: call_command(
+                        "run_watch", "--trigger", opts["trigger"],
+                        stdout=self.stdout, stderr=self.stderr))
+        except crawl_lock.CrawlBusy as exc:
+            self.stdout.write(self.style.WARNING(f"{exc} Skipping site requests and crawl this cycle."))
 
     def _step(self, name, failures, fn):
         self.stdout.write(f"== {name}")
