@@ -30,7 +30,8 @@ fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
 - `watcher/fetch/`: robots-aware, rate-limited httpx client (`Fetcher`, `SiteClient`).
 - `watcher/platforms/`: one adapter per platform (`tokko`, `pixel`, `xintel`,
   `generic` config-driven), all yielding `ParsedListing`.
-- `watcher/services/`: `ingest` (crawl → Listing/Observation), `changes`
+- `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
+  crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
   (price change, delisting), `matching`, `dedup`, `alerts`, `health_alerts`,
   `manual_run`/`manual_sync` (in-app buttons), `roster_triage`.
 - `watcher/management/commands/`: CLI entry points (`run_watch` is the
@@ -50,7 +51,7 @@ fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
 
 - **Politeness guardrails**: robots.txt every run, ≥5s between requests *across
   all sites* (one shared `Fetcher` per run), honest User-Agent. Don't add
-  concurrency to crawling.
+  concurrency to crawling (enforced across processes by `services/crawl_lock.py`).
 - **Minimal data**: no descriptions, photos or agent contact data are stored.
 - **Human-in-the-loop**: duplicates, roster candidates and parse anomalies are
   flagged for review, never auto-resolved.

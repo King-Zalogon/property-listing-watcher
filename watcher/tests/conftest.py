@@ -69,3 +69,9 @@ def match_world(db):
         native_currency=Currency.USD, total_m2=Decimal("47"), surface_kind="total",
     )
     return listing
+
+
+@pytest.fixture(autouse=True)
+def _isolated_crawl_lock(tmp_path, monkeypatch):
+    """Never touch the real crawl.lock from tests (Issue #58)."""
+    monkeypatch.setenv("PW_CRAWL_LOCK", str(tmp_path / "crawl.lock"))
