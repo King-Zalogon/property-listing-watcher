@@ -231,7 +231,7 @@ def test_candidates_list_renders_pending(admin_client, db):
 def test_candidate_approve_action(admin_client, db, monkeypatch):
     from watcher import views
     c = RosterCandidate.objects.create(url="https://x.com", status="needs_review")
-    monkeypatch.setattr(views, "approve_candidate", lambda cand: (True, "onboarded"))
+    monkeypatch.setattr(views.manual_sync, "approve_now", lambda pk: (True, "onboarded"))
     r = admin_client.post("/candidates/", {"candidate_id": c.pk, "action": "approve"})
     assert r.status_code == 302 and r["Location"].endswith("/candidates/")
 
@@ -431,3 +431,106 @@ def test_manual_sync_passes_budget_and_banner_reports_the_stop(monkeypatch, sett
     assert "26 more not yet processed" in res.message
     # Older output without the field still parses.
     assert "Stopped" not in manual_sync._summarize(out.replace(" stopped_early=1", ""))
+
+
+# --- Issue #50: Approve is bounded and excluded from syncs -------------------
+
+def _run_result(stdout="", returncode=0, stderr=""):
+    return types.SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+def test_approve_now_runs_a_bounded_subprocess_and_parses_result(monkeypatch):
+    calls = []
+
+    def run(cmd, **k):
+        calls.append((cmd, k))
+        return _run_result("noise\nRESULT ok=1 Onboarded X (tokko, 5 listings) — enabled.\n")
+    monkeypatch.setattr(manual_sync.subprocess, "run", run)
+    ok, msg = manual_sync.approve_now(7)
+    assert ok and msg.startswith("Onboarded X")
+    cmd, kw = calls[0]
+    assert cmd[-4:] == ["approve_candidate", "7", "--budget", str(manual_sync.APPROVE_BUDGET_SECONDS)]
+    assert kw["timeout"] == manual_sync.APPROVE_TIMEOUT_SECONDS
+    assert manual_sync.APPROVE_BUDGET_SECONDS + 40 + 5 < manual_sync.APPROVE_TIMEOUT_SECONDS
+    assert not manual_sync.is_running()        # lock released
+
+
+def test_approve_now_failure_modes(monkeypatch):
+    monkeypatch.setattr(manual_sync.subprocess, "run",
+                        lambda cmd, **k: _run_result("RESULT ok=0 Not onboardable on re-check: x"))
+    assert manual_sync.approve_now(1) == (False, "Not onboardable on re-check: x")
+
+    monkeypatch.setattr(manual_sync.subprocess, "run",
+                        lambda cmd, **k: _run_result("", returncode=1, stderr="boom"))
+    ok, msg = manual_sync.approve_now(1)
+    assert not ok and "exit 1" in msg and "boom" in msg
+
+    def hang(cmd, **k):
+        raise manual_sync.subprocess.TimeoutExpired(cmd, k["timeout"])
+    monkeypatch.setattr(manual_sync.subprocess, "run", hang)
+    ok, msg = manual_sync.approve_now(1)
+    assert not ok and "timed out" in msg and "unchanged" in msg
+    assert not manual_sync.is_running()
+
+
+def test_approve_and_sync_exclude_each_other(monkeypatch):
+    monkeypatch.setattr(manual_sync.subprocess, "run",
+                        lambda *a, **k: pytest.fail("must not start a second crawl"))
+    manual_sync._lock.acquire()     # a sync (or another approve) is in flight
+    try:
+        ok, msg = manual_sync.approve_now(1)
+        assert not ok and "already in progress" in msg
+        assert "already in progress" in manual_sync.sync_now().message
+    finally:
+        manual_sync._lock.release()
+
+    seen = {}
+
+    def during_approve(cmd, **k):
+        seen["sync"] = manual_sync.sync_now()
+        seen["approve"] = manual_sync.approve_now(2)
+        return _run_result("RESULT ok=1 done")
+    monkeypatch.setattr(manual_sync.subprocess, "run", during_approve)
+    assert manual_sync.approve_now(1) == (True, "done")
+    assert not seen["sync"].ok and "already in progress" in seen["sync"].message
+    assert seen["approve"][0] is False and "already in progress" in seen["approve"][1]
+
+
+def test_approve_view_uses_the_bounded_path(admin_client, db, monkeypatch):
+    from watcher import views
+    c = RosterCandidate.objects.create(url="https://x.com", status="needs_review")
+    monkeypatch.setattr(roster_triage, "approve_candidate",
+                        lambda *a, **k: pytest.fail("must not crawl in the request thread"))
+    got = []
+    monkeypatch.setattr(views.manual_sync, "approve_now", lambda pk: got.append(pk) or (False, "busy"))
+    r = admin_client.post("/candidates/", {"candidate_id": c.pk, "action": "approve"})
+    assert r.status_code == 302 and got == [c.pk]
+
+
+def test_approve_budget_trip_leaves_candidate_untouched(db, slow_net, monkeypatch):
+    cand = RosterCandidate.objects.create(url="https://slow.com", status="needs_review", reason="orig")
+    monkeypatch.setattr(roster_triage, "triage_url", _fake_triage({"https://slow.com": 100}))
+    onboarded = []
+    monkeypatch.setattr(roster_triage, "_onboard", lambda *a: onboarded.append(a))
+
+    ok, msg = roster_triage.approve_candidate(cand, budget_seconds=60)
+
+    assert not ok and "took longer than 60s" in msg
+    cand.refresh_from_db()
+    assert cand.status == "needs_review" and cand.reason == "orig" and not onboarded
+    assert len(slow_net.inner.urls) == 6            # 10s each, refused before the network after 60s
+    assert slow_net.built == {"timeout": roster_triage.BUDGETED_REQUEST_TIMEOUT,
+                              "max_retries": roster_triage.BUDGETED_MAX_RETRIES}
+
+
+def test_approve_candidate_command_prints_result_line(db, monkeypatch):
+    import io
+
+    from django.core.management import call_command
+    c = RosterCandidate.objects.create(url="https://x.com", status="needs_review")
+    seen = {}
+    monkeypatch.setattr("watcher.management.commands.approve_candidate.approve_candidate",
+                        lambda cand, budget_seconds=None: seen.update(b=budget_seconds) or (True, "ok\nmulti line"))
+    out = io.StringIO()
+    call_command("approve_candidate", str(c.pk), "--budget", "99", stdout=out)
+    assert out.getvalue().strip() == "RESULT ok=1 ok multi line" and seen["b"] == 99
