@@ -7,6 +7,7 @@ from django.core.management.base import BaseCommand
 
 from watcher.fetch.fetcher import build_fetcher
 from watcher.models import Site, SiteHealth, WatchRun
+from watcher.services import crawl_lock
 from watcher.services.alerts import run_alerts
 from watcher.services.config_repair import needs_repair, propose_repair
 from watcher.services.currency import fetch_fx_rate
@@ -42,6 +43,20 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        # Cross-process politeness lock (Issue #58). Taken before start_run so a
+        # refused run leaves no dangling WatchRun. Scheduled runs wait for an
+        # in-flight manual crawl, then skip; interactive ones fail fast (exit 75).
+        scheduled = options["trigger"] == WatchRun.Trigger.SCHEDULED
+        try:
+            with crawl_lock.hold("run_watch", wait=crawl_lock.SCHEDULED_WAIT_SECONDS if scheduled else 0):
+                self._locked(options)
+        except crawl_lock.CrawlBusy as exc:
+            if scheduled:
+                self.stdout.write(self.style.WARNING(f"{exc} Skipping this scheduled crawl."))
+                return
+            crawl_lock.busy_exit(self, exc)
+
+    def _locked(self, options):
         # Every invocation is recorded (WatchRun + per-site SiteRun) so the UI
         # can show run history / "last checked" without parsing this output.
         run = start_run(trigger=options["trigger"], site_filter=options["site"])
