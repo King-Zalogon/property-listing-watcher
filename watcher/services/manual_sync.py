@@ -22,15 +22,22 @@ from dataclasses import dataclass
 
 from django.conf import settings
 
+from . import roster_triage
+
 TIMEOUT_SECONDS = 300
 DEFAULT_LIMIT = 12
 # Worst case within TIMEOUT_SECONDS: ~5s startup + BUDGET_SECONDS (roster fetch
 # included) + ~40s for a request in flight at the deadline + up to 60s for the
 # `gh` rejection log = ~285s.
 BUDGET_SECONDS = 180
+# Approve (Issue #50): the re-check gets a larger but still explicit budget
+# (a human asked for it). Worst case ~5s startup + 240s + ~40s in-flight request.
+APPROVE_BUDGET_SECONDS = roster_triage.APPROVE_BUDGET_SECONDS
+APPROVE_TIMEOUT_SECONDS = 300
 
 _lock = threading.Lock()
 
+_RESULT_RE = re.compile(r"^RESULT ok=(?P<ok>[01]) (?P<msg>.*)$", re.M)
 _SUMMARY_RE = re.compile(
     r"SUMMARY processed=(?P<processed>\d+) total_new=(?P<total_new>\d+) "
     r"approved=(?P<approved>\d+) rejected=(?P<rejected>\d+) "
@@ -47,6 +54,30 @@ class SyncResult:
 
 def is_running():
     return _lock.locked()
+
+
+def approve_now(candidate_id):
+    """Run `manage.py approve_candidate <id>` (Issue #50): time-boxed subprocess
+    under the same lock as sync_now, so Approve can't crawl alongside a sync or
+    another Approve. Returns (ok, message). Never raises."""
+    if not _lock.acquire(blocking=False):
+        return False, "A sync or approval is already in progress. Try again in a moment."
+    try:
+        cmd = [sys.executable, str(settings.BASE_DIR / "manage.py"), "approve_candidate",
+               str(int(candidate_id)), "--budget", str(APPROVE_BUDGET_SECONDS)]
+        try:
+            proc = subprocess.run(cmd, cwd=str(settings.BASE_DIR), capture_output=True,
+                                  text=True, timeout=APPROVE_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            return False, (f"Approval timed out after {APPROVE_TIMEOUT_SECONDS}s and was "
+                           f"stopped; the candidate is unchanged. Click Approve again to retry.")
+        m = _RESULT_RE.search(proc.stdout or "")
+        if m:
+            return m.group("ok") == "1", m.group("msg").strip()
+        tail = (proc.stderr or proc.stdout or "").strip()[-300:]
+        return False, f"Approval failed (exit {proc.returncode}): {tail or 'see server logs'}"
+    finally:
+        _lock.release()
 
 
 def sync_now(limit=DEFAULT_LIMIT):

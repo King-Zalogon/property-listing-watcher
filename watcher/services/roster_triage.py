@@ -47,6 +47,7 @@ CANDIDATE_BUDGET_SECONDS = 90
 MIN_START_SECONDS = 20      # don't start a candidate with less budget left than this
 BUDGETED_REQUEST_TIMEOUT = 15.0
 BUDGETED_MAX_RETRIES = 2
+APPROVE_BUDGET_SECONDS = 240   # in-app Approve re-check (Issue #50): longer than a sync cap, still bounded
 UNFINISHED_REASON = ("Triage started but did not finish (the sync was stopped). "
                      "Approve re-checks it; Reject drops it.")
 
@@ -297,7 +298,7 @@ def sync_roster(limit=None, urls=None, stdout=None, budget_seconds=None):
                     platform=o.platform,
                     reason=(f"triage stopped at the {CANDIDATE_BUDGET_SECONDS}s per-site time limit "
                             f"(slow, unreachable or very large site). Approve re-checks it "
-                            f"without the limit; Reject drops it."))
+                            f"with a longer limit; Reject drops it."))
             if o.bucket == "approved":
                 site = _onboard(o, cmd)
                 cand = _persist_candidate(o)
@@ -329,22 +330,35 @@ def sync_roster(limit=None, urls=None, stdout=None, budget_seconds=None):
     return summary
 
 
-def approve_candidate(candidate, cmd=None):
+def approve_candidate(candidate, cmd=None, budget_seconds=None):
     """Human approval of a needs-review candidate: fresh dry-run, then persist
     enabled if it still parses. Re-confirming with a fresh crawl (rather than
     trusting possibly-stale stored data) is the safer choice and reuses the
-    exact onboarding path. Returns (ok, message)."""
+    exact onboarding path. Returns (ok, message).
+
+    `budget_seconds` (Issue #50; the in-app button passes one) time-boxes the
+    re-check like a sync does. If it runs out the candidate is left untouched
+    in needs-review: a half-crawled result is never onboarded."""
     cmd = cmd or _make_cmd()
     if Site.objects.filter(base_url__in=_host_variants(candidate.url)).exists():
         candidate.status = RosterCandidate.Status.APPROVED
         candidate.decided_at = timezone.now()
         candidate.save(update_fields=["status", "decided_at"])
         return False, "A Site with this URL already exists; marked approved."
-    fetcher = build_fetcher()
+    if budget_seconds:
+        fetcher = _BudgetFetcher(build_fetcher(timeout=BUDGETED_REQUEST_TIMEOUT,
+                                               max_retries=BUDGETED_MAX_RETRIES))
+        fetcher.start(_clock() + budget_seconds)
+    else:
+        fetcher = build_fetcher()
     try:
         o = triage_url(candidate.url, fetcher, cmd)
+        tripped = getattr(fetcher, "tripped", False)
     finally:
         fetcher.close()
+    if tripped:
+        return False, (f"Re-check took longer than {budget_seconds}s and was stopped; "
+                       f"the candidate is unchanged. Click Approve again to retry.")
     # listing_count is set only when an adapter built AND crawled >=1 listing
     # (the approved or gate-failed-review buckets). Anything else (anomaly, 404,
     # unreachable, no-adapter) cannot be onboarded — keep it and say why.
