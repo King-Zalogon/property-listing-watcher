@@ -319,7 +319,8 @@ holds even across processes. In the app, a click while another crawl runs shows
 that cycle (logged in `run_watch.log`; the web-triage pull/push still run and the
 next interval catches up). A terminal run fails fast with exit code 75. If a
 crawl crashed and left `crawl.lock` behind, it is taken over automatically once
-its process is gone (or after 2 hours); you never need to delete it by hand.
+its process is gone (or its heartbeat has been silent for 10 minutes; a crawl that is
+still fetching is never taken over, however long it runs); you never need to delete it by hand.
 
 For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
 

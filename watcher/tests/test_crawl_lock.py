@@ -79,11 +79,76 @@ def test_stale_lock_dead_pid_is_taken_over(caplog):
     assert "stale crawl lock" in caplog.text
 
 
-def test_stale_lock_too_old_is_taken_over():
+def _age_heartbeat(seconds):
     import os
-    _write_lock(os.getpid(), started=time.time() - crawl_lock.MAX_AGE_SECONDS - 10)
-    with crawl_lock.hold("new"):
+    t = time.time() - seconds
+    os.utime(crawl_lock.lock_path(), (t, t))
+
+
+def test_live_holder_with_fresh_heartbeat_is_never_taken_over():
+    """Issue #61: `started` hours ago must not matter while the heartbeat is fresh."""
+    import os
+    _write_lock(os.getpid(), started=time.time() - 10 * 60 * 60)
+    with pytest.raises(crawl_lock.CrawlBusy):
+        with crawl_lock.hold("new"):
+            pass
+    assert crawl_lock.is_held()
+
+
+def test_live_holder_with_silent_heartbeat_is_taken_over_with_warning(caplog):
+    import os
+    _write_lock(os.getpid())
+    _age_heartbeat(crawl_lock.HEARTBEAT_STALE_SECONDS + 10)
+    assert not crawl_lock.is_held()
+    with caplog.at_level("WARNING"), crawl_lock.hold("new"):
         assert crawl_lock.current_holder()["label"] == "new"
+    assert "LIVE process" in caplog.text
+
+
+def test_heartbeat_keeps_a_long_crawl_alive():
+    with crawl_lock.hold("long"):
+        _age_heartbeat(crawl_lock.HEARTBEAT_STALE_SECONDS + 10)
+        assert not crawl_lock.is_held()  # would be taken over...
+        crawl_lock.heartbeat(force=True)  # ...but one beat revives it
+        assert crawl_lock.is_held()
+
+
+def test_heartbeat_is_throttled():
+    import os
+    with crawl_lock.hold("long"):
+        _age_heartbeat(100)
+        before = os.stat(crawl_lock.lock_path()).st_mtime
+        crawl_lock.heartbeat()  # inside the interval since acquire: no touch
+        assert os.stat(crawl_lock.lock_path()).st_mtime == before
+
+
+def test_heartbeat_ignores_lock_owned_by_another_pid():
+    import os
+    with crawl_lock.hold("mine"):
+        _write_lock(_dead_pid() + 1, label="taken over")
+        _age_heartbeat(100)
+        before = os.stat(crawl_lock.lock_path()).st_mtime
+        crawl_lock.heartbeat(force=True)
+        assert os.stat(crawl_lock.lock_path()).st_mtime == before
+        crawl_lock._local.depth = 1
+    # our release must also leave the other holder's lock alone
+    assert crawl_lock.lock_path().exists()
+
+
+def test_heartbeat_outside_a_hold_is_a_noop():
+    crawl_lock.heartbeat(force=True)
+    assert not crawl_lock.lock_path().exists()
+
+
+def test_fetcher_get_heartbeats():
+    import httpx
+
+    from watcher.fetch.fetcher import Fetcher
+    fetcher = Fetcher("test-agent", delay_seconds=0)
+    fetcher._client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    with patch.object(crawl_lock, "heartbeat") as beat:
+        fetcher.get("https://example.test/")
+    assert beat.call_count >= 1
 
 
 def test_live_recent_lock_is_respected():
