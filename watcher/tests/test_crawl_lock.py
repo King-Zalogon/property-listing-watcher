@@ -226,6 +226,71 @@ def test_sync_roster_refused_when_busy():
 
 
 @pytest.mark.django_db
+def test_add_site_refused_when_busy_without_fetching():
+    """Issue #60."""
+    _hold_elsewhere()
+    err = StringIO()
+    with patch("watcher.management.commands.add_site.build_fetcher") as build:
+        with pytest.raises(SystemExit) as e:
+            call_command("add_site", "https://busy.example", stderr=err)
+    assert e.value.code == crawl_lock.EXIT_BUSY
+    assert "CRAWL_BUSY" in err.getvalue()
+    build.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_add_site_holds_the_lock_while_fetching():
+    seen = []
+    with patch("watcher.management.commands.add_site.Command._onboard",
+               lambda self, base_url, options: seen.append(crawl_lock.is_held())):
+        call_command("add_site", "https://x.example")
+    assert seen == [True]
+    assert not crawl_lock.is_held()
+
+
+@pytest.mark.django_db
+def test_sync_agencies_refused_when_busy_without_dry_running():
+    """Issue #60."""
+    _hold_elsewhere()
+    err = StringIO()
+    mod = "watcher.management.commands.sync_agencies"
+    with patch(f"{mod}.fetch_public_list", return_value={"https://new.example"}), \
+            patch(f"{mod}.call_command") as inner:
+        with pytest.raises(SystemExit) as e:
+            call_command("sync_agencies", stderr=err)
+    assert e.value.code == crawl_lock.EXIT_BUSY
+    assert "CRAWL_BUSY" in err.getvalue()
+    inner.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_sync_agencies_holds_the_lock_across_nested_add_site():
+    seen = []
+
+    def nested(name, *a, **kw):
+        seen.append(crawl_lock.is_held())
+        with crawl_lock.hold("add_site"):  # what the real nested command does
+            pass
+        seen.append(crawl_lock.is_held())  # still held by sync_agencies
+
+    mod = "watcher.management.commands.sync_agencies"
+    with patch(f"{mod}.fetch_public_list", return_value={"https://new.example"}), \
+            patch(f"{mod}.call_command", nested):
+        call_command("sync_agencies", "--delay", "0", stdout=StringIO())
+    assert seen == [True, True]
+    assert not crawl_lock.is_held()
+
+
+@pytest.mark.django_db
+def test_sync_agencies_push_new_does_not_need_the_lock():
+    _hold_elsewhere()
+    mod = "watcher.management.commands.sync_agencies"
+    with patch(f"{mod}.fetch_public_list", return_value=set()), \
+            patch(f"{mod}.open_public_list_pr", return_value=None):
+        call_command("sync_agencies", "--push-new", stdout=StringIO())
+
+
+@pytest.mark.django_db
 def test_approve_candidate_busy_reports_result_line():
     cand = RosterCandidate.objects.create(url="https://x.example", status="needs_review")
     _hold_elsewhere()
