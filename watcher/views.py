@@ -13,7 +13,7 @@ from django.template.defaultfilters import floatformat
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 
 from .forms import SearchCriteriaForm
 from .models import (
@@ -31,7 +31,7 @@ from .models import (
 from .services import manual_sync, run_log
 from .services.config_repair import apply_proposal, dismiss_proposal
 from .services.manual_run import is_running, run_now
-from .services.matching import SORTS, all_matches, area_comparison, changes_since, triage
+from .services.matching import SORTS, all_matches, area_comparison, changes_since, effective_direction, triage
 from .services.price_history import build_chart, price_points
 from .services.roster_triage import reject_candidate
 
@@ -55,6 +55,32 @@ def _freshness_context():
     return {"freshness": run_log.freshness(), "stale_hours": dj_settings.WATCHER["STALE_HOURS"]}
 
 
+def _sort_headers(show, sort, direction, search, hide_seen, changed_only):
+    """Per sortable column: the header link and its state (Issue #45). A click keeps
+    every other filter; on the active column it flips the direction, elsewhere it
+    sorts by that column's default direction."""
+    base = {"show": show}
+    if search is not None:
+        base["search"] = search
+    if hide_seen:
+        base["hide_seen"] = "1"
+    if changed_only:
+        base["changed"] = "1"
+    headers = {}
+    for key, (label, _value, default) in SORTS.items():
+        active = key == sort
+        target = ("desc" if direction == "asc" else "asc") if active else default
+        headers[key] = {
+            "url": "?" + urlencode({**base, "sort": key, "dir": target}),
+            "active": active,
+            "direction": direction if active else None,
+            "aria_sort": ({"asc": "ascending", "desc": "descending"}[direction] if active else "none"),
+            "arrow": ("▲" if direction == "asc" else "▼") if active else "",
+            "title": f"Sort by {label}, {'ascending' if target == 'asc' else 'descending'}",
+        }
+    return headers
+
+
 @login_required
 def matches_view(request):
     show = request.GET.get("show", "open")
@@ -64,6 +90,10 @@ def matches_view(request):
     except ValueError:
         search = None
     sort = request.GET.get("sort", "cost_m2")
+    if sort not in SORTS:
+        sort = "cost_m2"
+    direction = request.GET.get("dir")
+    direction = direction if direction in ("asc", "desc") else None
     hide_seen = request.GET.get("hide_seen") == "1"
     everything = all_matches()
     since = _previous_visit(request)
@@ -73,8 +103,8 @@ def matches_view(request):
         everything_view = [m for m in everything if m.listing.id in new_ids | drop_ids]
     else:
         everything_view = everything
-    matches, dismissed_count = triage(everything_view, show=show, sort=sort, hide_seen=hide_seen,
-                                      search=search)
+    matches, dismissed_count = triage(everything_view, show=show, sort=sort, direction=direction,
+                                      hide_seen=hide_seen, search=search)
     paused_sites = list(SiteHealth.objects.filter(paused=True).select_related("site"))
     for h in paused_sites:
         h.proposal = h.site.config_proposals.filter(status=ConfigProposal.Status.PENDING).first()
@@ -85,7 +115,9 @@ def matches_view(request):
                           if not m.dismissed and (search is None or search in m.search_ids)),
         "paused_sites": paused_sites,
         "show": show, "sort": sort, "hide_seen": hide_seen,
-        "sorts": [(k, label) for k, (label, _) in SORTS.items()],
+        "sorts": [(k, label) for k, (label, *_) in SORTS.items()],
+        "sort_headers": _sort_headers(show, sort, effective_direction(sort, direction),
+                                      search, hide_seen, changed_only),
         "searches": searches, "search": search,
         "since": since, "new_since": len(new_ids), "drops_since": len(drop_ids),
         "changed_only": changed_only, "new_ids": new_ids, "drop_ids": drop_ids,

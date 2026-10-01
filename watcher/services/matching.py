@@ -11,7 +11,7 @@ from django.db.models import Prefetch
 from django.utils import timezone
 
 from ..models import Listing, ListingStatus, Observation, SearchCriteria
-from ..normalize import compute_cost_per_m2
+from ..normalize import _fold_accents, compute_cost_per_m2
 from .changes import detect_price_change
 
 
@@ -155,14 +155,44 @@ def _sort_by_cost_per_m2(matches):
     matches.sort(key=lambda m: (m.cost_per_m2 is None, m.cost_per_m2 or 0))
 
 
+def _text(value):
+    """Case- and accent-insensitive sort value for text columns ('' sorts as missing)."""
+    value = _fold_accents((value or "").strip()).lower()
+    return value or None
+
+
+# key -> (label, ascending value fn, default direction). Value fns return the natural
+# ascending value, or None when missing; ``sort_matches`` puts None last in BOTH
+# directions. Defaults keep the pre-#45 behaviour (cost/m² low first, newest first, ...).
 SORTS = {
-    # key -> (label, sort key). None values always sort last.
-    "cost_m2": ("Cost/m² (low first)", lambda m: (m.cost_per_m2 is None, m.cost_per_m2 or 0)),
-    "price": ("Price (low first)", lambda m: (m.usd_price is None, m.usd_price or 0)),
-    "newest": ("Newest first", lambda m: -m.first_seen.timestamp()),
-    "vs_area": ("Cheapest vs area", lambda m: (m.vs_area_pct is None, m.vs_area_pct or 0)),
-    "m2": ("m² (large first)", lambda m: (m.observation.match_m2 is None, -(m.observation.match_m2 or 0))),
+    "cost_m2": ("Cost/m²", lambda m: m.cost_per_m2, "asc"),
+    "price": ("Price", lambda m: m.usd_price, "asc"),
+    "newest": ("First seen", lambda m: m.first_seen.timestamp(), "desc"),
+    "vs_area": ("Cheapest vs area", lambda m: m.vs_area_pct, "asc"),
+    "m2": ("m²", lambda m: m.observation.match_m2, "desc"),
+    "rooms": ("Rooms", lambda m: m.observation.rooms, "asc"),
+    "neighborhood": ("Neighborhood", lambda m: _text(m.listing.neighborhood), "asc"),
+    "address": ("Address", lambda m: _text(m.listing.address_block), "asc"),
+    "site": ("Site", lambda m: _text(m.listing.site.name), "asc"),
 }
+
+
+def sort_matches(matches, sort="cost_m2", direction=None):
+    """Sort ``matches`` by a SORTS key (unknown -> cost/m²) in ``direction``
+    ('asc'/'desc'; anything else -> the key's default). Missing values go last
+    whichever the direction; ties keep their prior order."""
+    key = sort if sort in SORTS else "cost_m2"
+    _, value, default = SORTS[key]
+    descending = (direction if direction in ("asc", "desc") else default) == "desc"
+    keyed = [(value(m), m) for m in matches]
+    present = sorted((p for p in keyed if p[0] is not None), key=lambda p: p[0], reverse=descending)
+    return [m for _, m in present] + [m for v, m in keyed if v is None]
+
+
+def effective_direction(sort, direction=None):
+    """The direction ``sort_matches`` will use (for headers/aria-sort)."""
+    default = SORTS.get(sort, SORTS["cost_m2"])[2]
+    return direction if direction in ("asc", "desc") else default
 
 
 def changes_since(matches, since):
@@ -184,7 +214,7 @@ def changes_since(matches, since):
     return new, drops
 
 
-def triage(matches, *, show="open", sort="cost_m2", hide_seen=False, search=None):
+def triage(matches, *, show="open", sort="cost_m2", direction=None, hide_seen=False, search=None):
     """Filter/sort for the Matches page. ``show``: open (not dismissed),
     dismissed, or all; ``search``: only matches of that SearchCriteria id.
     Returns (visible, dismissed_count)."""
@@ -197,8 +227,7 @@ def triage(matches, *, show="open", sort="cost_m2", hide_seen=False, search=None
         matches = [m for m in matches if m.dismissed]
     if hide_seen:
         matches = [m for m in matches if not m.seen]
-    key = SORTS.get(sort, SORTS["cost_m2"])[1]
-    return sorted(matches, key=key), dismissed_count
+    return sort_matches(matches, sort, direction), dismissed_count
 
 
 AREA_MIN_SAMPLE = 5
