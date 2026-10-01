@@ -145,3 +145,35 @@ def test_cross_street_comma_clause_still_dropped():
 ])
 def test_exact_house_number(raw, expected):
     assert exact_house_number(raw) == expected
+
+
+# --- Issue #25: a date-with-year street name ----------------------------------
+
+@pytest.mark.parametrize("raw,key,exact", [
+    ("15 de Noviembre de 1889 2400", "15 de noviembre de 1889 2400", None),
+    ("15 de Noviembre de 1889 2345", "15 de noviembre de 1889 2300", 2345),
+    ("15 de Noviembre de 1889 1250", "15 de noviembre de 1889 1200", 1250),
+    ("11 de Septiembre de 1888 2219 4º A", "11 de septiembre de 1888 2200", 2219),
+    ("25 de Mayo de 1810 al 715", "25 de mayo de 1810 700", 715),
+    # No house number: the year stays in the (bare) street name, exact is None.
+    ("15 de Noviembre de 1889", "15 de noviembre de 1889", None),
+])
+def test_year_in_street_name_is_not_the_house_number(raw, key, exact):
+    assert address_block_key(raw) == key
+    assert exact_house_number(raw) == exact
+
+
+def test_year_street_blocks_do_not_collide():
+    assert address_block_key("15 de Noviembre de 1889 2345") != address_block_key(
+        "15 de Noviembre de 1889 1250")
+
+
+@pytest.mark.parametrize("raw,key,exact", [
+    ("Mendoza 5235", "mendoza 5200", 5235),
+    ("Monroe 1889", "monroe 1800", 1889),            # 4-digit house number, no month
+    ("Mayo 1889", "mayo 1800", 1889),                # a month word alone is not "<month> de"
+    ("25 de Mayo 1889", "25 de mayo 1800", 1889),    # no "de" before the number
+])
+def test_four_digit_house_numbers_still_count(raw, key, exact):
+    assert address_block_key(raw) == key
+    assert exact_house_number(raw) == exact
