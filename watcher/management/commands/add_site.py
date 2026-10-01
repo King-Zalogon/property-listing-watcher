@@ -23,6 +23,7 @@ from watcher.platforms.pixel import PixelAdapter
 from watcher.platforms.presets import preset_for
 from watcher.platforms.tokko import TokkoAdapter
 from watcher.platforms.xintel import XintelAdapter
+from watcher.services import crawl_lock
 
 _XINTEL_INM_RE = re.compile(r"""['"]inm['"]\s*:\s*['"]([A-Za-z0-9]+)['"]""")
 _XINTEL_APIKEY_RE = re.compile(r"""['"]apiK['"]\s*:\s*['"]([A-Za-z0-9]+)['"]""")
@@ -69,6 +70,13 @@ class Command(BaseCommand):
         if Site.objects.filter(base_url__in=_host_variants(base_url)).exists():
             raise CommandError(f"A site with base_url {base_url} already exists.")
 
+        try:
+            with crawl_lock.hold("add_site"):  # Issue #60: one crawl at a time
+                self._onboard(base_url, options)
+        except crawl_lock.CrawlBusy as exc:
+            crawl_lock.busy_exit(self, exc)
+
+    def _onboard(self, base_url, options):
         host = re.sub(r"^https?://(www\.)?", "", base_url).split("/")[0]
         name = options["name"] or host
 
