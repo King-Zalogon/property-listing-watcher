@@ -83,10 +83,12 @@ handling (assigned plus a recent claim comment, or an open PR or branch for it).
 
 Apply in sequence and record which rule decided:
 
-1. `priority:high`, then `priority:medium`, then `priority:low`, if priority labels exist.
-2. Otherwise, open bugs before enhancements. Prefer bugs that affect the user
-   directly or block other agents' work (e.g. environment or CI breakage).
-3. Within the same class, prefer Issues that unblock others, then the oldest.
+1. Highest priority label first: `priority:high`, then `priority:medium`, then
+   `priority:low`, then unlabelled.
+2. **Within the same priority level**, bugs before enhancements and docs. Among
+   bugs, those that block agents (environment or CI breakage) come before
+   user-facing ones, which come before the rest.
+3. Then Issues that unblock others, then the oldest.
 4. Skip Issues that are deferred, need the user's accounts or secrets, or need
    live-site access.
 
