@@ -152,13 +152,26 @@ def _tokens(text):
     return re.sub(r"[.,;:º°#]", " ", text).split()
 
 
+_MONTH_TOKENS = {
+    "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+    "septiembre", "setiembre", "octubre", "noviembre", "diciembre",
+}
+
+
+def _is_year_in_street_name(tokens, i):
+    """True when tokens[i] is the year of a date-named street: "<month> de <year>"
+    ("15 de Noviembre de 1889 2400", Issue #25). Deliberately that narrow: a bare
+    4-digit number is far more often a real house number ("Mendoza 5235")."""
+    return i >= 2 and tokens[i - 1] == "de" and tokens[i - 2] in _MONTH_TOKENS
+
+
 def _house_number_index(tokens):
     """Index of the house number: the first digit-run AFTER a real street-name
-    word, or None."""
+    word (skipping the year of a "<month> de <year>" street name), or None."""
     seen_name = False
     for i, t in enumerate(tokens):
         if t.isdigit():
-            if seen_name:
+            if seen_name and not _is_year_in_street_name(tokens, i):
                 return i
         elif _is_name_token(t):
             seen_name = True
