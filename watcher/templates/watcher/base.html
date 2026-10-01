@@ -150,6 +150,13 @@
     tbody tr.seen-row:hover td { opacity:.8; }
     tbody tr.seen-row:hover td:last-child { opacity:1; }
     td.num,th.num { text-align:right; font-variant-numeric:tabular-nums; }
+    /* Sortable headers (Issue #45): the sort icon is persistent only on the active
+       column; inactive columns reveal the affordance on hover/focus (Section 6.2). */
+    th a.sort-link { color:inherit; text-decoration:none; display:inline-block; }
+    th a.sort-link:hover, th a.sort-link:focus-visible { text-decoration:underline; }
+    th a.sort-link .sort-ind { margin-left:var(--space-1); opacity:0; font-size:.8em; }
+    th a.sort-link.on .sort-ind, th a.sort-link:hover .sort-ind, th a.sort-link:focus-visible .sort-ind { opacity:1; }
+    th a.sort-link:not(.on):hover .sort-ind, th a.sort-link:not(.on):focus-visible .sort-ind { opacity:.55; }
     .nowrap { white-space:nowrap; }
     /* Key/value tables (Settings): no min-width, long values wrap instead of
        pushing the page sideways on phones. */
