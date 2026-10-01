@@ -230,6 +230,18 @@ def triage(matches, *, show="open", sort="cost_m2", direction=None, hide_seen=Fa
     return sort_matches(matches, sort, direction), dismissed_count
 
 
+def hidden_seen_count(matches, show="open", search=None):
+    """How many seen rows "Hide seen" removes from the current view (Issue #46), so the
+    toggle's count equals what a click hides. Same scope rules as ``triage``."""
+    if search is not None:
+        matches = [m for m in matches if search in m.search_ids]
+    if show == "open":
+        matches = [m for m in matches if not m.dismissed]
+    elif show == "dismissed":
+        matches = [m for m in matches if m.dismissed]
+    return sum(1 for m in matches if m.seen)
+
+
 AREA_MIN_SAMPLE = 5
 
 

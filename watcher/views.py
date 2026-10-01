@@ -31,7 +31,15 @@ from .models import (
 from .services import manual_sync, run_log
 from .services.config_repair import apply_proposal, dismiss_proposal
 from .services.manual_run import is_running, run_now
-from .services.matching import SORTS, all_matches, area_comparison, changes_since, effective_direction, triage
+from .services.matching import (
+    SORTS,
+    all_matches,
+    area_comparison,
+    changes_since,
+    effective_direction,
+    hidden_seen_count,
+    triage,
+)
 from .services.price_history import build_chart, price_points
 from .services.roster_triage import reject_candidate
 
@@ -94,7 +102,12 @@ def matches_view(request):
         sort = "cost_m2"
     direction = request.GET.get("dir")
     direction = direction if direction in ("asc", "desc") else None
-    hide_seen = request.GET.get("hide_seen") == "1"
+    # "Hide seen" is remembered per browser session (Issue #46): an explicit 0/1 in the URL
+    # sets it, an absent param falls back to the last choice (default off).
+    raw_hide = request.GET.get("hide_seen")
+    if raw_hide in ("0", "1"):
+        request.session["matches_hide_seen"] = raw_hide == "1"
+    hide_seen = bool(request.session.get("matches_hide_seen", False))
     everything = all_matches()
     since = _previous_visit(request)
     new_ids, drop_ids = changes_since(everything, since)
@@ -115,6 +128,8 @@ def matches_view(request):
                           if not m.dismissed and (search is None or search in m.search_ids)),
         "paused_sites": paused_sites,
         "show": show, "sort": sort, "hide_seen": hide_seen,
+        "dir_param": direction,
+        "seen_count": hidden_seen_count(everything_view, show, search),
         "sorts": [(k, label) for k, (label, *_) in SORTS.items()],
         "sort_headers": _sort_headers(show, sort, effective_direction(sort, direction),
                                       search, hide_seen, changed_only),

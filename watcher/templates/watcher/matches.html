@@ -50,7 +50,12 @@
         <a href="?show=open&amp;sort={{ sort }}{% if hide_seen %}&amp;hide_seen=1{% endif %}{% if search %}&amp;search={{ search }}{% endif %}" class="{% if show == 'open' %}on{% endif %}" {% if show == 'open' %}aria-current="true"{% endif %}>Open ({{ open_count }})</a>
         <a href="?show=dismissed&amp;sort={{ sort }}{% if hide_seen %}&amp;hide_seen=1{% endif %}{% if search %}&amp;search={{ search }}{% endif %}" class="{% if show == 'dismissed' %}on{% endif %}" {% if show == 'dismissed' %}aria-current="true"{% endif %}>Dismissed ({{ dismissed_count }})</a>
       </div>
+      <div class="segmented" role="group" aria-label="Seen listings">
+        <button type="submit" name="hide_seen" value="{% if hide_seen %}0{% else %}1{% endif %}" class="{% if hide_seen %}on{% endif %}" aria-pressed="{% if hide_seen %}true{% else %}false{% endif %}" title="{% if hide_seen %}Showing only unseen listings. Click to show seen ones again.{% else %}Hide the listings you have marked as seen.{% endif %}">Hide seen ({{ seen_count }})</button>
+      </div>
       <input type="hidden" name="show" value="{{ show }}">
+      {% if dir_param %}<input type="hidden" name="dir" value="{{ dir_param }}" id="sort-dir-field">{% endif %}
+      {% if changed_only %}<input type="hidden" name="changed" value="1">{% endif %}
       {% if searches|length > 1 %}
         <label class="inline-field">Search
           <select name="search" onchange="this.form.submit()">
@@ -60,11 +65,10 @@
         </label>
       {% endif %}
       <label class="inline-field">Sort
-        <select name="sort" onchange="this.form.submit()">
+        <select name="sort" onchange="var d=document.getElementById('sort-dir-field'); if (d) d.remove(); this.form.submit()">
           {% for key, label in sorts %}<option value="{{ key }}" {% if key == sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </label>
-      <label class="inline-field"><input type="checkbox" name="hide_seen" value="1" onchange="this.form.submit()" {% if hide_seen %}checked{% endif %}> Hide seen</label>
       <noscript><button class="btn" type="submit">Apply</button></noscript>
     </form>
   {% endif %}
@@ -154,7 +158,7 @@
     </div>
   {% elif total %}
     <p class="empty">No listings in this view.
-      {% if show == 'dismissed' %}Nothing is dismissed.{% elif hide_seen %}Everything open is marked seen — <a href="?show={{ show }}&amp;sort={{ sort }}">show seen listings</a>.{% else %}Every match is dismissed — see <a href="?show=dismissed">Dismissed</a>.{% endif %}
+      {% if show == 'dismissed' %}Nothing is dismissed.{% elif hide_seen %}Everything open is marked seen — <a href="?show={{ show }}&amp;sort={{ sort }}&amp;hide_seen=0">show seen listings</a>.{% else %}Every match is dismissed — see <a href="?show=dismissed">Dismissed</a>.{% endif %}
     </p>
   {% else %}
     <p class="empty">
