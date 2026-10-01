@@ -150,13 +150,30 @@ async function freshnessLine() {
 
 // ---- matches ----------------------------------------------------------------------
 
+// key -> [label, ascending value fn (null = missing), default direction]. Mirrors
+// watcher/services/matching.py SORTS; missing values sort last in both directions.
+const sortText = (v) => ((v || "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() || null);
+const sortNum = (v) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
 const SORTS = {
-  cost_m2: ["Cost/m² (low first)", (m) => m.cost_per_m2 ?? Infinity],
-  price: ["Price (low first)", (m) => m.usd_price ?? Infinity],
-  newest: ["Newest first", (m) => -new Date(m.first_seen || 0).getTime()],
-  vs_area: ["Cheapest vs area", (m) => m.vs_area_pct ?? Infinity],
-  m2: ["m² (large first)", (m) => -(m.m2 ?? -Infinity)],
+  cost_m2: ["Cost/m²", (m) => sortNum(m.cost_per_m2), "asc"],
+  price: ["Price", (m) => sortNum(m.usd_price), "asc"],
+  newest: ["First seen", (m) => (m.first_seen ? new Date(m.first_seen).getTime() : null), "desc"],
+  vs_area: ["Cheapest vs area", (m) => sortNum(m.vs_area_pct), "asc"],
+  m2: ["m²", (m) => sortNum(m.m2), "desc"],
+  rooms: ["Rooms", (m) => sortNum(m.rooms), "asc"],
+  neighborhood: ["Neighborhood", (m) => sortText(m.neighborhood), "asc"],
+  address: ["Address", (m) => sortText(m.address_block), "asc"],
+  site: ["Site", (m) => sortText(m.site && m.site.name), "asc"],
 };
+
+function sortRows(rows, sort, dir) {
+  const [, value] = SORTS[sort];
+  const sign = dir === "desc" ? -1 : 1;
+  const keyed = rows.map((r) => [value(r), r]);
+  const present = keyed.filter(([v]) => v !== null)
+    .sort(([a], [b]) => sign * (typeof a === "string" ? a.localeCompare(b) : a - b));
+  return [...present, ...keyed.filter(([v]) => v === null)].map(([, r]) => r);
+}
 
 async function renderMatches(params) {
   const [rows, fresh] = await Promise.all([api.matches(), freshnessLine()]);
@@ -170,8 +187,8 @@ async function renderMatches(params) {
   const dismissed = scoped.filter((r) => triageOf(r).dismissed_at);
   let visible = show === "dismissed" ? dismissed : scoped.filter((r) => !triageOf(r).dismissed_at);
   if (hideSeen) visible = visible.filter((r) => !triageOf(r).seen);
-  const key = SORTS[sort][1];
-  visible.sort((a, b) => key(a) - key(b));
+  const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : SORTS[sort][2];
+  visible = sortRows(visible, sort, dir);
 
   const update = (k, v) => {
     const p = new URLSearchParams(params);
@@ -181,8 +198,18 @@ async function renderMatches(params) {
   };
   const seg = (value, label) => el("button", { type: "button", class: show === value ? "on" : "",
     "aria-pressed": String(show === value), onclick: () => update("show", value === "open" ? null : value) }, label);
-  const sortSelect = el("select", { onchange: (e) => update("sort", e.target.value === "cost_m2" ? null : e.target.value),
+  const setSort = (k) => {  // choosing a key resets to that key's default direction
+    const p = new URLSearchParams(params);
+    p.delete("dir");
+    if (k === "cost_m2") p.delete("sort"); else p.set("sort", k);
+    setParams(p);
+  };
+  const sortSelect = el("select", { onchange: (e) => setSort(e.target.value),
     "aria-label": "Sort" }, Object.entries(SORTS).map(([k, [label]]) => el("option", { value: k, selected: k === sort }, label)));
+  const dirButton = el("button", { type: "button", class: "btn sort-dir", "data-dir": dir,
+    "aria-label": `Sort direction: ${dir === "asc" ? "ascending" : "descending"}. Activate to reverse.`,
+    title: dir === "asc" ? "Ascending (click to reverse)" : "Descending (click to reverse)",
+    onclick: () => update("dir", dir === "asc" ? "desc" : "asc") }, dir === "asc" ? "▲" : "▼");
   const filters = el("div", { class: "filter-bar" },
     el("div", { class: "segmented", role: "group", "aria-label": "Show" },
       seg("open", `Open (${scoped.length - dismissed.length})`), seg("dismissed", `Dismissed (${dismissed.length})`)),
@@ -190,7 +217,7 @@ async function renderMatches(params) {
       el("select", { onchange: (e) => update("search", e.target.value) },
         el("option", { value: "" }, "All searches"),
         searches.map((s) => el("option", { value: s, selected: s === search }, s)))) : null,
-    el("label", { class: "inline-field" }, "Sort", sortSelect),
+    el("label", { class: "inline-field" }, "Sort", sortSelect), dirButton,
     el("label", { class: "inline-field" },
       el("input", { type: "checkbox", checked: hideSeen, onchange: (e) => update("hide_seen", e.target.checked ? "1" : null) }),
       "Hide seen"));
@@ -243,7 +270,7 @@ function matchCard(m, showSearches) {
   add(card,
     el("div", { class: "match-badges" }, badges(m)),
     el("div", { class: "match-price" }, money("USD", m.usd_price),
-      m.cost_per_m2 ? el("span", { class: "kind" }, `USD ${num(m.cost_per_m2)}/m²`) : null),
+      m.cost_per_m2 ? el("span", { class: "kind" }, `USD ${sortNum(m.cost_per_m2)}/m²`) : null),
     vsArea(m),
     el("div", { class: "match-title" },
       el("a", { href: `#/listing/${m.id}` }, `${m.property_type || "Listing"} · ${m.address_block || "(no address)"}`)),
@@ -305,8 +332,8 @@ async function renderListing(id) {
       el("label", { class: "seen-toggle", for: "seen" }, seen, "Seen"), dismissBtn),
     el("div", { class: "stat-row" },
       stat("Current price", money(m.native_currency, m.native_price),
-        m.converted ? `≈ USD ${num(m.usd_price)} (converted, approx.)` : null),
-      stat("Cost per m²", m.cost_per_m2 ? `USD ${num(m.cost_per_m2)}` : "—",
+        m.converted ? `≈ USD ${sortNum(m.usd_price)} (converted, approx.)` : null),
+      stat("Cost per m²", m.cost_per_m2 ? `USD ${sortNum(m.cost_per_m2)}` : "—",
         m.m2 ? `${dec(m.m2)} m² ${m.surface_kind}${m.rooms ? ` · ${m.rooms} rooms` : ""}` : null, vsArea(m)),
       stat("Change since first seen", totalPct === null ? "—" : pct(totalPct),
         `${Math.max(0, pts.length - 1)} price change(s)`),
