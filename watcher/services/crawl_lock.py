@@ -12,8 +12,11 @@ standard library and POSIX/Windows-neutral calls are used (no `fcntl`/`msvcrt`):
 on Windows, PID liveness comes from `OpenProcess`/`GetExitCodeProcess` via
 ctypes, because `os.kill(pid, 0)` there would terminate the process.
 
-A lock is *stale* when its PID is dead or it is older than MAX_AGE_SECONDS
-(PID reuse / a hung process); it is then taken over and a warning is logged.
+A lock is *stale* when its PID is dead, or when its heartbeat has been silent for
+HEARTBEAT_STALE_SECONDS (PID reuse / a wedged process); it is then taken over and a
+warning is logged. The heartbeat is the lock file's mtime, touched by `heartbeat()`
+from the shared Fetcher on every request, so a live crawl that is still making
+requests is never taken over however long it runs (Issue #61).
 The takeover (unlink + re-create) has a tiny race if two processes recover the
 same stale lock at the same instant; the window is microseconds and needs a
 crashed holder, so it is accepted.
@@ -33,9 +36,12 @@ from django.conf import settings
 
 log = logging.getLogger(__name__)
 
-# No crawl legitimately runs this long (Run now is capped at 90s, sync at 300s,
-# a full run_watch at well under an hour); older than this means a wedged holder.
-MAX_AGE_SECONDS = 2 * 60 * 60
+# A live holder refreshes the lock (via Fetcher requests) at least every
+# HEARTBEAT_INTERVAL_SECONDS; no refresh for HEARTBEAT_STALE_SECONDS means it is wedged.
+# A single request attempt is bounded by the fetch timeout (~30s), so 10 minutes of
+# silence is far beyond any healthy gap.
+HEARTBEAT_INTERVAL_SECONDS = 30
+HEARTBEAT_STALE_SECONDS = 10 * 60
 # Scheduled runs wait this long for an in-flight manual crawl before skipping.
 SCHEDULED_WAIT_SECONDS = 15 * 60
 POLL_SECONDS = 5
@@ -104,19 +110,22 @@ def _is_stale(info):
         # Unreadable/half-written: give a fresh writer a moment, then treat as stale
         # only by age (handled by the caller via mtime).
         return None
-    if not _pid_alive(info.get("pid")):
-        return True
-    return time.time() - float(info.get("started") or 0) > MAX_AGE_SECONDS
+    return not _pid_alive(info.get("pid"))
+
+
+def _silent_for(path):
+    """Seconds since the lock file was last written or heart-beaten (inf if gone)."""
+    try:
+        return time.time() - path.stat().st_mtime
+    except OSError:
+        return float("inf")
 
 
 def _stale(path, info):
     verdict = _is_stale(info)
     if verdict is None:  # no parseable content: fall back to the file's age
-        try:
-            return time.time() - path.stat().st_mtime > 30
-        except OSError:
-            return True
-    return verdict
+        return _silent_for(path) > 30
+    return verdict or _silent_for(path) > HEARTBEAT_STALE_SECONDS
 
 
 def _try_create(path, label):
@@ -135,13 +144,34 @@ def _acquire_once(path, label):
     info = _read(path)
     if not _stale(path, info):
         raise CrawlBusy(info)
-    log.warning("Taking over stale crawl lock %s (holder %s)", path, info)
+    if isinstance(info, dict) and _pid_alive(info.get("pid")):
+        log.warning(
+            "Taking over crawl lock %s from a LIVE process (holder %s): no heartbeat for %.0fs. "
+            "Two crawls may overlap if it is still fetching.", path, info, _silent_for(path))
+    else:
+        log.warning("Taking over stale crawl lock %s (holder %s)", path, info)
     with contextlib.suppress(FileNotFoundError):
         path.unlink()
     try:
         _try_create(path, label)
     except FileExistsError:  # someone else recovered it first
         raise CrawlBusy(_read(path)) from None
+
+
+def heartbeat(force=False):
+    """Refresh the lock this thread holds (no-op otherwise). Throttled to one touch
+    per HEARTBEAT_INTERVAL_SECONDS; never refreshes a lock owned by another PID."""
+    if getattr(_local, "depth", 0) <= 0:
+        return
+    now = time.monotonic()
+    if not force and now - getattr(_local, "last_beat", 0.0) < HEARTBEAT_INTERVAL_SECONDS:
+        return
+    _local.last_beat = now
+    path = lock_path()
+    info = _read(path)
+    if isinstance(info, dict) and info.get("pid") == os.getpid():
+        with contextlib.suppress(OSError):
+            os.utime(path)
 
 
 def current_holder():
@@ -179,12 +209,13 @@ def hold(label, wait=0, poll=POLL_SECONDS):
                 raise
             time.sleep(min(poll, max(0.0, deadline - time.monotonic())))
     _local.depth = 1
+    heartbeat(force=True)
     try:
         yield
     finally:
         _local.depth = 0
         info = _read(path)
-        # Only remove our own lock (it may have been taken over if we overran MAX_AGE).
+        # Only remove our own lock (it may have been taken over if our heartbeat went silent).
         if isinstance(info, dict) and info.get("pid") == os.getpid():
             with contextlib.suppress(OSError):
                 path.unlink()
