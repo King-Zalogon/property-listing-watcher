@@ -65,7 +65,7 @@ def test_matches_after_sign_in(page):
     page.wait_for_selector("article.match")
     assert page.locator("h1").inner_text() == "Matches"
     assert page.locator("article.match").count() == 7            # 8 matches, 1 dismissed
-    assert "Dismissed (1)" in page.locator(".segmented").inner_text()
+    assert "Dismissed (1)" in page.locator(".segmented[aria-label=Show]").inner_text()
     assert "Last synced from the laptop" in page.content()
     assert "null" not in page.locator("main").inner_text()
 
@@ -73,6 +73,20 @@ def test_matches_after_sign_in(page):
 def _addresses(page):
     return page.locator("article.match h2 a, article.match a[href^='#/listing/']").evaluate_all(
         "els => els.map(e => e.textContent)")
+
+
+def _address_keys(page):
+    return [a.split(" · ", 1)[-1].lower() for a in _addresses(page)]
+
+
+def _wait_for_order(page, descending):
+    """The grid re-renders asynchronously after the hash changes: poll until sorted."""
+    for _ in range(50):
+        keys = _address_keys(page)
+        if len(keys) == 7 and keys == sorted(keys, reverse=descending):
+            return keys
+        page.wait_for_timeout(100)
+    raise AssertionError(f"cards never reached {'descending' if descending else 'ascending'} order: {keys}")
 
 
 def test_sort_by_key_and_direction_toggle(page):
@@ -84,17 +98,42 @@ def test_sort_by_key_and_direction_toggle(page):
         assert label in options
     page.select_option("select[aria-label=Sort]", "address")
     page.wait_for_function("location.hash.includes('sort=address')")
-    ascending = _addresses(page)
-    assert len(ascending) == 7
-    addr = [a.split(" · ", 1)[-1].lower() for a in ascending]
-    assert addr == sorted(addr)
+    ascending = _wait_for_order(page, descending=False)
     page.locator("button.sort-dir").click()
     page.wait_for_function("location.hash.includes('dir=desc')")
-    assert page.locator("button.sort-dir").get_attribute("data-dir") == "desc"
-    assert _addresses(page) == ascending[::-1]
+    expect(page.locator("button.sort-dir")).to_have_attribute("data-dir", "desc")   # waits for the re-render
+    assert _wait_for_order(page, descending=True) == ascending[::-1]
     # Choosing another key resets the direction to that key's default.
     page.select_option("select[aria-label=Sort]", "price")
     page.wait_for_function("!location.hash.includes('dir=')")
+
+
+def test_hide_seen_toggle_counts_and_is_remembered(page):
+    """Issue #46: one-click toggle with a count, kept in the hash and in localStorage."""
+    import re
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    btn = page.locator("#hide-seen")
+    already = page.locator("article.match.seen").count()
+    page.locator("article.match input[type=checkbox]:not(:checked)").first.check()
+    expect(btn).to_contain_text(f"({already + 1})")     # the count follows the new seen row
+    expect(btn).to_have_attribute("aria-pressed", "false")
+    hidden = int(re.search(r"\((\d+)\)", btn.inner_text())[1])
+    total = page.locator("article.match").count()
+    assert hidden >= 1
+    btn.click()
+    expect(btn).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("article.match")).to_have_count(total - hidden)
+    assert f"({hidden})" in btn.inner_text()          # the count is what a click removes, not 0
+    assert "hide_seen=1" in page.evaluate("location.hash")
+    # A hash without the param falls back to the remembered choice.
+    page.evaluate("location.hash = '#/'")
+    expect(page.locator("#hide-seen")).to_have_attribute("aria-pressed", "true")
+    page.locator("#hide-seen").click()
+    expect(page.locator("#hide-seen")).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("article.match")).to_have_count(total)
+    page.evaluate("location.hash = '#/'")
+    expect(page.locator("#hide-seen")).to_have_attribute("aria-pressed", "false")
 
 
 def test_mark_seen_persists_in_cloud(page, cloud):

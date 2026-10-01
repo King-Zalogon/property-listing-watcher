@@ -182,9 +182,10 @@
     .filter-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3) var(--space-6);margin:var(--space-3) 0;}
     .segmented{display:inline-flex;border:1px solid var(--border-strong);border-radius:var(--radius);overflow:hidden;}
     .segmented a{padding:var(--space-2) var(--space-3);color:var(--text-1);min-height:36px;display:inline-flex;align-items:center;}
+    .segmented button{background:none;border:none;color:var(--text-1);padding:var(--space-2) var(--space-3);min-height:36px;cursor:pointer;font:inherit;}
     .segmented a + a{border-left:1px solid var(--border-strong);}
-    .segmented a.on{background:var(--accent-bg);color:var(--accent-ink);font-weight:600;}
-    .segmented a:hover{text-decoration:none;background:var(--bg-2);}
+    .segmented a.on, .segmented button.on{background:var(--accent-bg);color:var(--accent-ink);font-weight:600;}
+    .segmented a:hover, .segmented button:hover{text-decoration:none;background:var(--bg-2);}
     .inline-field{display:inline-flex;align-items:center;gap:var(--space-2);font-size:.9rem;color:var(--text-1);min-height:36px;}
     .inline-field select{width:auto;min-height:36px;}
     .icon-btn{background:none;border:1px solid transparent;border-radius:var(--radius);color:var(--text-1);cursor:pointer;
