@@ -175,17 +175,28 @@ function sortRows(rows, sort, dir) {
   return [...present, ...keyed.filter(([v]) => v === null)].map(([, r]) => r);
 }
 
+const HIDE_SEEN_KEY = "pw.hideSeen";
+function loadHideSeen() {
+  try { return localStorage.getItem(HIDE_SEEN_KEY) === "1"; } catch { return false; }
+}
+function saveHideSeen(on) {
+  try { localStorage.setItem(HIDE_SEEN_KEY, on ? "1" : "0"); } catch { /* storage blocked: stay per-URL */ }
+}
+
 async function renderMatches(params) {
   const [rows, fresh] = await Promise.all([api.matches(), freshnessLine()]);
   const show = params.get("show") || "open";
   const sort = SORTS[params.get("sort")] ? params.get("sort") : "cost_m2";
-  const hideSeen = params.get("hide_seen") === "1";
+  // "Hide seen" is remembered per browser (Issue #46): an explicit 0/1 in the hash wins,
+  // otherwise the last choice from localStorage (default off).
+  const hideSeen = params.has("hide_seen") ? params.get("hide_seen") === "1" : loadHideSeen();
   const search = params.get("search") || "";
   const searches = [...new Set(rows.flatMap((r) => r.searches || []))].sort();
 
   const scoped = rows.filter((r) => !search || (r.searches || []).includes(search));
   const dismissed = scoped.filter((r) => triageOf(r).dismissed_at);
   let visible = show === "dismissed" ? dismissed : scoped.filter((r) => !triageOf(r).dismissed_at);
+  const seenCount = visible.filter((r) => triageOf(r).seen).length;  // what the toggle would hide
   if (hideSeen) visible = visible.filter((r) => !triageOf(r).seen);
   const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : SORTS[sort][2];
   visible = sortRows(visible, sort, dir);
@@ -210,6 +221,14 @@ async function renderMatches(params) {
     "aria-label": `Sort direction: ${dir === "asc" ? "ascending" : "descending"}. Activate to reverse.`,
     title: dir === "asc" ? "Ascending (click to reverse)" : "Descending (click to reverse)",
     onclick: () => update("dir", dir === "asc" ? "desc" : "asc") }, dir === "asc" ? "▲" : "▼");
+  let seenN = seenCount;  // ticking a card's box updates the count in place (no re-render)
+  const hideSeenBtn = el("button", { type: "button", id: "hide-seen", class: hideSeen ? "on" : "",
+    "aria-pressed": String(hideSeen),
+    title: hideSeen ? "Showing only unseen listings. Click to show seen ones again."
+      : "Hide the listings you have marked as seen.",
+    onclick: () => { saveHideSeen(!hideSeen); update("hide_seen", hideSeen ? "0" : "1"); } },
+  `Hide seen (${seenN})`);
+  const onSeenChange = (delta) => { seenN += delta; hideSeenBtn.textContent = `Hide seen (${seenN})`; };
   const filters = el("div", { class: "filter-bar" },
     el("div", { class: "segmented", role: "group", "aria-label": "Show" },
       seg("open", `Open (${scoped.length - dismissed.length})`), seg("dismissed", `Dismissed (${dismissed.length})`)),
@@ -218,12 +237,10 @@ async function renderMatches(params) {
         el("option", { value: "" }, "All searches"),
         searches.map((s) => el("option", { value: s, selected: s === search }, s)))) : null,
     el("label", { class: "inline-field" }, "Sort", sortSelect), dirButton,
-    el("label", { class: "inline-field" },
-      el("input", { type: "checkbox", checked: hideSeen, onchange: (e) => update("hide_seen", e.target.checked ? "1" : null) }),
-      "Hide seen"));
+    el("div", { class: "segmented", role: "group", "aria-label": "Seen listings" }, hideSeenBtn));
 
   const list = visible.length
-    ? el("div", { class: "matches" }, visible.map((m) => matchCard(m, searches.length > 1)))
+    ? el("div", { class: "matches" }, visible.map((m) => matchCard(m, searches.length > 1, onSeenChange)))
     : el("p", { class: "empty" }, rows.length
       ? "No listings in this view."
       : "No matches yet. They appear here after the laptop's next sync.");
@@ -234,7 +251,7 @@ async function renderMatches(params) {
     fresh, rows.length ? filters : null, list);
 }
 
-function matchCard(m, showSearches) {
+function matchCard(m, showSearches, onSeenChange = () => {}) {
   const t = triageOf(m);
   const source = safeUrl(m.canonical_url);
   const card = el("article", { class: `match${t.seen ? " seen" : ""}` });
@@ -245,6 +262,7 @@ function matchCard(m, showSearches) {
     try {
       await saveTriage(m, { seen: seen.checked });
       card.classList.toggle("seen", seen.checked);
+      onSeenChange(seen.checked ? 1 : -1);
     } catch (err) {
       seen.checked = !seen.checked;
       toast(`Couldn't save: ${err.message}`);
