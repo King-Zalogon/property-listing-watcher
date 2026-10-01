@@ -166,3 +166,69 @@ def test_invalid_params_do_not_break_the_page(admin_client, world):
     resp = admin_client.get("/?sort=bogus&dir=sideways")
     assert resp.status_code == 200
     assert 'aria-sort="ascending"' in resp.content.decode()   # cost/m² low first
+
+
+# --- Issue #46: the "Hide seen (n)" toggle -----------------------------------
+
+def _mark_seen(listing):
+    listing.seen = True
+    listing.save(update_fields=["seen"])
+
+
+def _toggle(body):
+    m = re.search(r'<button type="submit" name="hide_seen" value="(\d)" class="([^"]*)" '
+                  r'aria-pressed="(\w+)"[^>]*>Hide seen \((\d+)\)</button>', body)
+    assert m, "toggle button missing"
+    return {"value": m[1], "on": "on" in m[2].split(), "pressed": m[3], "count": int(m[4])}
+
+
+def test_hide_seen_button_states_and_count(admin_client, world):
+    _mark_seen(world[0])
+    off = _toggle(admin_client.get("/").content.decode())
+    assert off == {"value": "1", "on": False, "pressed": "false", "count": 1}
+    on = _toggle(admin_client.get("/?hide_seen=1").content.decode())
+    assert on == {"value": "0", "on": True, "pressed": "true", "count": 1}   # still the number it hides
+    assert 'name="hide_seen" value="1" onchange' not in admin_client.get("/").content.decode()  # no checkbox
+
+
+def test_hide_seen_count_is_scoped_to_the_view(admin_client, world):
+    _mark_seen(world[0])
+    world[1].dismissed_at = timezone.now()
+    world[1].save(update_fields=["dismissed_at"])
+    _mark_seen(world[1])
+    assert _toggle(admin_client.get("/?show=open").content.decode())["count"] == 1
+    assert _toggle(admin_client.get("/?show=dismissed").content.decode())["count"] == 1
+
+
+def test_hide_seen_click_hides_and_second_click_shows(admin_client, world):
+    _mark_seen(world[0])
+    shown = _order(admin_client.get("/?hide_seen=0").content.decode())
+    hidden = _order(admin_client.get("/?hide_seen=1").content.decode())
+    assert str(world[0].pk) in shown and str(world[0].pk) not in hidden
+    assert len(hidden) == len(shown) - 1
+
+
+def test_hide_seen_is_remembered_per_session(admin_client, world):
+    _mark_seen(world[0])
+    admin_client.get("/?hide_seen=1")
+    remembered = admin_client.get("/").content.decode()          # no param: last choice applies
+    assert _toggle(remembered)["pressed"] == "true"
+    assert str(world[0].pk) not in _order(remembered)
+    admin_client.get("/?hide_seen=0")                             # explicit off wins and sticks
+    assert _toggle(admin_client.get("/").content.decode())["pressed"] == "false"
+
+
+def test_toggle_form_keeps_sort_direction_and_changed(admin_client, world):
+    body = admin_client.get("/?sort=price&dir=desc&changed=1").content.decode()
+    assert 'name="dir" value="desc"' in body and 'name="changed" value="1"' in body
+    # Picking another sort from the dropdown drops the stale direction first.
+    assert "getElementById('sort-dir-field')" in body
+
+
+def test_empty_state_link_shows_seen_even_when_remembered(admin_client, world):
+    for listing in world:
+        _mark_seen(listing)
+    body = admin_client.get("/?hide_seen=1").content.decode()
+    assert "Everything open is marked seen" in body
+    assert 'href="?show=open&amp;sort=cost_m2&amp;hide_seen=0"' in body
+    assert _order(admin_client.get("/?show=open&sort=cost_m2&hide_seen=0").content.decode())
