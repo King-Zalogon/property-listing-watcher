@@ -15,6 +15,7 @@ from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
+from watcher.services import crawl_lock
 from watcher.services.agency_list import (
     PUBLIC_LIST_URL,
     db_site_urls,
@@ -53,7 +54,13 @@ class Command(BaseCommand):
 
         if opts["push_new"]:
             return self._push_new(public, known)
-        return self._sync_forward(public, known, opts)
+        try:
+            # Issue #60: the dry-runs fetch agency sites, so one crawl at a time.
+            # add_site re-enters this same lock for each candidate.
+            with crawl_lock.hold("sync_agencies"):
+                return self._sync_forward(public, known, opts)
+        except crawl_lock.CrawlBusy as exc:
+            crawl_lock.busy_exit(self, exc)
 
     # --- forward: public list -> DB (dry-run new candidates) -----------------
 
