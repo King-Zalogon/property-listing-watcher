@@ -70,6 +70,33 @@ def test_matches_after_sign_in(page):
     assert "null" not in page.locator("main").inner_text()
 
 
+def _addresses(page):
+    return page.locator("article.match h2 a, article.match a[href^='#/listing/']").evaluate_all(
+        "els => els.map(e => e.textContent)")
+
+
+def test_sort_by_key_and_direction_toggle(page):
+    """Issue #45: more sort keys, a direction toggle, kept in the URL hash."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    options = page.locator("select[aria-label=Sort] option").all_inner_texts()
+    for label in ("Cost/m²", "Price", "First seen", "m²", "Rooms", "Neighborhood", "Address", "Site"):
+        assert label in options
+    page.select_option("select[aria-label=Sort]", "address")
+    page.wait_for_function("location.hash.includes('sort=address')")
+    ascending = _addresses(page)
+    assert len(ascending) == 7
+    addr = [a.split(" · ", 1)[-1].lower() for a in ascending]
+    assert addr == sorted(addr)
+    page.locator("button.sort-dir").click()
+    page.wait_for_function("location.hash.includes('dir=desc')")
+    assert page.locator("button.sort-dir").get_attribute("data-dir") == "desc"
+    assert _addresses(page) == ascending[::-1]
+    # Choosing another key resets the direction to that key's default.
+    page.select_option("select[aria-label=Sort]", "price")
+    page.wait_for_function("!location.hash.includes('dir=')")
+
+
 def test_mark_seen_persists_in_cloud(page, cloud):
     _sign_in(page)
     card = page.locator("article.match", has_text="Estomba al 2600")

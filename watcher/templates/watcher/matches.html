@@ -74,13 +74,15 @@
     <table class="stack">
       <thead>
         <tr>
-          <th>Status</th><th>Property</th><th>Address</th>
-          <th class="num">Price (USD)</th>
-          <th class="num"><span class="help" title="USD price divided by the m² figure shown in the next column. Sorted lowest-first by default (best value first); listings with no cost/m² sort last.">Cost/m²</span></th>
-          <th class="num"><span class="help" title="Floor area. 'total' = total built area; 'covered' = covered area; 'land' = lot size. The kind is shown because sites expose different bases.">m²</span></th>
-          <th class="num">Rooms</th>
-          <th><span class="help" title="Site the listing was found on. On shared-listing networks the publishing agency can differ; it is then shown underneath as “listed by”.">Site</span></th>
-          <th><span class="help" title="When this listing was first observed by the watcher, and how long ago.">First seen</span></th>
+          <th>Status</th>
+          {% include "watcher/_sort_th.html" with h=sort_headers.neighborhood label="Property" %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.address label="Address" %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.price label="Price (USD)" cls="num" %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.cost_m2 label="Cost/m²" cls="num" help="USD price divided by the m² figure shown in the next column. Sorted lowest-first by default (best value first); listings with no cost/m² sort last." %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.m2 label="m²" cls="num" help="Floor area. 'total' = total built area; 'covered' = covered area; 'land' = lot size. The kind is shown because sites expose different bases." %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.rooms label="Rooms" cls="num" %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.site label="Site" help="Site the listing was found on. On shared-listing networks the publishing agency can differ; it is then shown underneath as “listed by”." %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.newest label="First seen" help="When this listing was first observed by the watcher, and how long ago." %}
           <th>Source</th>
           <th class="num"><span class="help" title="Tick once you've reviewed a listing: seen rows are dimmed but stay in the list (re-cleared if the price changes). ✕ dismisses a listing you're not interested in; it returns if the price drops.">Seen</span></th>
         </tr>
