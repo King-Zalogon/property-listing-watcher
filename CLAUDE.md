@@ -70,9 +70,9 @@ fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
 The user wants progress without waiting on them; they review merged work and
 steer by interrupting. Work is driven from the GitHub backlog. **Follow
 [`docs/GITHUB_WORK_MANAGEMENT_PROTOCOL.md`](docs/GITHUB_WORK_MANAGEMENT_PROTOCOL.md)**
-for task selection (priority labels, then bugs before enhancements, then
-unblocking, then oldest), claiming, the plan posted on the Issue, validation,
-merging and the final-report template. `AGENTS.md` only points here and there.
+for task selection (priority label first; within a priority level, bugs before
+enhancements and docs, then unblocking, then oldest), claiming, the plan posted
+on the Issue, validation, merging and the final-report template. `AGENTS.md` only points here and there.
 
 Rules that hold in every case:
 
