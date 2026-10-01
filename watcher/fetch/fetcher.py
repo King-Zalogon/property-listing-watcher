@@ -7,6 +7,8 @@ import time
 
 import httpx
 
+from watcher.services import crawl_lock
+
 from .robots import load_robots
 
 # Transient statuses worth a backoff+retry.
@@ -39,9 +41,11 @@ class Fetcher:
         self._throttle()
         last_exc = None
         for attempt in range(1, self.max_retries + 1):
+            crawl_lock.heartbeat()  # Issue #61: a live, progressing crawl is never taken over
             try:
                 resp = self._client.get(url, headers=headers)
                 self._last_request = time.monotonic()
+                crawl_lock.heartbeat()
                 if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
                     time.sleep(self.delay * attempt)
                     continue
