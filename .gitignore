@@ -5,6 +5,11 @@
 # --- local database & runtime caches ---
 db.sqlite3
 db.sqlite3-journal
+# Any SQLite file or backup of it (db.sqlite3.bak-*, *.sqlite3-wal, demo DBs...).
+# Keep DB backups on your machine or OneDrive, never in the repo.
+*.sqlite3*
+*.db
+*.db-journal
 fx_cache.json
 *.log
 run_watch.log
