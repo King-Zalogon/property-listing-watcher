@@ -1,6 +1,7 @@
 """web/build-config.mjs (the Vercel build step)."""
 import base64
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -18,8 +19,10 @@ def _key(role):
 
 def _build(tmp_path, env):
     shutil.copy(WEB / "build-config.mjs", tmp_path / "build-config.mjs")
-    # A clean env (no inherited SUPABASE_* vars), node by absolute path.
-    return subprocess.run([shutil.which("node"), str(tmp_path / "build-config.mjs")], env=env,
+    # A clean env (no inherited SUPABASE_* vars), node by absolute path. On Windows
+    # Node aborts (CSPRNG assertion) without SystemRoot, so that one is passed through.
+    clean = {k: os.environ[k] for k in ("SystemRoot",) if k in os.environ}
+    return subprocess.run([shutil.which("node"), str(tmp_path / "build-config.mjs")], env={**clean, **env},
                           capture_output=True, text=True, cwd=tmp_path)
 
 
