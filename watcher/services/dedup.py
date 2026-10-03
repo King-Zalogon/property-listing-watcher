@@ -11,7 +11,7 @@ from decimal import Decimal
 from django.utils import timezone
 
 from ..models import DuplicateFlag, Listing, ListingStatus
-from ..normalize import address_block_key, exact_house_number
+from ..normalize import address_block_key, exact_house_number, key_has_house_block
 
 M2_TOLERANCE = Decimal("2.0")
 
@@ -30,11 +30,13 @@ def _is_degenerate_key(key):
     key from the comma-inverted "VEGA, NICETO, CNEL. al 5800" bug, Issue #43):
     a street name alone matches every listing on the street. Enforced
     independently of the normalizer so even a stale stored key can't cause a
-    false duplicate. Two unknowns are not sameness.
+    false duplicate. Two unknowns are not sameness. A trailing number that is
+    the year of a "<month> de <year>" street name ('15 de noviembre de 1889') is
+    not a block either (Issue #65; see normalize.key_has_house_block).
     """
     if not key or not any(c.isalpha() for c in key):
         return True
-    return not key.split()[-1].isdigit()
+    return not key_has_house_block(key)
 
 
 def find_duplicate_candidates():
