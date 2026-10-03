@@ -10,7 +10,7 @@ from watcher.onboarding import synth
 from watcher.platforms.generic import GenericConfigAdapter
 from watcher.platforms.site_specs import spec_for_host
 
-from .conftest import FakeClient, fixture
+from .conftest import FakeClient, FakeResponse, fixture
 
 
 def _adapter(host, client=None):
@@ -307,3 +307,79 @@ def test_embedded_json_missing_or_broken_script_yields_no_cards():
     assert a.parse_cards("<html><body>no script here</body></html>") == []
     assert a.parse_cards('<script data-page="app" type="application/json">{not json</script>') == []
     assert a.parse_cards('<script data-page="app" type="application/json">{"props": {"items": 5}}</script>') == []
+
+
+# --- Issue #101: an empty page in the middle is not the end of the catalog ---------------------
+
+_PAD = "<p>padding</p>" * 600  # a "substantial" body (> 5 KB)
+
+
+def _page(*ids):
+    cards = "".join(f'<div class="c" data-id="{i}" data-url="/p/{i}"></div>' for i in ids)
+    return f"<html><body>{_PAD}{cards}</body></html>"
+
+
+class _ScriptedClient:
+    """Serves a list of responses per URL, in order (the last one repeats); anything else is a 404."""
+
+    def __init__(self, script):
+        self.script = {u: list(v) for u, v in script.items()}
+        self.calls = []
+
+    def get(self, url):
+        self.calls.append(url)
+        queue = self.script.get(url)
+        if not queue:
+            return FakeResponse("", status_code=404)
+        body = queue.pop(0) if len(queue) > 1 else queue[0]
+        return FakeResponse(body)
+
+
+def _paged(client):
+    spec = {
+        "source_type": "selectors",
+        "enumeration": {"mode": "index_pages", "index_urls": ["/x"], "operation": "sale",
+                        "pagination": {"type": "query", "param": "page"}},
+        "card_selector": "div.c",
+        "fields": {"publication_id": {"source": "card_attr", "attr": "data-id"},
+                   "canonical_url": {"source": "card_attr", "attr": "data-url"}},
+    }
+    return GenericConfigAdapter(SimpleNamespace(base_url="https://h.example", platform="other"), client, spec=spec)
+
+
+U = "https://h.example/x"
+
+
+def test_transient_empty_page_recovers_on_retry():
+    client = _ScriptedClient({U: [_page(1, 2)], U + "?page=2": [_page(), _page(3, 4)]})
+    result = _paged(client).crawl()
+    assert [c.publication_id for c in result.listings] == ["1", "2", "3", "4"]
+    assert result.complete and not result.anomaly
+
+
+def test_hole_between_pages_continues_but_is_not_complete():
+    client = _ScriptedClient({U: [_page(1)], U + "?page=2": [_page(2)], U + "?page=3": [_page()],
+                              U + "?page=4": [_page(4)]})
+    result = _paged(client).crawl()
+    assert [c.publication_id for c in result.listings] == ["1", "2", "4"]
+    assert not result.complete and "page 3" in result.note        # page 3's listings were never seen
+
+
+def test_two_empty_pages_are_the_real_end_and_stay_complete():
+    client = _ScriptedClient({U: [_page(1)], U + "?page=2": [_page(2)], U + "?page=3": [_page()],
+                              U + "?page=4": [_page()]})
+    result = _paged(client).crawl()
+    assert [c.publication_id for c in result.listings] == ["1", "2"]
+    assert result.complete
+
+
+def test_a_404_ending_costs_no_extra_requests():
+    client = _ScriptedClient({U: [_page(1)], U + "?page=2": [_page(2)]})
+    result = _paged(client).crawl()
+    assert result.complete and len(client.calls) == 3             # page 1, 2 and the 404 for 3
+
+
+def test_small_empty_page_ends_without_retry_or_lookahead():
+    client = _ScriptedClient({U: [_page(1)], U + "?page=2": ["<html><body>no more</body></html>"]})
+    result = _paged(client).crawl()
+    assert result.complete and len(client.calls) == 2

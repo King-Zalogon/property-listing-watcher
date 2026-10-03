@@ -305,10 +305,12 @@ class GenericConfigAdapter(Adapter):
         enum = self.spec.get("enumeration", {})
         pagination = enum.get("pagination", {"type": "none"})
         empty_indexes = 0
+        holes = []
         for idx in enum.get("index_urls", []):
             page = 1
             while page <= _MAX_PAGES:
-                resp = self.client.get(self._page_url(idx, pagination, page))
+                url = self._page_url(idx, pagination, page)
+                resp = self.client.get(url)
                 result.pages_fetched += 1
                 if resp.status_code != 200:
                     if page == 1:
@@ -316,14 +318,33 @@ class GenericConfigAdapter(Adapter):
                         return result
                     break  # pagination exhausted
                 cards = self.parse_cards(resp.text)
+                substantial = len(resp.text) > _MIN_PAGE_BYTES
+                if not cards and substantial:
+                    # A real page with no cards: a transient glitch, a hole in the site's
+                    # pagination, or the true end. Retry once before believing it.
+                    retry = self.client.get(url)
+                    result.pages_fetched += 1
+                    cards = self.parse_cards(retry.text) if retry.status_code == 200 else []
                 if not cards:
-                    if page == 1 and len(resp.text) > _MIN_PAGE_BYTES:
+                    if page == 1 and substantial:
                         if enum.get("allow_empty_indexes"):
                             empty_indexes += 1  # a category with no listings (checked below)
                             break
                         result.anomaly = True
                         result.note = f"{idx}: HTTP 200 + substantial body but no cards"
                         return result
+                    if page > 1 and substantial and pagination.get("type") != "none":
+                        # Still empty: look one page ahead. Cards there mean this page is a hole
+                        # (the site failed to render it), not the end of the catalog.
+                        probe = self.client.get(self._page_url(idx, pagination, page + 1))
+                        result.pages_fetched += 1
+                        ahead = self.parse_cards(probe.text) if probe.status_code == 200 else []
+                        if ahead:
+                            holes.append(f"{idx} page {page}")
+                            if not add(ahead):
+                                break
+                            page += 2
+                            continue
                     break  # empty page -> end of this index
                 if not add(cards) and page > 1:
                     break  # the site ignored the page parameter: nothing new
@@ -336,7 +357,12 @@ class GenericConfigAdapter(Adapter):
             result.anomaly = True
             result.note = "every index page returned a substantial body with no cards"
             return result
-        result.complete = True
+        if holes:
+            # Listings on the empty page(s) were never seen: not a complete enumeration, so
+            # nothing may be delisted from this crawl.
+            result.note = ("empty page(s) between non-empty ones, listings on them unseen: "
+                           + "; ".join(holes))
+        result.complete = not holes
 
         # Detail enrichment: only where a card lacks a needed minimal field, and
         # only on a complete enumeration (no *unnecessary* detail fetches).
