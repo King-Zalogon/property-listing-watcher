@@ -121,6 +121,7 @@ export async function rest(path, { method = "GET", body, prefer } = {}) {
 // ---- queries used by the views -------------------------------------------
 
 const LISTING_COLS = "*,site:sites(name,base_url),triage(seen,dismissed_at,note,updated_at)";
+const SITE_REQUEST_PAGE_SIZE = 1000;
 
 export const api = {
   matches: () => rest(`/listings?select=${LISTING_COLS}&is_match=is.true&status=in.(active,reserved)`),
@@ -140,8 +141,20 @@ export const api = {
     prefer: "resolution=merge-duplicates,return=representation",
   }),
   requests: () => rest("/site_requests?order=requested_at.desc&limit=50"),
+  allSiteRequestUrls: async () => {
+    const urls = [];
+    for (let offset = 0; ; offset += SITE_REQUEST_PAGE_SIZE) {
+      const rows = await rest(`/site_requests?select=url&order=id.asc&offset=${offset}&limit=${SITE_REQUEST_PAGE_SIZE}`);
+      if (!Array.isArray(rows)) throw new ApiError("Could not read the full request history", 500);
+      urls.push(...rows.map((row) => row.url));
+      if (rows.length < SITE_REQUEST_PAGE_SIZE) return urls;
+    }
+  },
   requestSite: (url, note) => rest("/site_requests", {
     method: "POST", body: { url, note }, prefer: "return=representation",
+  }),
+  requestSites: (requests) => rest("/site_requests", {
+    method: "POST", body: requests, prefer: "return=representation",
   }),
   decideRequest: (id, decision) => rest(`/site_requests?id=eq.${encodeURIComponent(id)}`, {
     method: "PATCH", body: { decision, decided_at: decision ? new Date().toISOString() : null },

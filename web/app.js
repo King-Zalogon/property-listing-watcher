@@ -4,6 +4,7 @@
 //   #/sites            site health + recent runs
 //   #/requests         ask the laptop to start watching a new site
 import { api, ApiError, currentEmail, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
+import { missingAgencyUrls, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
 import { priceChart } from "./chart.js";
 import { add, ago, dec, el, fmtDate, money, mount, num, pct, safeUrl, toast } from "./ui.js";
 
@@ -445,11 +446,27 @@ const REQUEST_BADGE = { pending: "badge-muted", processing: "badge-warn", onboar
 const REQUEST_LABEL = { pending: "waiting for the laptop", processing: "being checked", onboarded: "now watched",
   needs_review: "needs your review", rejected: "can't be watched", error: "error" };
 
-async function renderRequests() {
+const AGENCY_IMPORT_BATCH_SIZE = 50;
+const AGENCY_IMPORT_NOTE = "Imported from King-Zalogon/crumpled_paper_thrower agencies.txt";
+const AGENCY_LIST_MAX_CHARS = 1_000_000;
+
+async function renderRequests(notice = "", noticeKind = "ok") {
   const rows = await api.requests();
   const url = el("input", { type: "url", id: "req-url", required: true, placeholder: "https://www.agency.com.ar/" });
   const note = el("input", { type: "text", id: "req-note", maxlength: 500, placeholder: "optional, e.g. saw a PH in Coghlan" });
   const submit = el("button", { class: "btn btn-primary", type: "submit" }, "Request");
+  const importStatus = el("p", {
+    class: `banner ${noticeKind}`,
+    role: "status",
+    "aria-live": "polite",
+    hidden: !notice,
+  }, notice);
+  const importButton = el("button", {
+    class: "btn",
+    id: "import-agency-list",
+    type: "button",
+    onclick: () => importPublicAgencyList(importButton, importStatus),
+  }, "Import public agency list");
   const form = el("form", { class: "card", onsubmit: async (e) => {
     e.preventDefault();
     submit.disabled = true;
@@ -467,7 +484,12 @@ async function renderRequests() {
     el("label", { class: "field", for: "req-url" }, el("span", {}, "Agency homepage"), url),
     el("label", { class: "field", for: "req-note" }, el("span", {}, "Note"), note),
     submit);
-  mount(main, el("h1", {}, "Add a site"), form,
+  const importer = el("section", { class: "card" },
+    el("h2", {}, "Import public agency list"),
+    el("p", { class: "muted" }, "Fetches the latest agencies.txt from your public GitHub repo and queues only URLs the viewer does not already know. The laptop checks queued sites on its next run; this page does not crawl them."),
+    importButton,
+    importStatus);
+  mount(main, el("h1", {}, "Add a site"), form, importer,
     el("h2", {}, "Requests"),
     rows.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
       el("thead", {}, el("tr", {}, ["Site", "Added", "Status", "Result", ""].map((h) => el("th", {}, h)))),
@@ -478,6 +500,77 @@ async function renderRequests() {
           REQUEST_LABEL[r.status] || r.status)),
         el("td", { "data-label": "Result" }, r.result || "—"),
         el("td", { "data-label": "" }, requestActions(r))))))) : el("p", { class: "empty" }, "No requests yet."));
+}
+
+async function importPublicAgencyList(button, status) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Importing…";
+  status.hidden = false;
+  status.className = "banner";
+  status.textContent = "Fetching the latest public agency list…";
+
+  let queued = 0;
+  let totalMissing = 0;
+  let skipped = 0;
+  let invalid = 0;
+  let duplicates = 0;
+
+  try {
+    const response = await fetch(PUBLIC_AGENCY_LIST_URL, { cache: "no-store" });
+    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}`);
+    const body = await response.text();
+    if (body.length > AGENCY_LIST_MAX_CHARS) throw new Error("The public list is larger than the supported 1 MB limit");
+
+    const parsed = parseAgencyList(body);
+    invalid = parsed.invalid;
+    duplicates = parsed.duplicates;
+    if (!parsed.urls.length) {
+      const message = parsed.invalid
+        ? `No usable URLs found. Ignored ${parsed.invalid} invalid line(s). Check that agencies.txt contains one HTTP(S) property site per line.`
+        : "The public agency list is empty; there are no URLs to queue yet.";
+      await refreshRequestPage(message, parsed.invalid ? "bad" : "warn", status);
+      return;
+    }
+    const [sites, existingRequestUrls] = await Promise.all([api.sites(), api.allSiteRequestUrls()]);
+    const missing = missingAgencyUrls(parsed.urls, sites.map((site) => site.base_url), existingRequestUrls);
+    totalMissing = missing.length;
+    skipped = parsed.urls.length - totalMissing;
+
+    if (!missing.length) {
+      const message = `No new URLs to queue. ${skipped} already exist in the site or request records; ignored ${duplicates} duplicate line(s) and ${invalid} invalid line(s).`;
+      await refreshRequestPage(message, "ok", status);
+      return;
+    }
+
+    for (let offset = 0; offset < missing.length; offset += AGENCY_IMPORT_BATCH_SIZE) {
+      const batch = missing.slice(offset, offset + AGENCY_IMPORT_BATCH_SIZE);
+      status.textContent = `Queueing new URLs: ${queued} of ${totalMissing}…`;
+      await api.requestSites(batch.map((url) => ({ url, note: AGENCY_IMPORT_NOTE })));
+      queued += batch.length;
+    }
+
+    const message = `Queued ${queued} URL(s). Skipped ${skipped} already known or requested; ignored ${duplicates} duplicate line(s) and ${invalid} invalid line(s). The laptop checks these on its next run.`;
+    await refreshRequestPage(message, "ok", status);
+  } catch (error) {
+    const message = queued
+      ? `Queued ${queued} of ${totalMissing} new URL(s) before the import stopped (${error.message}). Retry is safe; existing sites and requests will be skipped.`
+      : `Import failed (${error.message}). No new requests were confirmed; you can retry.`;
+    await refreshRequestPage(message, "bad", status);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+async function refreshRequestPage(message, kind, status) {
+  try {
+    await renderRequests(message, kind);
+  } catch {
+    status.hidden = false;
+    status.className = `banner ${kind}`;
+    status.textContent = message;
+  }
 }
 
 // Web requests show the user's note; the laptop's roster sweep adds the
