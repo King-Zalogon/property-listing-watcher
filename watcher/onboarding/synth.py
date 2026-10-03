@@ -10,8 +10,9 @@ The best-scoring spec wins; nothing below the quality bar is proposed.
 
 Output is a plain GenericConfigAdapter spec (deterministic CSS selectors), so
 runtime crawling never involves heuristics or an LLM, and a synthesized spec
-is always reviewed by the user before it's enabled (unknown platforms are
-never auto-enabled).
+is enabled only after it passes the objective quality gates (services/site_quality) and
+then runs on probation, instead of waiting for a human (Issue #108; unknown platforms were
+never auto-enabled before).
 
 Pure functions on HTML strings; fetching lives in ``synthesize_site``.
 """

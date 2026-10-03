@@ -141,7 +141,7 @@ def triage_url(url, fetcher, cmd=None):
     adapter, override = cmd._build_adapter(site, client, platform, spec, html)
 
     if adapter is None and platform not in (Platform.PIXEL, Platform.XINTEL):
-        synthesized = _try_synthesize(site, client, html, out)
+        synthesized = _try_synthesize(site, client, html, out, cmd)
         if synthesized is not None:
             return synthesized
 
@@ -173,7 +173,7 @@ def triage_url(url, fetcher, cmd=None):
         return out("rejected", platform=platform,
                    reason=f"near-zero listings (enumerated 0, complete={result.complete})")
 
-    failures = cmd._gate_failures(platform, result)
+    failures = cmd._gate_failures(platform, result, site.base_url)
     if failures:
         return out("needs_review", platform=platform, listing_count=enum, complete=result.complete,
                    sample_neighborhoods=nbs, spec=spec, site_config_override=override,
@@ -185,11 +185,12 @@ def triage_url(url, fetcher, cmd=None):
                reason=f"{enum} listings, complete; target neighbourhoods in sample: {targets or 'none (gates-only)'}")
 
 
-def _try_synthesize(site, client, html, out):
+def _try_synthesize(site, client, html, out, cmd=None):
     """Unknown platform: generate a scraper config (onboarding/synth.py), then
-    verify it with a real dry-run crawl. A usable result is proposed as
-    needs_review with the spec attached, so approving the candidate onboards
-    it; unknown platforms are never auto-enabled. None when nothing usable."""
+    verify it with a real dry-run crawl and the same objective quality gates as any
+    other site (services/site_quality). A spec that passes is approved (and enabled on
+    probation); one that does not is proposed as needs_review with the reasons, so the
+    candidate can still be approved by hand. None when nothing usable (Issue #108)."""
     from ..onboarding.synth import synthesize_site
     from ..platforms.generic import GenericConfigAdapter
 
@@ -204,11 +205,16 @@ def _try_synthesize(site, client, html, out):
     if result.anomaly or n < 3:
         return None
     nbs = sorted({pl.neighborhood for pl in result.listings if pl.neighborhood})[:12]
-    return out("needs_review", platform=site.platform, listing_count=n, complete=result.complete,
+    summary = (f"auto-generated scraper config from {page_url}: {n} listings parsed "
+               f"(prices {score.price:.0%}, m² {score.m2:.0%}, type {score.kind:.0%})")
+    failures = (cmd or _make_cmd())._gate_failures(site.platform, result, site.base_url)
+    if failures:
+        return out("needs_review", platform=site.platform, listing_count=n, complete=result.complete,
+                   sample_neighborhoods=nbs, spec=spec,
+                   reason=f"{summary}; not enabled, quality gates failed: " + "; ".join(failures))
+    return out("approved", platform=site.platform, listing_count=n, complete=result.complete,
                sample_neighborhoods=nbs, spec=spec,
-               reason=(f"auto-generated scraper config from {page_url}: {n} listings parsed "
-                       f"(prices {score.price:.0%}, m² {score.m2:.0%}, type {score.kind:.0%}); "
-                       f"unknown platform, so it waits for your approval"))
+               reason=f"{summary}; passed the quality gates, enabled on probation")
 
 
 def _persist_candidate(o):

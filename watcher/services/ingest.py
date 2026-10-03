@@ -17,6 +17,7 @@ from ..models import (
 )
 from ..normalize import address_block_key, compute_cost_per_m2
 from ..platforms.registry import resolve_adapter
+from . import site_quality
 from .changes import apply_delisting, detect_price_change
 
 
@@ -167,6 +168,21 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         health.save()
         return report
 
+    on_probation = health.probation_runs_left > 0
+    if on_probation:
+        # An auto-enabled site is re-checked against the quality gates before anything it
+        # reads is written; a failure is a breakage (pause + alert), like a parse anomaly.
+        quality = site_quality.assess([pl for pl in result.listings if pl.has_core_fields()],
+                                      site.base_url, min_listings=1)
+        if not quality.ok:
+            report.anomaly = True
+            health.parse_anomaly = True
+            health.expected_fields_present = False
+            health.paused = True
+            health.note = "probation check failed: " + "; ".join(quality.failures)
+            health.save()
+            return report
+
     threshold = settings.WATCHER["DELIST_AFTER_MISSES"]
     seen_ids = set()
     with transaction.atomic():
@@ -213,5 +229,7 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     health.expected_fields_present = True
     if result.complete:
         health.last_success_at = timezone.now()
+    if on_probation:
+        health.probation_runs_left -= 1
     health.save()
     return report

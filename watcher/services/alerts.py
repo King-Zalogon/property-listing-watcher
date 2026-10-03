@@ -14,7 +14,7 @@ from django.conf import settings
 from django.template.defaultfilters import floatformat
 from django.urls import reverse
 
-from ..models import DuplicateFlag, ListingStatus, Notification
+from ..models import DuplicateFlag, ListingStatus, Notification, SiteHealth
 from ..notify import AlertItem, build_notifier
 from .matching import all_matches
 
@@ -67,9 +67,14 @@ def collect_events(reports, matches=None):
             if ch.direction == "down":
                 price_drops[ch.listing_id] = ch
 
+    # A site that was just auto-enabled stays quiet until its probation runs pass the quality
+    # gates (Issue #108): if its parser turns out to be wrong, no false alert ever went out.
+    on_probation = set(SiteHealth.objects.filter(probation_runs_left__gt=0).values_list("site_id", flat=True))
     events = []
     for match in matches:
         lid = match.listing.id
+        if match.listing.site_id in on_probation:
+            continue
         # A dismissed listing stays quiet; a price drop restores it during
         # ingest (before alerts run), so drops still get through.
         if match.dismissed:

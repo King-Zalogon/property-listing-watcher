@@ -53,7 +53,7 @@ class _FakeCmd:
     def _build_adapter(self, site, client, platform, spec, html):
         return self._adapter, self._override
 
-    def _gate_failures(self, platform, result):
+    def _gate_failures(self, platform, result, base_url=""):
         return self._failures
 
 

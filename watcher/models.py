@@ -308,6 +308,12 @@ class SiteHealth(models.Model):
         null=True, blank=True,
         help_text="Last time a replacement config was looked for while paused (services/config_repair).",
     )
+    probation_runs_left = models.PositiveSmallIntegerField(
+        default=0,
+        help_text=("Auto-enabled sites are re-checked against the quality gates on their first runs "
+                   "(services/site_quality); a failure pauses the site, and alerts for its matches "
+                   "wait until this reaches 0 (Issue #108)."),
+    )
 
     def __str__(self):
         state = "paused" if self.paused else "ok"
