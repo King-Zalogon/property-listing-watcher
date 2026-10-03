@@ -118,6 +118,8 @@ def matches_view(request):
         everything_view = everything
     matches, dismissed_count = triage(everything_view, show=show, sort=sort, direction=direction,
                                       hide_seen=hide_seen, search=search)
+    sort_headers = _sort_headers(show, sort, effective_direction(sort, direction),
+                                 search, hide_seen, changed_only)
     paused_sites = list(SiteHealth.objects.filter(paused=True).select_related("site"))
     for h in paused_sites:
         h.proposal = h.site.config_proposals.filter(status=ConfigProposal.Status.PENDING).first()
@@ -131,8 +133,8 @@ def matches_view(request):
         "dir_param": direction,
         "seen_count": hidden_seen_count(everything_view, show, search),
         "sorts": [(k, label) for k, (label, *_) in SORTS.items()],
-        "sort_headers": _sort_headers(show, sort, effective_direction(sort, direction),
-                                      search, hide_seen, changed_only),
+        "sort_headers": sort_headers,
+        "sort_dir": sort_headers[sort],   # Issue #69: the filter bar's direction toggle
         "searches": searches, "search": search,
         "since": since, "new_since": len(new_ids), "drops_since": len(drop_ids),
         "changed_only": changed_only, "new_ids": new_ids, "drop_ids": drop_ids,
