@@ -510,8 +510,9 @@ _ASHARDJIAN = {
         "rooms": {"source": "card_text", "regex": r"(?i)(\d+)\s*dormitorios?", "transform": "first_int"},
     },
     "notes": (
-        "Table layout; sale category pages (casas, deptos, locales, 9 \"otros\" types), each one page. Blurb text carries type, m2 "
-        "('80 m2 cubiertos') and bedrooms. Only listings in Capital Federal use the ', Capital Federal' tail."
+        "Table layout; sale category pages (casas, deptos, locales, 9 'otros' types), each one page. "
+        "Blurb text carries type, m2 ('80 m2 cubiertos') and bedrooms. Only listings in Capital "
+        "Federal use the ', Capital Federal' tail."
     ),
 }
 
