@@ -15,6 +15,12 @@ pagination, the prop-id id convention) is shared. Themes (Prompt #26, Issue #22)
   classic  ``li[prop-id]``            fields .prop-desc-*/.prop-valor-nro/.prop-data
   Theme B  ``div[prop-id]`` (.feat_property)  fields .fp_price/.card-address/.prop-card-red-text/.prop_details
   Theme C  ``a[prop-id]`` (.propiedad)        fields .prop_op|.prop_operation/.prop_dir/.prop_titulo/.prop_datos .prop_dato
+  Theme D  ``a.property`` -> ``/propiedad/{slug}-{id}`` (Civile, Issue #71)  fields .info small/.info h4/.amerities icons
+
+Theme D is a different front end, not just a card template: its ``/propiedad/``
+slug ends in the Tokko id, the catalog lives at a site-specific path (set
+``site_config['tokko_category_path']``, e.g. ``/comprar``) and is paginated as
+full pages via ``?page=N`` with ``a[rel=next]``, not ``?p=N`` + sentinel.
 
 Type / operation / neighborhood are read from the ``/p/{id}-{Type}-en-{Op}-en-
 {Neighborhood}-{Address}`` slug — a grammar shared by all themes — which is more
@@ -22,7 +28,7 @@ robust than the (theme- and even site-variant-specific) card text layout.
 """
 import re
 import unicodedata
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from selectolax.parser import HTMLParser
 
@@ -46,6 +52,8 @@ _TIPO_UB_RE = re.compile(
 )
 # Slug: "/p/{id}-{Type}-en-{Operation}-en-{Neighborhood}-{Address}" (all themes).
 _SLUG_RE = re.compile(r"/p/\d+-(?P<rest>.+)$")
+# Theme D: "/propiedad/{type}-de-{n}-ambientes-en-{op}-en-{hood}-{address}-{id}".
+_D_SLUG_RE = re.compile(r"/propiedad/(?P<rest>.+)-(?P<id>\d+)/?$")
 _MAX_PAGES = 50  # safety bound; Hakim is ~4 pages
 # A real category page is ~100KB+. Below this we don't treat "0 cards" as a
 # structural break (could be a tiny error body, handled as a normal failure).
@@ -95,6 +103,21 @@ def _neighborhood(tail, address):
     else:
         nb = t
     return normalize_neighborhood(nb)
+
+
+def _alnum_tokens(s):
+    return re.findall(r"[a-z0-9]+", _fold(s))
+
+
+def _neighborhood_by_tokens(tail, address):
+    """Theme D: the slug tail minus the card's address, compared token by
+    token so "Holmberg 3495 3° C" still matches "holmberg-3495-3-c"."""
+    t, a = _alnum_tokens(tail), _alnum_tokens(address)
+    if a and len(t) > len(a) and t[-len(a):] == a:
+        t = t[: -len(a)]
+    # The slug is lowercase: title-case it so a neighborhood outside the alias
+    # map reads "Saavedra", like the other themes, not "saavedra".
+    return normalize_neighborhood(" ".join(t).title())
 
 
 def _surface_and_rooms(chip_texts):
@@ -169,6 +192,8 @@ class TokkoAdapter(Adapter):
             return "b"
         if any(a.css_first(".propiedad") for a in tree.css("a[prop-id]")):
             return "c"
+        if any(a.css_first(".info h4") for a in tree.css("a.property[href*='/propiedad/']")):
+            return "d"
         return None
 
     def parse_cards(self, html):
@@ -183,6 +208,9 @@ class TokkoAdapter(Adapter):
         elif theme == "c":
             nodes = [a for a in tree.css("a[prop-id]") if a.css_first(".propiedad")]
             parse = self._parse_theme_c_card
+        elif theme == "d":
+            nodes = [a for a in tree.css("a.property[href*='/propiedad/']") if a.css_first(".info h4")]
+            parse = self._parse_theme_d_card
         else:
             return []
         listings = []
@@ -190,7 +218,20 @@ class TokkoAdapter(Adapter):
             listing = parse(node)
             if listing is not None:
                 listings.append(listing)
+        if theme == "d":
+            listings = self._one_per_id(listings)
         return listings
+
+    @staticmethod
+    def _one_per_id(listings):
+        """Theme D pages render every card twice (the second copy has no
+        price): keep one per id, preferring the one that shows a price."""
+        best = {}
+        for pl in listings:
+            cur = best.get(pl.publication_id)
+            if cur is None or (cur.native_price is None and pl.native_price is not None):
+                best[pl.publication_id] = pl
+        return list(best.values())
 
     # --- classic theme (unchanged behaviour) --------------------------------
 
@@ -359,6 +400,64 @@ class TokkoAdapter(Adapter):
             rooms=rooms,
         )
 
+    # --- Theme D: a.property -> /propiedad/{slug}-{id} (Civile, Issue #71) ---
+
+    def _parse_theme_d_card(self, a):
+        href = a.attributes.get("href", "")
+        m = _D_SLUG_RE.search(href)
+        if not m:
+            return None
+        pub_id = m.group("id")
+        canonical_url = urljoin(self.site.base_url, href)
+        parts = m.group("rest").split("-en-")
+        sop = parts[1].replace("-", " ") if len(parts) > 1 else ""
+        tail = " ".join(parts[2:]).replace("-", " ")
+
+        info = a.css_first(".info")
+        type_node = info.css_first("small") if info else None
+        property_type = type_node.text(strip=True) if type_node else ""
+        addr_node = info.css_first("h4.greylight-text") if info else None
+        address_block = " ".join(addr_node.text(strip=True).split()) if addr_node else ""
+        native_price, native_currency = None, ""
+        for h4 in (info.css("h4") if info else []):
+            pm = _PRICE_RE.search(h4.text(strip=True))
+            if pm:
+                native_price, native_currency = parse_price(pm.group(0))
+                break
+
+        # Surfaces are labelled only by their icon: "m2" = total, "mts-icon" =
+        # covered (always the smaller of the two on the saved page).
+        covered_m2 = total_m2 = rooms = None
+        for item in a.css(".amerities .item"):
+            icon = _icon_src(item).rsplit("/", 1)[-1].lower()
+            val = item.css_first("small")
+            text = val.text(strip=True) if val else ""
+            if icon.startswith("mts-icon"):
+                covered_m2 = parse_m2(text)
+            elif icon.startswith("m2"):
+                total_m2 = parse_m2(text)
+            elif icon.startswith("ambientes"):
+                rm = re.match(r"\s*(\d+)", text)   # "2  ambientes"
+                rooms = int(rm.group(1)) if rm else None
+        if covered_m2 is not None and covered_m2 <= 0:
+            covered_m2 = None
+        surface_kind = "covered" if covered_m2 is not None else "total" if total_m2 is not None else "unknown"
+
+        return ParsedListing(
+            publication_id=pub_id,
+            canonical_url=canonical_url,
+            operation_type=normalize_operation(sop) or self.operation_default,
+            property_type=property_type,
+            neighborhood=_neighborhood_by_tokens(tail, address_block),
+            address_block=address_block,
+            native_price=native_price,
+            native_currency=native_currency,
+            covered_m2=covered_m2,
+            total_m2=total_m2,
+            surface_kind=surface_kind,
+            rooms=rooms,
+        )
+
     # --- enumeration walk (theme-agnostic) ----------------------------------
 
     def _record_theme(self):
@@ -377,6 +476,54 @@ class TokkoAdapter(Adapter):
                 site.save(update_fields=["site_config"])
             except Exception:
                 pass
+
+    def _next_page_url(self, html):
+        """The page's own ``a[rel=next]`` link, absolute; None when there is none.
+        Raises ValueError for a link to another host (never followed)."""
+        link = HTMLParser(html or "").css_first("a[rel=next]")
+        href = (link.attributes.get("href") or "").strip() if link else ""
+        if not href:
+            return None
+        url = urljoin(self.site.base_url, href)
+        host = (urlsplit(url).hostname or "").removeprefix("www.")
+        if host != (urlsplit(self.site.base_url).hostname or "").removeprefix("www."):
+            raise ValueError(f"next-page link points off-site: {url}")
+        return url
+
+    def _walk_next_links(self, html, result, add):
+        """Theme D enumeration: full pages linked by ``a[rel=next]`` (?page=N).
+        Complete only when a page that parsed cards has no next link; anything
+        else (HTTP error, a page with no cards, an off-site or repeated link,
+        the page cap) stops incomplete so a partial crawl can never delist."""
+        followed = set()
+        page = 1
+        while True:
+            try:
+                url = self._next_page_url(html)
+            except ValueError as exc:
+                result.note = str(exc)
+                return result
+            if url is None:
+                result.complete = True
+                return result
+            if url in followed or page >= _MAX_PAGES:
+                result.note = (f"next-page link repeats ({url})" if url in followed
+                               else f"hit MAX_PAGES={_MAX_PAGES} safety bound")
+                return result
+            followed.add(url)
+            page += 1
+            resp = self.client.get(url)
+            result.pages_fetched += 1
+            if resp.status_code != 200:
+                result.note = f"page {page} returned HTTP {resp.status_code}"
+                return result
+            cards = self.parse_cards(resp.text)
+            if not cards:
+                result.anomaly = True
+                result.note = f"page {page}: 200 but no cards parsed"
+                return result
+            add(cards)
+            html = resp.text
 
     def crawl(self):
         base = self.site.base_url
@@ -410,6 +557,8 @@ class TokkoAdapter(Adapter):
             return result
         self._record_theme()
         add(page1_cards)
+        if self.detected_theme == "d":
+            return self._walk_next_links(resp.text, result, add)
 
         # subsequent pages = AJAX fragments, until the sentinel fragment
         page = 2

@@ -2,7 +2,8 @@
 #
 # Each entry: name, url, platform_hint (used only when robots.txt/detection
 # doesn't already resolve an adapter -- e.g. "mapaprop" for a custom platform
-# with a registered preset). Recon has already vetted every site below for
+# with a registered preset), and optional site_config (adapter settings stored
+# on the Site, e.g. a Tokko catalog path). Recon has already vetted every site below for
 # Villa Urquiza relevance and legal/robots-clean scraping; this file is the
 # reusable input for the batch-onboarding command, not a one-off script.
 
@@ -66,3 +67,10 @@
 - name: "Matias Marcolini"
   url: "https://marcoliniprop.com"
   platform_hint: wordpress_custom
+
+# --- Tokko Theme D: catalog at /comprar, ?page=N pagination (Issue #71) -----
+- name: "Civile Propiedades"
+  url: "https://civilepropiedades.com.ar"
+  platform_hint: tokko
+  site_config:
+    tokko_category_path: /comprar

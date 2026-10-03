@@ -98,3 +98,91 @@ def test_theme_b_crawl_completes(fake_site):
     result = TokkoAdapter(fake_site, client).crawl()
     assert result.complete is True and result.anomaly is False
     assert len(result.listings) == 3
+
+
+# --- Theme D: Civile (/propiedad/{slug}-{id}, ?page=N + rel=next; Issue #71) ---
+
+CIVILE = "https://civilepropiedades.com.ar"
+CIVILE_P2 = CIVILE + "/comprar?page=2"
+
+
+def _civile_site():
+    from types import SimpleNamespace
+    return SimpleNamespace(base_url=CIVILE, site_config={"tokko_category_path": "/comprar"})
+
+
+def _civile_cards():
+    a = TokkoAdapter(_civile_site(), client=None)
+    return a, {c.publication_id: c for c in a.parse_cards(fixture("tokko_civile_comprar.html"))}
+
+
+def _civile_last_page():
+    """Page 1 with its "next" link removed: what the final page looks like."""
+    import re
+    return re.sub(r'<a [^>]*rel="next"[^>]*>.*?</a>', "", fixture("tokko_civile_comprar.html"), flags=re.S)
+
+
+def test_detects_theme_d_and_keeps_one_card_per_listing():
+    a, by = _civile_cards()
+    assert a.detected_theme == "d"
+    assert len(by) == 12                         # 24 nodes: every card is rendered twice
+    assert all(c.native_price is not None for c in by.values())   # the priced copy wins
+
+
+def test_theme_d_fields():
+    _, by = _civile_cards()
+    c = by["10327391"]
+    assert c.canonical_url == CIVILE + "/propiedad/casa-de-7-ambientes-en-venta-en-villa-urquiza-donado-2800-10327391"
+    assert c.operation_type == "sale"
+    assert c.property_type == "Casa"
+    assert c.neighborhood == "Villa Urquiza"
+    assert c.address_block == "Donado 2800"
+    assert (c.native_price, c.native_currency) == (Decimal("340000"), "USD")
+    assert (c.covered_m2, c.total_m2, c.surface_kind) == (Decimal("291.00"), Decimal("364.00"), "covered")
+    assert c.rooms == 7
+    assert c.has_core_fields()
+
+
+def test_theme_d_address_with_floor_and_unit_still_yields_the_neighborhood():
+    _, by = _civile_cards()
+    c = by["10332080"]                          # slug "...-en-saavedra-holmberg-3495-3-c-10332080"
+    assert c.address_block == "Holmberg 3495 3° C"
+    assert c.neighborhood == "Saavedra"
+    assert c.property_type == "Departamento" and c.rooms == 2
+
+
+def test_theme_d_land_only_surface_is_total():
+    _, by = _civile_cards()
+    c = by["10338328"]                          # Terreno: only the "m2" icon, no rooms
+    assert (c.covered_m2, c.total_m2, c.surface_kind, c.rooms) == (None, Decimal("121.00"), "total", None)
+    assert c.address_block == "Mariano Acha 4000"   # double space collapsed
+
+
+def test_theme_d_crawl_follows_rel_next_to_the_last_page():
+    client = FakeClient({CIVILE + "/comprar": fixture("tokko_civile_comprar.html"), CIVILE_P2: _civile_last_page()})
+    result = TokkoAdapter(_civile_site(), client).crawl()
+    assert client.calls == [CIVILE + "/comprar", CIVILE_P2]       # ?page=N, not ?p=N
+    assert result.complete is True and result.anomaly is False
+    assert len(result.listings) == 12
+
+
+def test_theme_d_broken_next_page_is_never_complete():
+    client = FakeClient({CIVILE + "/comprar": fixture("tokko_civile_comprar.html"),
+                         CIVILE_P2: "<html><body>" + "x" * 6000 + "</body></html>"})
+    result = TokkoAdapter(_civile_site(), client).crawl()
+    assert result.complete is False and result.anomaly is True
+
+
+def test_theme_d_missing_next_page_is_incomplete_not_anomaly():
+    client = FakeClient({CIVILE + "/comprar": fixture("tokko_civile_comprar.html")})   # page 2 -> 404
+    result = TokkoAdapter(_civile_site(), client).crawl()
+    assert result.complete is False and "HTTP 404" in result.note
+
+
+def test_theme_d_never_follows_an_off_site_next_link():
+    page1 = fixture("tokko_civile_comprar.html").replace(
+        'href="https://civilepropiedades.com.ar/comprar?page=2" rel="next"', 'href="https://evil.example/x" rel="next"')
+    client = FakeClient({CIVILE + "/comprar": page1})
+    result = TokkoAdapter(_civile_site(), client).crawl()
+    assert client.calls == [CIVILE + "/comprar"]
+    assert result.complete is False and "off-site" in result.note

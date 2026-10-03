@@ -103,6 +103,8 @@ class Command(BaseCommand):
         for i, entry in enumerate(data):
             if not isinstance(entry, dict) or "url" not in entry:
                 raise CommandError(f"Entry #{i} is missing a required 'url' field.")
+            if not isinstance(entry.get("site_config") or {}, dict):
+                raise CommandError(f"Entry #{i}: 'site_config' must be a mapping.")
         return data
 
     def _process_one(self, cand, fetcher, auto_approve):
@@ -117,6 +119,10 @@ class Command(BaseCommand):
             return row
 
         site = Site(name=name, base_url=base_url, platform=Platform.OTHER)
+        # Optional per-site adapter settings (e.g. Tokko's
+        # ``tokko_category_path: /comprar`` for a site whose catalog isn't at
+        # /Venta, Issue #71), applied before the dry-run and kept on save.
+        site.site_config = dict(cand.get("site_config") or {})
         try:
             client = SiteClient(fetcher, site)
         except Exception as exc:  # network trouble resolving robots.txt itself
@@ -226,7 +232,7 @@ class Command(BaseCommand):
             m = re.search(r"user_id=(\d+)", html)
             if not m:
                 return None, None, None
-            site.site_config = {"user_id": m.group(1)}
+            site.site_config = {**(site.site_config or {}), "user_id": m.group(1)}
             return None, None, m.group(1)
 
         preset = preset_for(platform)
@@ -262,7 +268,7 @@ class Command(BaseCommand):
     def _persist(self, site, spec, origin, used_user_id):
         site.enabled = False  # new sites stay disabled until reviewed
         if used_user_id:
-            site.site_config = {"user_id": used_user_id}
+            site.site_config = {**(site.site_config or {}), "user_id": used_user_id}
         site.save()
         SiteHealth.objects.get_or_create(site=site)
         if spec is not None:
