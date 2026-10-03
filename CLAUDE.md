@@ -25,6 +25,24 @@ against real sites or the real `db.sqlite3` just to test something. Use the
 fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
 (`PW_DB_PATH=... python manage.py seed_demo`).
 
+### Reading live sites: allowed, read-only
+
+Agents may **read** any live website: agency sites, roster lists, docs, anything
+on the web. Use it to investigate, to save fixtures, or to check how a site behaves.
+Read-only means:
+
+- Only `GET`/`HEAD` requests. Never submit forms, send `POST`/`PUT`/`DELETE`, log in,
+  create accounts, or change anything on a site.
+- Never bypass CAPTCHA, login walls, paywalls or anti-bot controls.
+- The crawl's politeness rules still apply: check robots.txt, send the honest
+  User-Agent (`WATCHER["USER_AGENT"]`), keep ≥5s between requests, and fetch only
+  the handful of pages the task needs. No bulk crawling from a dev session.
+- Saved pages go to `watcher/tests/fixtures/`, with session tokens (CSRF values,
+  cookies) redacted.
+- Writes stay forbidden. Never touch the real `db.sqlite3`, the real Supabase project
+  or the user's `.env`. That is why the commands above still never run against real
+  data. A dry-run `add_site <url>` (no `--save`) with a throwaway `PW_DB_PATH` is fine.
+
 ## Layout
 
 - `watcher/fetch/`: robots-aware, rate-limited httpx client (`Fetcher`, `SiteClient`).
@@ -86,8 +104,9 @@ Rules that hold in every case:
 - Open a PR (clear summary + test plan), subscribe, wait for CI. When CI is green
   and nothing is waiting on a review thread, **merge it yourself** (merge commit).
 - Keep PRs focused (one feature/fix each). Never touch the real Supabase project,
-  the user's `.env`, the real `db.sqlite3`, or live agency sites from a dev
-  session; use the emulator and fixtures.
+  the user's `.env` or the real `db.sqlite3` from a dev session, and never write
+  to a live site; use the emulator and fixtures. Reading live sites is allowed
+  (see "Reading live sites" above).
 
 **Cloud vs. Windows:** in a Claude Code cloud container the fresh clone *is* the
 canonical repository (don't look for a Windows path or conda env). The

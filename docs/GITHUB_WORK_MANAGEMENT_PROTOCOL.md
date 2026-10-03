@@ -48,9 +48,10 @@ report and continue with `CLAUDE.md`. Don't stop for it.
   Windows-device rules apply only on the user's machines. The session-start hook
   should install dependencies; if it fails, set up the environment with the
   minimum workaround and report the exact failure (see #52 while it is open).
-- **Everywhere:** never run live crawls against real agency sites, never touch the
-  real Supabase project, the user's `.env` or the real `db.sqlite3`. Use fixtures,
-  the demo DB and the local emulator.
+- **Everywhere:** never touch the real Supabase project, the user's `.env` or the
+  real `db.sqlite3`, and never write to a live site. Use fixtures, the demo DB and
+  the local emulator. **Reading** live sites (a few polite `GET`s to investigate or
+  save a fixture) is allowed under the rules in `CLAUDE.md`, "Reading live sites".
 - **Local state:** preserve existing local changes and stashes. Never overwrite them
   or include unrelated pre-existing changes in the task branch. If
   `SOURCE_COMPLIANCE.md` exists and has unrelated changes, don't stage it.
@@ -89,8 +90,8 @@ Apply in sequence and record which rule decided:
    bugs, those that block agents (environment or CI breakage) come before
    user-facing ones, which come before the rest.
 3. Then Issues that unblock others, then the oldest.
-4. Skip Issues that are deferred, need the user's accounts or secrets, or need
-   live-site access.
+4. Skip Issues that are deferred or need the user's accounts or secrets. Needing to
+   *read* a live site is not a reason to skip (see `CLAUDE.md`).
 
 If you skip a higher-ranked candidate, state why in one line.
 
@@ -105,7 +106,7 @@ exists, stop and report that.
 |---|---|
 | `priority:high` | A bug that hurts the user now, or something that blocks agents. |
 | `priority:medium` | A user-requested feature or a real correctness gap. |
-| `priority:low` | Cleanup, deferred onboarding, or anything that needs live-site or user action. |
+| `priority:low` | Cleanup, deferred onboarding, or anything that needs user action. |
 
 ## 7. Claiming
 
