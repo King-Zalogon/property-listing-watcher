@@ -22,7 +22,7 @@ from watcher.cloud.client import CloudClient, is_configured
 from watcher.cloud.site_requests import process_site_requests
 from watcher.cloud.sync import SyncReport, pull, push
 from watcher.models import WatchRun
-from watcher.services import crawl_lock
+from watcher.services import crawl_lock, preflight
 
 
 class Command(BaseCommand):
@@ -35,6 +35,7 @@ class Command(BaseCommand):
         parser.add_argument("--trigger", choices=WatchRun.Trigger.values, default=WatchRun.Trigger.CLI)
 
     def handle(self, *args, **opts):
+        preflight.require_migrated()
         cloud = not opts["no_cloud"] and is_configured()
         if not opts["no_cloud"] and not cloud:
             self.stdout.write(self.style.WARNING(

@@ -203,6 +203,7 @@ def test_site_config_is_used_for_the_dry_run_and_saved(monkeypatch, tmp_path):
     assert site.site_config["tokko_category_path"] == "/comprar"
 
 
+@pytest.mark.django_db  # the command now checks pending migrations before reading its config
 def test_site_config_must_be_a_mapping(monkeypatch, tmp_path):
     from django.core.management.base import CommandError
     with pytest.raises(CommandError, match="site_config"):

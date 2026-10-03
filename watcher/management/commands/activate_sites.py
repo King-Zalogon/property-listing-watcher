@@ -18,7 +18,7 @@ from django.core.management.base import BaseCommand
 from watcher.fetch.fetcher import SiteClient, build_fetcher
 from watcher.management.commands.add_site import Command as AddSiteCommand
 from watcher.models import Platform, Site, SiteHealth
-from watcher.services import crawl_lock, site_quality
+from watcher.services import crawl_lock, preflight, site_quality
 from watcher.services.ingest import build_adapter
 
 
@@ -29,6 +29,7 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true", help="Crawl and report, but enable nothing.")
 
     def handle(self, *args, **options):
+        preflight.require_migrated()
         sites = list(Site.objects.filter(enabled=False, health__last_run_at__isnull=True).order_by("id"))
         if not sites:
             self.stdout.write("No disabled sites waiting for activation.")

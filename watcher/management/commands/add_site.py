@@ -14,13 +14,14 @@ flags) or the rate limiter, and it never touches an already-existing Site.
 import re
 
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 
 from watcher.fetch.fetcher import SiteClient, build_fetcher
 from watcher.models import Platform, Site, SiteConfig, SiteHealth
 from watcher.platforms.detector import detect_platform
 from watcher.platforms.presets import preset_for
 from watcher.platforms.registry import resolve_adapter
-from watcher.services import crawl_lock, site_quality
+from watcher.services import crawl_lock, preflight, site_quality
 
 _XINTEL_INM_RE = re.compile(r"""['"]inm['"]\s*:\s*['"]([A-Za-z0-9]+)['"]""")
 _XINTEL_APIKEY_RE = re.compile(r"""['"]apiK['"]\s*:\s*['"]([A-Za-z0-9]+)['"]""")
@@ -59,6 +60,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        preflight.require_migrated()
         if options["save"] and options["auto_approve"]:
             raise CommandError("Use either --save or --auto-approve, not both.")
 
@@ -242,6 +244,7 @@ class Command(BaseCommand):
         )
         return populated >= 3
 
+    @transaction.atomic  # a failure must not leave a Site without its health/config rows
     def _persist(self, site, spec, site_config_override, enabled):
         site.enabled = enabled
         if site_config_override:
