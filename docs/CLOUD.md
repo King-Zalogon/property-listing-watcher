@@ -14,7 +14,11 @@
   read copy (sites, listings with match data, price change points, runs) with
   the Supabase **service_role** key, which never leaves the laptop's `.env`.
 - **The web viewer** signs in with Supabase Auth and can only read, plus write
-  its own triage (seen / dismissed / note) and request a new site to watch.
+  its own triage (seen / dismissed / note) and request a new site to watch. Its
+  Add a site page can also import new URLs from the public
+  `King-Zalogon/crumpled_paper_thrower` `agencies.txt` list into the pending
+  request queue. Importing queues candidates only; the laptop's next cycle
+  performs the existing polite dry-run and quality checks.
 - **Row-level security** gates every table on the app's access check. When
   installed alongside Zalonline, the viewer uses `can_access_application` and
   the `property-listing-watcher` user/group grants. A standalone Supabase
