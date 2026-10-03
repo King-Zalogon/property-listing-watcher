@@ -159,60 +159,37 @@ _MIGLIORISI = {
     ),
 }
 
-# Matias Marcolini: WordPress, custom theme (not RealHomes) -- confirmed a
-# mismatch, so this is its own generic-adapter config rather than forcing the
-# RealHomes preset. Standard WP path pagination (/inmuebles/page/{n}/).
+# Matias Marcolini (Issue #94): the site was rebuilt as a Laravel + Inertia app, so the old
+# WordPress spec (/inmuebles/, page/{n}/) 404s. Inertia server-renders its page props as JSON in
+# <script data-page="app" type="application/json">; /resultados-de-busqueda?operacion=venta
+# holds a paginated Laravel resource at props.propiedades.data (9 per page, ?page=N, 41 sales).
+# Read straight from that JSON, no CSS selectors. Prices are AR dot-thousands ("795.000"),
+# surface is "403,00" (comma decimal), "barrio" is "Villa Urquiza, CABA".
 _MARCOLINI = {
-    "source_type": "selectors",
+    "source_type": "structured",
     "enumeration": {
         "mode": "index_pages",
-        "index_urls": ["/inmuebles/"],
-        # /inmuebles/ mixes sale and rent; each card's own "operation" field
-        # (below) determines its type, not this enumeration default.
-        "operation": "",
-        "pagination": {"type": "page_path"},  # default pattern "page/{n}/" matches
+        "index_urls": ["/resultados-de-busqueda?operacion=venta"],
+        "operation": "sale",
+        "pagination": {"type": "query", "param": "page"},
     },
-    "card_selector": "div.card.h-100.position-relative",
+    "json": {"selector": 'script[data-page="app"]', "path": "props.propiedades.data"},
     "fields": {
-        "publication_id": {
-            "source": "selector_text", "selector": "small.text-muted",
-            "regex": r"C[oó]digo:\s*#(\S+)",
-        },
-        "canonical_url": {
-            "source": "selector_attr",
-            "selector": "h3.card-title a",
-            "attr": "href",
-            "absolute_url": True,
-        },
-        "operation": {
-            "source": "selector_attr", "selector": "h3.card-title a", "attr": "href",
-            "regex": r"-(alquiler|venta)-", "transform": "operation",
-        },
-        "property_type": {
-            "source": "selector_text",
-            "selector": "h3.card-title a",
-            "regex": r"^(.+?)\s+en\s+",
-            "transform": "strip",
-        },
-        "neighborhood": {
-            "source": "selector_text", "selector": "h3.card-title a",
-            "regex": r"\s+en\s+(.+)$", "transform": "deslug_neighborhood",
-        },
-        "address_block": {"source": "selector_text", "selector": "span.property-address", "regex": r"^([^,]+)"},
-        "price": {"source": "selector_text", "selector": "span.precio", "transform": "price_amount"},
-        "currency": {"source": "selector_text", "selector": "span.precio", "transform": "currency_word"},
-        "rooms": {
-            "source": "selector_text",
-            "selector": "div.caracteristicas span",
-            "regex": r"(\d+)\s*amb",
-            "transform": "first_int",
-        },
+        "publication_id": {"source": "json", "key": "href", "regex": r"-(lp\d+)$"},
+        "canonical_url": {"source": "json", "key": "href"},
+        "operation": {"source": "json", "key": "operacion", "transform": "operation"},
+        "property_type": {"source": "json", "key": "tipo", "regex": r"^(\D+?)\s*(?:\d|$)", "transform": "strip"},
+        "neighborhood": {"source": "json", "key": "barrio", "transform": "neighborhood"},
+        "address_block": {"source": "json", "key": "direccion", "transform": "strip"},
+        "price": {"source": "json", "key": "precio", "transform": "price_amount"},
+        "currency": {"source": "json", "key": "moneda", "transform": "currency"},
+        "surface_m2": {"source": "json", "key": "superficie", "transform": "m2"},
+        "surface_kind": {"source": "const", "value": "total"},
+        "rooms": {"source": "json", "key": "ambientes", "transform": "first_int"},
     },
     "notes": (
-        "RealHomes preset does not apply (custom theme, verified mismatch on "
-        "every selector). This site's operation filter is inferred from the "
-        "detail URL slug, not the /venta vs /alquiler index, since /inmuebles/ "
-        "lists both. Surface area is detail-page-only and not yet enriched here."
+        "Laravel + Inertia: listings are JSON in <script data-page='app'> (props.propiedades.data), "
+        "9 per page, ?page=N. Replaces the old WordPress spec, which 404s since the rebuild."
     ),
 }
 
