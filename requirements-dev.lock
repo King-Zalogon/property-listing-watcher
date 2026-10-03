@@ -44,6 +44,8 @@ pytest==9.1.1
     #   pytest-django
 pytest-django==4.14.0
     # via -r requirements.txt
+pyyaml==6.0.3
+    # via -r requirements.txt
 ruff==0.16.9
     # via -r requirements-dev.txt
 selectolax==0.4.12

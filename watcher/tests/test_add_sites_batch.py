@@ -1,10 +1,10 @@
 """Integration tests for `manage.py add_sites_batch` -- fully offline (a fake
 fetcher stands in for the network), covering the per-site status outcomes:
 added/dry-run-ok, needs-review, rejected (robots), and skipped (dupe)."""
-import yaml
 from io import StringIO
 
 import pytest
+import yaml
 from django.core.management import call_command
 
 from watcher.models import Platform, Site, SiteConfig
