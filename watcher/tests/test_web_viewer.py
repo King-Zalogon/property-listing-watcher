@@ -293,6 +293,7 @@ def test_add_a_search_creates_a_web_row_with_a_negative_id(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/searches")
+    page.wait_for_selector("form.search-form")           # the cards render after the fetch
     before = page.locator("form.search-form").count()
     page.get_by_role("button", name="Add a search").click()
     expect(page.locator("form.search-form")).to_have_count(before + 1)
