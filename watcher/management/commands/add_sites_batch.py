@@ -19,6 +19,7 @@ from urllib.parse import urljoin
 
 import yaml
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 
 from watcher.fetch.fetcher import RobotsDisallowed, SiteClient, build_fetcher
 from watcher.management.commands.add_site import Command as AddSiteCommand
@@ -27,7 +28,7 @@ from watcher.platforms.detector import detect_platform
 from watcher.platforms.presets import preset_for
 from watcher.platforms.registry import resolve_adapter
 from watcher.platforms.site_specs import spec_for_host
-from watcher.services import crawl_lock, site_quality
+from watcher.services import crawl_lock, preflight, site_quality
 
 # Fingerprints of known shared multi-agency data sources. A site matching one
 # of these almost certainly re-publishes listings that other agencies on the
@@ -76,6 +77,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        preflight.require_migrated()
         candidates = self._load_config(options["config"])
         auto_approve = options["auto_approve"]
         try:
@@ -288,6 +290,7 @@ class Command(BaseCommand):
             "requires human review"
         )
 
+    @transaction.atomic  # a failure must not leave a Site without its health/config rows
     def _persist(self, site, spec, origin, used_user_id):
         site.enabled = True  # only reached when every quality gate passed
         if used_user_id:

@@ -15,7 +15,7 @@ whole run.
 """
 from django.core.management.base import BaseCommand
 
-from watcher.services import crawl_lock
+from watcher.services import crawl_lock, preflight
 from watcher.services.roster_triage import sync_roster
 
 
@@ -39,6 +39,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **opts):
+        preflight.require_migrated()
         limit = opts["limit"] or None  # 0 -> None (no cap)
         try:
             with crawl_lock.hold("sync_roster"):  # Issue #58: one crawl at a time
