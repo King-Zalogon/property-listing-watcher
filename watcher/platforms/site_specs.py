@@ -226,12 +226,52 @@ _HORANIS["notes"] = (
     "taxonomy term slug is /estado/en-venta/, not /status/ventas/."
 )
 
+# Raul Pita (Issue #29): Houzez child theme, but a different card variant from
+# the shared Houzez preset (price is a comma-thousands "U$D178,000" inside
+# span.price; surface/rooms are "65 <icon>m2" with no hz-figure span; the
+# neighborhood is only the last en-dash segment of the title). The sale page is
+# a single server-rendered grid (6 cards, no pagination links).
+_RAULPITA = {
+    "source_type": "selectors",
+    "enumeration": {
+        "mode": "index_pages",
+        "index_urls": ["/venta/"],
+        "operation": "sale",
+        "pagination": {"type": "none"},
+    },
+    "card_selector": "div.item-listing-wrap[data-hz-id]",
+    "fields": {
+        "publication_id": {"source": "card_attr", "attr": "data-hz-id"},
+        "canonical_url": {
+            "source": "selector_attr", "selector": "h2.item-title a", "attr": "href",
+            "absolute_url": True,
+        },
+        "property_type": {"source": "selector_text", "selector": "li.h-type span"},
+        "neighborhood": {
+            "source": "selector_text", "selector": "h2.item-title a",
+            "regex": r"–\s*([^–]+?)\s*$", "transform": "strip",
+        },
+        "address_block": {"source": "selector_text", "selector": "address.item-address"},
+        "price": {"source": "selector_text", "selector": "span.price", "transform": "price_amount_intl"},
+        "currency": {"source": "selector_text", "selector": "span.price", "transform": "currency"},
+        "surface_m2": {"source": "selector_text", "selector": "li.h-area", "transform": "m2"},
+        "surface_kind": {"source": "const", "value": "total"},
+        "rooms": {"source": "selector_text", "selector": "li.h-beds", "transform": "first_int"},
+    },
+    "notes": (
+        "Houzez child theme with its own card variant (not the shared Houzez preset). "
+        "Prices are comma-thousands USD (U$D178,000). Office listings share the grid. "
+        "Single page of ~6 cards, no pagination."
+    ),
+}
+
 SITE_SPECS = {
     "guimatpropiedades.com.ar": _GUIMAT,
     "vegavende.com": _VEGA_VENDE,
     "migliorisi.com.ar": _MIGLIORISI,
     "marcoliniprop.com": _MARCOLINI,
     "horanis.ar": _HORANIS,
+    "raulpita.com": _RAULPITA,
 }
 
 

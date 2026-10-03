@@ -215,3 +215,53 @@ def test_houzez_horanis_variant_different_markup_shape():
     assert c.total_m2 == Decimal("30.00")
     assert c.rooms == 1
     assert c.has_core_fields()
+
+
+# --- Raulpita (Issue #29) -----------------------------------------------------
+
+RAULPITA_BASE = "https://raulpita.com"
+
+
+def _raulpita():
+    return {c.publication_id: c for c in
+            _cards(RAULPITA_BASE, spec_for_host("raulpita.com"), "raulpita_venta.html")}
+
+
+def test_raulpita_spec_registered_and_detected_as_houzez():
+    assert spec_for_host("www.raulpita.com") is not None
+    assert detect_platform(fixture("raulpita_venta.html")) == Platform.HOUZEZ
+
+
+def test_raulpita_parses_all_six_cards():
+    assert len(_raulpita()) == 6
+
+
+def test_raulpita_core_fields():
+    c = _raulpita()["20903"]
+    assert c.canonical_url == RAULPITA_BASE + "/Propiedad/semipiso-3-amb-65-m2-balcon-belgrano/"
+    assert c.operation_type == "sale"
+    assert c.property_type == "Departamento"
+    assert c.neighborhood == "Belgrano"  # last en-dash segment of the title
+    assert c.address_block == "Franklin D. Roosevelt 2800, Belgrano"
+    assert c.native_price == Decimal("178000")  # "U$D178,000": comma-thousands, USD
+    assert c.native_currency == "USD"
+    assert c.total_m2 == Decimal("65")
+    assert c.surface_kind == "total"
+    assert c.rooms == 2
+    assert c.has_core_fields()
+
+
+def test_raulpita_card_without_bedrooms_and_long_address():
+    by = _raulpita()
+    assert by["20876"].rooms is None  # office: no bedrooms line
+    assert by["20774"].neighborhood == "Colegiales"
+    assert by["20638"].neighborhood == "Saavedra"
+    assert all(c.native_currency == "USD" for c in by.values())
+    assert all(c.native_price and c.native_price > 1000 for c in by.values())
+
+
+def test_parse_price_treats_u_dollar_d_as_usd():
+    from watcher.normalize import parse_price
+
+    assert parse_price("U$D178,000")[1] == "USD"
+    assert parse_price("U$D 120.000") == (Decimal("120000"), "USD")
