@@ -7,7 +7,7 @@ human-reviewed. Two runtime modes: ``selectors`` (CSS) and ``structured``.
 """
 import re
 from decimal import Decimal, InvalidOperation
-from urllib.parse import urljoin
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from selectolax.parser import HTMLParser
 
@@ -238,11 +238,22 @@ class GenericConfigAdapter(Adapter):
             return url
         ptype = pagination.get("type")
         if ptype == "page_path":
+            # The page segment goes before any query string: /x/?f=1 -> /x/page/2/?f=1
+            path, sep, query = idx.partition("?")
             pattern = pagination.get("pattern", "page/{n}/")
-            return urljoin(self.site.base_url, idx.rstrip("/") + "/" + pattern.format(n=page))
+            paged = path.rstrip("/") + "/" + pattern.format(n=page) + (sep + query if query else "")
+            return urljoin(self.site.base_url, paged)
         if ptype == "query":
-            sep = "&" if "?" in url else "?"
-            return f"{url}{sep}{pagination.get('param', 'page')}={page}"
+            param = pagination.get("param", "page")
+            # "first" is the value of page 1 (0 for sites that count pages from 0).
+            value = str(pagination.get("first", 1) + page - 1)
+            parts = urlsplit(url)
+            pairs = parse_qsl(parts.query, keep_blank_values=True)
+            if any(k == param for k, _ in pairs):
+                pairs = [(k, value if k == param else v) for k, v in pairs]  # replace in place
+            else:
+                pairs.append((param, value))
+            return urlunsplit(parts._replace(query=urlencode(pairs)))
         return url
 
     def crawl(self):
