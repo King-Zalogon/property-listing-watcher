@@ -71,7 +71,8 @@ def test_tokko_candidate_added_with_no_siteconfig(monkeypatch, tmp_path):
 
     site = Site.objects.get(base_url=TOKKO_BASE)
     assert site.platform == Platform.TOKKO
-    assert site.enabled is False
+    assert site.enabled is True            # passed the quality gates (Issue #108)
+    assert site.health.probation_runs_left == 0   # a dedicated adapter needs no probation
     assert not SiteConfig.objects.filter(site=site).exists()
 
 
@@ -155,11 +156,14 @@ def test_manual_spec_overrides_tokko_fingerprint_false_positive(monkeypatch, tmp
         guimat_base + "/venta?flo%5B%5D=24753": (fixture("guimat_venta.html"), 200),
     }
     entries = [{"name": "Guimat", "url": guimat_base, "platform_hint": "custom"}]
+    # The saved fixture is a trimmed two-card page; real config-driven sites need 3 listings.
+    monkeypatch.setattr("watcher.services.site_quality.MIN_LISTINGS", 2)
     out = _run(monkeypatch, routes, entries, tmp_path, auto_approve=True)
     assert "[       added]" in out
 
     site = Site.objects.get(base_url=guimat_base)
     assert site.platform == Platform.OTHER  # not left as the tokko false-positive
+    assert site.enabled is True and site.health.probation_runs_left == 3  # config-driven: on probation
     config = SiteConfig.objects.get(site=site)
     assert config.selector_origin == SiteConfig.Origin.MANUAL
 
@@ -195,7 +199,7 @@ def test_site_config_is_used_for_the_dry_run_and_saved(monkeypatch, tmp_path):
     out = _run(monkeypatch, routes, entries, tmp_path, auto_approve=True)
     assert "12 listings parsed, 2 page(s), complete=True" in out
     site = Site.objects.get(base_url=base)
-    assert site.platform == Platform.TOKKO and site.enabled is False
+    assert site.platform == Platform.TOKKO and site.enabled is True
     assert site.site_config["tokko_category_path"] == "/comprar"
 
 

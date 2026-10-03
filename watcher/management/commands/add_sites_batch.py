@@ -6,12 +6,13 @@
 Generalizes what a human running ``add_site`` one at a time already does: for
 each candidate, fetch robots.txt, detect the platform (or fall back to a
 provided hint), resolve an adapter (existing dedicated adapter, a reusable
-platform preset, or a hand-authored per-host spec), dry-run it, and only
-persist (still **disabled**, per the existing single-site convention) when
-the crawl comes back clean and ``--auto-approve`` is set. Every candidate
-gets its own status line rather than one pass/fail for the whole batch, and
-nothing here ever overrides a robots.txt disallow or force-escalates past
-onboarding rung 2 (wrapper induction / local LLM stay human-reviewed).
+platform preset, or a hand-authored per-host spec), dry-run it, and with
+``--auto-approve`` persist AND ENABLE it when the crawl passes the objective quality
+gates (services/site_quality; Issue #108). Enabled config-driven sites start on
+probation: their first runs are re-checked and their alerts held. Candidates that fail
+the gates are reported with the reasons and nothing is saved for them. Every candidate
+gets its own status line rather than one pass/fail for the whole batch, and nothing here
+ever overrides a robots.txt disallow.
 """
 import re
 from urllib.parse import urljoin
@@ -20,12 +21,13 @@ import yaml
 from django.core.management.base import BaseCommand, CommandError
 
 from watcher.fetch.fetcher import RobotsDisallowed, SiteClient, build_fetcher
+from watcher.management.commands.add_site import Command as AddSiteCommand
 from watcher.models import Platform, Site, SiteConfig, SiteHealth
 from watcher.platforms.detector import detect_platform
 from watcher.platforms.presets import preset_for
 from watcher.platforms.registry import resolve_adapter
 from watcher.platforms.site_specs import spec_for_host
-from watcher.services import crawl_lock
+from watcher.services import crawl_lock, site_quality
 
 # Fingerprints of known shared multi-agency data sources. A site matching one
 # of these almost certainly re-publishes listings that other agencies on the
@@ -63,13 +65,14 @@ def _has_structured_data(html):
 
 
 class Command(BaseCommand):
-    help = "Dry-run (and optionally persist, disabled) a batch of candidate sites from a YAML config."
+    help = "Dry-run (and optionally persist and enable, if the quality gates pass) a batch of candidate sites."
 
     def add_arguments(self, parser):
         parser.add_argument("--config", required=True, help="Path to a YAML list of {name, url, platform_hint}.")
         parser.add_argument(
             "--auto-approve", action="store_true",
-            help="Persist Site+SiteConfig (disabled) for candidates that pass all gates.",
+            help="Persist and ENABLE the candidates that pass every quality gate (on probation); "
+                 "the rest are reported as needs-review and nothing is saved for them.",
         )
 
     def handle(self, *args, **options):
@@ -215,12 +218,21 @@ class Command(BaseCommand):
             f"{len(result.listings)} listings parsed, {result.pages_fetched} page(s), "
             f"complete={result.complete}"
         )
+        # The same objective gates as add_site --auto-approve (Issue #108): a site that
+        # passes is enabled (on probation) without anyone looking at it; one that does not
+        # is reported with the reasons and nothing is saved.
+        failures = AddSiteCommand()._gate_failures(platform, result, base_url)
+        if failures:
+            row["status"] = "needs-review"
+            row["reason"] += "; not enabled: " + "; ".join(failures)
+            return row
         if not auto_approve:
             row["status"] = "dry-run-ok"
             return row
 
         self._persist(site, spec, origin, used_user_id)
         row["status"] = "added"
+        row["reason"] += "; enabled on probation"
         return row
 
     def _resolve_spec(self, platform, hint, site, client, html):
@@ -277,11 +289,14 @@ class Command(BaseCommand):
         )
 
     def _persist(self, site, spec, origin, used_user_id):
-        site.enabled = False  # new sites stay disabled until reviewed
+        site.enabled = True  # only reached when every quality gate passed
         if used_user_id:
             site.site_config = {**(site.site_config or {}), "user_id": used_user_id}
         site.save()
-        SiteHealth.objects.get_or_create(site=site)
+        health, _ = SiteHealth.objects.get_or_create(site=site)
+        if spec is not None or site.platform == Platform.OTHER:
+            health.probation_runs_left = site_quality.PROBATION_RUNS
+            health.save(update_fields=["probation_runs_left"])
         if spec is not None:
             SiteConfig.objects.create(
                 site=site,
