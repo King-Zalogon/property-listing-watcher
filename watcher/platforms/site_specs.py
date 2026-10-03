@@ -8,9 +8,16 @@ tools. Keyed by hostname (no scheme, no "www."); ``SiteConfig.selector_origin``
 should be ``MANUAL`` for all of these.
 """
 import copy
+import re
 
 from ..models import Platform
+from ..normalize import KNOWN_NEIGHBORHOODS
 from .presets import preset_for
+
+# One regex over every neighborhood name we recognise, longest first so "Villa Urquiza" wins over "Villa".
+_KNOWN_NEIGHBORHOOD_RX = "(?i)\\b(" + "|".join(
+    re.escape(n) for n in sorted(KNOWN_NEIGHBORHOODS, key=len, reverse=True)
+) + ")\\b"
 
 # Guimat Propiedades: villa-urquiza-only view needs the sidebar location
 # filter's query param (?flo[]=24753); the bare /venta path alone renders a
@@ -435,6 +442,95 @@ _BEIGEL = {
     "notes": "Single page. Price 'u$s 1' on a card means 'consultar', not a real price.",
 }
 
+# Inmobiliaria Villanueva (Issue #91): one page with every sale (id_operacion=2), no pagination.
+# Prices are comma-thousands ("USD 215,000"); the title reads "Street 123 | Neighborhood".
+_VILLANUEVA = {
+    "source_type": "selectors",
+    "enumeration": {
+        "mode": "index_pages",
+        "index_urls": ["/propiedades.php?id_operacion=2"],
+        "operation": "sale",
+        "pagination": {"type": "none"},
+    },
+    "card_selector": "article.portfolio-item",
+    "fields": {
+        "publication_id": {"source": "selector_attr", "selector": "a", "attr": "href", "regex": r"/propiedad/(\d+)-"},
+        "canonical_url": {"source": "selector_attr", "selector": "a", "attr": "href", "absolute_url": True},
+        "price": {"source": "selector_text", "selector": "div.badge-precio", "transform": "price_amount_intl"},
+        "currency": {"source": "selector_text", "selector": "div.badge-precio", "transform": "currency"},
+        "surface_kind": {"source": "const", "value": "total"},
+        "property_type": {"source": "selector_text", "selector": "div.sale-flash", "regex": r"^(.+?)\s*-"},
+        "neighborhood": {
+            "source": "selector_text", "selector": "h3", "regex": r"\|\s*(.+)$", "transform": "neighborhood",
+        },
+        "address_block": {
+            "source": "selector_text", "selector": "h3", "regex": r"^([^|]+?)\s*\|", "transform": "strip",
+        },
+    },
+    "notes": "Single page of ~30 sales (id_operacion=2). No m2/rooms on the card. Comma-thousands prices.",
+}
+
+# Ashardjian (Issue #91): table layout, no card element. Each listing is a <td class="txtbusc">
+# holding one a.titbusc ("U$S 390.000  STREET 123, Palermo, Capital Federal, ...") plus a blurb;
+# td.txtbusc cells without a link (spacers) have no id and are skipped. One page per category.
+_ASHARDJIAN = {
+    "source_type": "selectors",
+    "enumeration": {
+        "mode": "index_pages",
+        "index_urls": ["/ventacasa.php", "/ventadeptos.php", "/ventalocales.php", "/ventaotros.php"],
+        "operation": "sale",
+        "pagination": {"type": "none"},
+    },
+    "card_selector": "td.txtbusc",
+    "fields": {
+        "publication_id": {"source": "selector_attr", "selector": "a.titbusc", "attr": "href", "regex": r"ID=(\d+)"},
+        "canonical_url": {"source": "selector_attr", "selector": "a.titbusc", "attr": "href", "absolute_url": True},
+        "price": {
+            "source": "selector_text", "selector": "a.titbusc", "regex": r"(U\$S\s*[\d.]+)",
+            "transform": "price_amount",
+        },
+        "currency": {
+            "source": "selector_text", "selector": "a.titbusc", "regex": r"(U\$S\s*[\d.]+)", "transform": "currency",
+        },
+        "address_block": {
+            "source": "selector_text", "selector": "a.titbusc", "regex": r"U\$S\s*[\d.]+\s+([^,]+),",
+            "transform": "strip",
+        },
+        "neighborhood": {
+            "source": "selector_text", "selector": "a.titbusc", "regex": r",\s*([^,]+),\s*Capital Federal",
+            "transform": "neighborhood",
+        },
+        "property_type": {"source": "card_text", "regex": _TYPE_RX},
+        "surface_m2": {"source": "card_text", "regex": r"(?i)(\d+(?:[.,]\d+)?)\s*m2", "transform": "m2"},
+        "surface_kind": {"source": "const", "value": "covered"},
+        "rooms": {"source": "card_text", "regex": r"(?i)(\d+)\s*dormitorios?", "transform": "first_int"},
+    },
+    "notes": (
+        "Table layout; four sale category pages, each one page. Blurb text carries type, m2 "
+        "('80 m2 cubiertos') and bedrooms. Only listings in Capital Federal use the ', Capital Federal' tail."
+    ),
+}
+
+# Lopez Magnolio (Issue #91): Houzez, but the preset's sale archive (/status/ventas/) and the
+# site's own taxonomy link (/estado/venta/) both 404. The working sale listing is the search
+# page behind the "Encontrar" form: /search-results/?status[]=venta, 15 cards per page with
+# WordPress /page/N/ pagination (page segment before the query string). Prices are
+# comma-thousands ("USD400,000"; "USD1" means "consultar"), and titles are street names, so the
+# neighborhood is looked up in the address (many addresses carry none, or are in Brazil).
+_LOPEZ_MAGNOLIO = preset_for(Platform.HOUZEZ)
+_LOPEZ_MAGNOLIO["enumeration"]["index_urls"] = ["/search-results/?status%5B%5D=venta"]
+_LOPEZ_MAGNOLIO["fields"]["price"] = {
+    "source": "selector_text", "selector": "li.item-price", "transform": "price_amount_intl",
+}
+_LOPEZ_MAGNOLIO["fields"]["neighborhood"] = {
+    "source": "selector_text", "selector": "address.item-address", "regex": _KNOWN_NEIGHBORHOOD_RX,
+    "transform": "neighborhood",
+}
+_LOPEZ_MAGNOLIO["notes"] = (
+    "Houzez, but sale listings live at /search-results/?status[]=venta (15 per page, /page/N/ before "
+    "the query). Comma-thousands prices; USD1 = consultar. Mixes Argentina and Brazil listings."
+)
+
 SITE_SPECS = {
     "guimatpropiedades.com.ar": _GUIMAT,
     "vegavende.com": _VEGA_VENDE,
@@ -447,6 +543,9 @@ SITE_SPECS = {
     "aranalfe.com": _ARANALFE,
     "achavalcornejo.com": _ACHAVAL,
     "beigel.com.ar": _BEIGEL,
+    "inmobiliariavillanueva.com": _VILLANUEVA,
+    "ashardjian.com.ar": _ASHARDJIAN,
+    "lopezmagnolio.com": _LOPEZ_MAGNOLIO,
 }
 
 
