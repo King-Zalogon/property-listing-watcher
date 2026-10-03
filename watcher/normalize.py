@@ -167,6 +167,19 @@ def _is_year_in_street_name(tokens, i):
     return i >= 2 and tokens[i - 1] == "de" and tokens[i - 2] in _MONTH_TOKENS
 
 
+def key_has_house_block(key):
+    """True when an ``address_block_key`` ends in a house-number block.
+
+    The block is the key's last token, but only when it is a number that isn't
+    the year of a "<month> de <year>" street name: the number-less
+    "15 de Noviembre de 1889" keys to "15 de noviembre de 1889", whose trailing
+    1889 is part of the name (Issue #65). Works on the key alone, so stale
+    stored keys are judged the same way.
+    """
+    tokens = (key or "").split()
+    return bool(tokens) and tokens[-1].isdigit() and not _is_year_in_street_name(tokens, len(tokens) - 1)
+
+
 def _house_number_index(tokens):
     """Index of the house number: the first digit-run AFTER a real street-name
     word (skipping the year of a "<month> de <year>" street name), or None."""
