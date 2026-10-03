@@ -33,6 +33,7 @@ from ..normalize import compute_cost_per_m2
 from ..services.matching import _candidates, all_matches
 from ..services.price_history import price_points
 from ..services.run_log import summarize
+from .client import CloudError
 from .repairs import pull_proposal_decisions, push_proposals
 from .site_requests import publish_candidates
 
@@ -47,10 +48,11 @@ class SyncReport:
     applied_criteria: int = 0   # web edits to a search applied locally
     imported_criteria: int = 0  # searches created on the web, imported as local rows
     repairs: list = field(default_factory=list)  # proposal decisions acted on
+    warnings: list = field(default_factory=list)  # a part of the sync was skipped, the rest ran
 
     def line(self):
         pushed = ", ".join(f"{k}={v}" for k, v in self.pushed.items())
-        repairs = "".join(f"; {m}" for m in self.repairs)
+        repairs = "".join(f"; {m}" for m in self.repairs) + "".join(f"; WARNING {w}" for w in self.warnings)
         criteria = (f"; criteria applied={self.applied_criteria} imported={self.imported_criteria}"
                     if self.applied_criteria or self.imported_criteria else "")
         return (f"pushed [{pushed or 'nothing'}]; triage pulled={self.pulled_triage} "
@@ -205,15 +207,23 @@ def push(client, report=None):
     report.pushed["runs"] = client.upsert("runs", list(run_rows()))
     report.pushed["triage"] = client.upsert(
         "triage", triage_rows(_get("triage_pushed_at")), on_conflict="listing_id")
-    report.pushed["criteria"] = client.upsert("search_criteria", criteria_rows(_get("criteria_pushed_at")))
-    _prune_criteria(client)
+    criteria_ok = True
+    try:
+        report.pushed["criteria"] = client.upsert("search_criteria", criteria_rows(_get("criteria_pushed_at")))
+        _prune_criteria(client)
+    except CloudError as exc:
+        # Most likely the cloud has not had supabase/migrations/20261004000000_search_criteria.sql
+        # applied yet. Everything else must still sync, and the criteria are retried next time.
+        criteria_ok = False
+        report.warnings.append(f"search criteria not pushed ({exc})")
     report.pushed["candidates"] = publish_candidates(client)
     report.pushed["proposals"] = push_proposals(client)
     client.upsert("sync_meta", [_row(key="last_push_at", value=started.isoformat(),
                                      updated_at=started)], on_conflict="key")
     _set("prices_pushed_at", started)
     _set("triage_pushed_at", started)
-    _set("criteria_pushed_at", started)
+    if criteria_ok:
+        _set("criteria_pushed_at", started)
     return report
 
 
@@ -279,7 +289,12 @@ def pull_criteria(client, report=None):
     created on the web (negative id) is imported once under a real local id and its cloud row is
     removed (the next push publishes it under that id); a web delete removes the local search."""
     report = report or SyncReport()
-    for row in client.select("search_criteria", {"select": "*", "order": "updated_at.asc"}):
+    try:
+        rows = client.select("search_criteria", {"select": "*", "order": "updated_at.asc"})
+    except CloudError as exc:   # table not there yet: skip, the rest of the sync still runs
+        report.warnings.append(f"search criteria not pulled ({exc})")
+        return report
+    for row in rows:
         rid = row["id"]
         updated = parse_datetime(row["updated_at"])
         if rid < 0:

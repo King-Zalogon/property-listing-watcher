@@ -8,6 +8,7 @@ from decimal import Decimal
 import pytest
 from django.utils import timezone
 
+from watcher.cloud.client import CloudError
 from watcher.cloud.sync import SyncReport, criteria_rows, pull_criteria, push
 from watcher.models import Operation, SearchCriteria
 
@@ -170,3 +171,38 @@ def test_editing_a_search_locally_stamps_updated_at(search):
     search.save(update_fields=["name"])                       # update_fields saves still stamp it
     search.refresh_from_db()
     assert search.updated_at > old
+
+
+# --- a cloud without the criteria table (migration not applied yet) must not break the sync ---------
+
+class _NoCriteriaTable(FakeCloud):
+    def _boom(self, table):
+        if table == "search_criteria":
+            raise CloudError("GET /search_criteria: HTTP 404 relation does not exist")
+
+    def select(self, table, params=None):
+        self._boom(table)
+        return super().select(table, params)
+
+    def upsert(self, table, rows, on_conflict="id"):
+        self._boom(table)
+        return super().upsert(table, rows, on_conflict)
+
+
+def test_missing_cloud_table_only_skips_the_criteria_part(search):
+    cloud = _NoCriteriaTable()
+    report = SyncReport()
+    pull_criteria(cloud, report)
+    push(cloud, report)
+    assert len(report.warnings) == 2 and "not pulled" in report.warnings[0] and "not pushed" in report.warnings[1]
+    assert "WARNING search criteria not pushed" in report.line()
+    assert "triage" in report.pushed                     # the rest of the push still ran
+    assert SearchCriteria.objects.get(pk=search.pk).name == "v1"
+
+
+def test_a_skipped_criteria_push_is_retried_once_the_table_exists(search):
+    broken = _NoCriteriaTable()
+    push(broken, SyncReport())
+    healthy = FakeCloud()
+    report = push(healthy, SyncReport())                  # the watermark did not advance past the failure
+    assert search.id in healthy.tables["search_criteria"] and report.pushed["criteria"] == 1
