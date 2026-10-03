@@ -264,3 +264,66 @@ def test_reject_stale_pending_flags_clears_exact_different_pair(two_sites):
     assert [f.pk for f in reject_stale_pending_flags()] == [flag.pk]
     flag.refresh_from_db()
     assert flag.status == DuplicateFlag.Status.REJECTED
+
+
+# --- Issue #65: a trailing "<month> de <year>" is not a house-number block ----
+
+@pytest.mark.parametrize("key,expected", [
+    ("25 de mayo 700", True),                       # block after a date-named street
+    ("15 de noviembre de 1889 2300", True),
+    ("giribone 2300", True),
+    ("monroe 1889", True),                          # a bare 4-digit number is a real block
+    ("15 de noviembre de 1889", False),             # the year is part of the name
+    ("11 de septiembre de 1888", False),
+    ("9 de julio", False),
+    ("vega", False),
+    ("", False),
+])
+def test_key_has_house_number_block(key, expected):
+    from watcher.normalize import key_has_house_number_block
+    assert key_has_house_number_block(key) is expected
+
+
+def test_numberless_year_street_never_anchors_a_duplicate(two_sites):
+    a, b = two_sites
+    _obs(_listing(a, "1", addr="15 de Noviembre de 1889"), price="80000", m2="47")
+    _obs(_listing(b, "2", addr="15 de Noviembre de 1889"), price="80000", m2="47")
+    find_duplicate_candidates()
+    assert DuplicateFlag.objects.count() == 0
+
+
+def test_stale_pre_fix_year_key_never_matches(two_sites):
+    # Rows keyed '15 de noviembre de 1800' by the pre-#25 normalizer, not yet re-keyed.
+    a, b = two_sites
+    la = _listing(a, "1", addr="15 de Noviembre de 1889"); _obs(la, price="1", m2="47")
+    lb = _listing(b, "2", addr="15 de Noviembre de 1889"); _obs(lb, price="1", m2="47")
+    Listing.objects.filter(pk__in=[la.pk, lb.pk]).update(address_block_key="15 de noviembre de 1800")
+    find_duplicate_candidates()
+    assert DuplicateFlag.objects.count() == 0
+
+
+def test_year_street_two_exact_different_numbers_not_flagged(two_sites):
+    # Unchanged by #65: 2345 vs 2350 are two exact, different doors (#44).
+    flags = _pair(two_sites, "15 de Noviembre de 1889 2345", "15 de Noviembre de 1889 2350",
+                  m2_a="60", m2_b="61")
+    assert flags.count() == 0
+
+
+def test_year_street_round_block_vs_exact_number_still_flagged(two_sites):
+    # Unchanged by #65: a round "2300" is a block approximation, so the block match applies.
+    flags = _pair(two_sites, "15 de Noviembre de 1889 2300", "15 de Noviembre de 1889 2345",
+                  m2_a="60", m2_b="61")
+    assert flags.count() == 1
+
+
+def test_reject_stale_pending_flags_clears_numberless_year_pair(two_sites):
+    a, b = two_sites
+    la = _listing(a, "1", addr="15 de Noviembre de 1889"); _obs(la, price="1", m2="47")
+    lb = _listing(b, "2", addr="15 de Noviembre de 1889"); _obs(lb, price="1", m2="47")
+    flag = DuplicateFlag.objects.create(
+        listing_a=la, listing_b=lb, match_reason="same block (key ended in the year)",
+        status=DuplicateFlag.Status.PENDING,
+    )
+    assert [f.pk for f in reject_stale_pending_flags()] == [flag.pk]
+    flag.refresh_from_db()
+    assert flag.status == DuplicateFlag.Status.REJECTED

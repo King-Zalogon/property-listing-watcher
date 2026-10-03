@@ -11,7 +11,7 @@ from decimal import Decimal
 from django.utils import timezone
 
 from ..models import DuplicateFlag, Listing, ListingStatus
-from ..normalize import address_block_key, exact_house_number
+from ..normalize import address_block_key, exact_house_number, key_has_house_number_block
 
 M2_TOLERANCE = Decimal("2.0")
 
@@ -34,7 +34,9 @@ def _is_degenerate_key(key):
     """
     if not key or not any(c.isalpha() for c in key):
         return True
-    return not key.split()[-1].isdigit()
+    # A trailing number only counts when it is a house-number block, not the year of a
+    # "<month> de <year>" street name (Issue #65).
+    return not key_has_house_number_block(key)
 
 
 def find_duplicate_candidates():
