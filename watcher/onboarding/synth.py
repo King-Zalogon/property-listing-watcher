@@ -279,14 +279,23 @@ def spec_for_cards(html, card_selector, index_url="/", operation="sale"):
 def detect_pagination(html, index_url):
     """{'type': 'query', 'param': ...} / {'type': 'page_path', ...} / none."""
     tree = HTMLParser(html or "")
-    for a in tree.css("a[href]"):
-        href = a.attributes.get("href") or ""
+    hrefs = [a.attributes.get("href") or "" for a in tree.css("a[href]")]
+    for href in hrefs:
         m = re.search(r"[?&](page|pagina|pag|p)=2\b", href)
         if m:
             return {"type": "query", "param": m.group(1)}
         if re.search(r"/(page|pagina)/2/?(\?|$)", href):
             word = re.search(r"/(page|pagina)/2", href).group(1)
             return {"type": "page_path", "pattern": word + "/{n}/"}
+    # Zero-based counters ("?pageNum_x=0&...=1"): trusted only when the same page-like
+    # param shows both 0 and 1, so page 1 is known to be 0.
+    values = {}
+    for href in hrefs:
+        for k, v in re.findall(r"[?&]((?:page|pagina|pag|p|pageNum)\w*)=(\d+)\b", href):
+            values.setdefault(k, set()).add(int(v))
+    for k, vs in values.items():
+        if 0 in vs and 1 in vs:
+            return {"type": "query", "param": k, "first": 0}
     return {"type": "none"}
 
 

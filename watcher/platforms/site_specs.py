@@ -265,6 +265,176 @@ _RAULPITA = {
     ),
 }
 
+# --- Specs found by the onboarding ladder's rung 3b synthesizer (Issue #89) --------------
+# Each was proposed by watcher.onboarding.synth from the live catalog page, then reviewed by
+# hand against a saved fixture: sale-only enumeration URL, pagination semantics checked with
+# one extra GET (page 2 returns different ids), neighborhoods from the card's own location
+# element where there is one instead of the synthesizer's keyword list.
+_TYPE_RX = (
+    r"(?i)\b(Departamento|Depto|Casa|PH|Dúplex|Duplex|Triplex|Monoambiente|Local|Oficina|Terreno"
+    r"|Lote|Cochera|Galpón|Quinta|Loft)\b"
+)
+
+# Desimone Grillo: ?operacion[]=1 is the site's own "Venta" filter. Pages are zero-based
+# (?pageNum_propiedades=0,1,2...), 20 cards each. Prices are "US$ 695.000" (AR dot-thousands).
+_DESIMONE = {
+    "source_type": "selectors",
+    "enumeration": {
+        "mode": "index_pages",
+        "index_urls": ["/propiedades.php?operacion%5B%5D=1"],
+        "operation": "sale",
+        "pagination": {"type": "query", "param": "pageNum_propiedades", "first": 0},
+    },
+    "card_selector": "div.thumbnail > div.caption",
+    "fields": {
+        "publication_id": {
+            "source": "selector_attr", "selector": "a.link-arrow", "attr": "href", "regex": r"id=(\d+)",
+        },
+        "canonical_url": {
+            "source": "selector_attr", "selector": "a.link-arrow", "attr": "href", "absolute_url": True,
+        },
+        "price": {"source": "selector_text", "selector": "span.precio", "transform": "price_amount"},
+        "currency": {"source": "selector_text", "selector": "span.precio", "transform": "currency"},
+        "surface_m2": {
+            "source": "selector_text", "selector": "ul.detalles-list", "regex": r"mts\.\s*([\d.,]+)",
+            "transform": "m2",
+        },
+        "surface_kind": {"source": "const", "value": "total"},
+        "rooms": {
+            "source": "selector_text", "selector": "ul.detalles-list", "regex": r"Hab\.\s*(\d+)",
+            "transform": "first_int",
+        },
+        "property_type": {"source": "selector_text", "selector": "div.propTitulo p", "regex": _TYPE_RX},
+        "neighborhood": {"source": "selector_text", "selector": "span.titulo", "transform": "neighborhood"},
+        "address_block": {"source": "selector_text", "selector": "div.caption > small", "transform": "strip"},
+    },
+    "notes": (
+        "Sale filter operacion[]=1; zero-based page param pageNum_propiedades (20 per page). "
+        "Cards have no operation text, so the sale-only URL is what keeps rentals out."
+    ),
+}
+
+# Oppel: ?p=N is a zero-based page counter inside the filter URL (ope=V sale, tipo=All).
+_OPPEL = {
+    "source_type": "selectors",
+    "enumeration": {
+        "mode": "index_pages",
+        "index_urls": ["/propiedades?p=0&b=All&ope=V&tipo=All&a1=All&m=&hasta=&loc=All&cal=All&cod="],
+        "operation": "sale",
+        "pagination": {"type": "query", "param": "p", "first": 0},
+    },
+    "card_selector": "div.row > div.col-sm-6",
+    "fields": {
+        "publication_id": {
+            "source": "selector_attr", "selector": "a", "attr": "href", "regex": r"(\d{3,})(?!.*\d{3,})",
+        },
+        "canonical_url": {"source": "selector_attr", "selector": "a", "attr": "href", "absolute_url": True},
+        "price": {"source": "selector_text", "selector": "h3 span", "transform": "price_amount"},
+        "currency": {"source": "selector_text", "selector": "h3 span", "transform": "currency"},
+        "surface_m2": {
+            "source": "selector_text", "selector": "div.card-image-rating p", "transform": "m2",
+            "regex": r"([\d.,]+)\s*m",
+        },
+        "surface_kind": {"source": "const", "value": "total"},
+        "property_type": {"source": "selector_text", "selector": "h2.tipoentit", "regex": _TYPE_RX},
+        "neighborhood": {
+            "source": "selector_text", "selector": "h4", "regex": r"-\s*([^-]+)$", "transform": "neighborhood",
+        },
+        "address_block": {"source": "selector_text", "selector": "h4", "transform": "strip"},
+    },
+    "notes": "Zero-based ?p= counter inside the sale filter URL; 14 cards per page.",
+}
+
+# Aranalfe: /propiedades/?operacion[]=1 (sale, all types); pages are
+# /propiedades/page/N/?operacion[]=1 (the page segment sits before the query string).
+_ARANALFE = {
+    "source_type": "selectors",
+    "enumeration": {
+        "mode": "index_pages",
+        "index_urls": ["/propiedades/?operacion%5B%5D=1"],
+        "operation": "sale",
+        "pagination": {"type": "page_path", "pattern": "page/{n}/"},
+    },
+    "card_selector": "div.col-xxl-3 > a.card-property",
+    "fields": {
+        "publication_id": {"source": "card_attr", "attr": "href", "regex": r"(\d{5,})"},
+        "canonical_url": {"source": "card_attr", "attr": "href", "absolute_url": True},
+        "price": {"source": "selector_text", "selector": "p.amount", "transform": "price_amount"},
+        "currency": {"source": "selector_text", "selector": "p.amount", "transform": "currency"},
+        "surface_m2": {"source": "selector_text", "selector": "p.total", "transform": "m2"},
+        "surface_kind": {"source": "const", "value": "total"},
+        "property_type": {"source": "selector_text", "selector": "p.type", "regex": _TYPE_RX},
+        "neighborhood": {
+            "source": "selector_text", "selector": "p.district", "regex": r",\s*([^,]+)$",
+            "transform": "neighborhood",
+        },
+        "operation": {"source": "selector_text", "selector": "p.type", "transform": "operation"},
+        "address_block": {"source": "selector_text", "selector": "p.name", "transform": "strip"},
+    },
+    "notes": "Sale filter operacion[]=1; WordPress-style /page/N/ before the query string.",
+}
+
+# Achaval Cornejo: /propiedades/operacion/venta/ with /page/N/ pagination (about 34 pages).
+# Many cards are units in developments: the title doubles as the address, and the card has no
+# property-type word.
+_ACHAVAL = {
+    "source_type": "selectors",
+    "enumeration": {
+        "mode": "index_pages",
+        "index_urls": ["/propiedades/operacion/venta/"],
+        "operation": "sale",
+        "pagination": {"type": "page_path", "pattern": "page/{n}/"},
+    },
+    "card_selector": "div.feed-properties > div.item",
+    "fields": {
+        "publication_id": {
+            "source": "selector_attr", "selector": "a", "attr": "href", "regex": r"/propiedad/(\d+)",
+        },
+        "canonical_url": {"source": "selector_attr", "selector": "a", "attr": "href", "absolute_url": True},
+        "price": {"source": "selector_text", "selector": "div.price p", "transform": "price_amount"},
+        "currency": {"source": "selector_text", "selector": "div.price p", "transform": "currency"},
+        "surface_m2": {"source": "selector_text", "selector": "p.surface", "transform": "m2"},
+        "surface_kind": {"source": "const", "value": "total"},
+        "neighborhood": {"source": "selector_text", "selector": "p.address", "transform": "neighborhood"},
+        "operation": {"source": "selector_text", "selector": "span.operation", "transform": "operation"},
+        "address_block": {"source": "selector_text", "selector": "div.title h2", "transform": "strip"},
+    },
+    "notes": "About 34 pages of ~24; mostly development units. No property type on the card.",
+}
+
+# Beigel: a single /comprar page with 8 cards, no pagination. Card text reads
+# "street number| Neighborhood | blurb".
+_BEIGEL = {
+    "source_type": "selectors",
+    "enumeration": {
+        "mode": "index_pages",
+        "index_urls": ["/comprar"],
+        "operation": "sale",
+        "pagination": {"type": "none"},
+    },
+    "card_selector": "div > a.card",
+    "fields": {
+        "publication_id": {"source": "card_attr", "attr": "href", "regex": r"(\d{3,})(?!.*\d{3,})"},
+        "canonical_url": {"source": "card_attr", "attr": "href", "absolute_url": True},
+        "price": {"source": "selector_text", "selector": "h3.card-price", "transform": "price_amount"},
+        "currency": {"source": "selector_text", "selector": "h3.card-price", "transform": "currency"},
+        "surface_kind": {"source": "const", "value": "total"},
+        "rooms": {
+            "source": "selector_text", "selector": "h2.card-title", "regex": r"(?i)(\d+)\s*(?:amb|dorm)",
+            "transform": "first_int",
+        },
+        "property_type": {"source": "selector_text", "selector": "h2.card-title", "regex": _TYPE_RX},
+        "neighborhood": {
+            "source": "selector_text", "selector": "p.card-text", "regex": r"\|\s*([^|]+?)\s*\|",
+            "transform": "neighborhood",
+        },
+        "address_block": {
+            "source": "selector_text", "selector": "p.card-text", "regex": r"^([^|]+)", "transform": "strip",
+        },
+    },
+    "notes": "Single page. Price 'u$s 1' on a card means 'consultar', not a real price.",
+}
+
 SITE_SPECS = {
     "guimatpropiedades.com.ar": _GUIMAT,
     "vegavende.com": _VEGA_VENDE,
@@ -272,6 +442,11 @@ SITE_SPECS = {
     "marcoliniprop.com": _MARCOLINI,
     "horanis.ar": _HORANIS,
     "raulpita.com": _RAULPITA,
+    "desimonegrillo.com.ar": _DESIMONE,
+    "oppel.com.ar": _OPPEL,
+    "aranalfe.com": _ARANALFE,
+    "achavalcornejo.com": _ACHAVAL,
+    "beigel.com.ar": _BEIGEL,
 }
 
 

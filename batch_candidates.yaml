@@ -79,3 +79,20 @@
   platform_hint: tokko
   site_config:
     tokko_category_path: /comprar
+
+# --- Issue #89: specs found by the ladder's rung 3b synthesizer, reviewed by hand -
+- name: "Desimone Grillo"
+  url: "https://desimonegrillo.com.ar"
+  platform_hint: custom
+- name: "Oppel"
+  url: "https://oppel.com.ar"
+  platform_hint: custom
+- name: "Aranalfe"
+  url: "https://aranalfe.com"
+  platform_hint: custom
+- name: "Achaval Cornejo"
+  url: "https://achavalcornejo.com"
+  platform_hint: custom
+- name: "Beigel"
+  url: "https://beigel.com.ar"
+  platform_hint: custom
