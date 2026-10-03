@@ -2,7 +2,8 @@
 
 The laptop is the source of truth for everything it crawls. The only data
 that flows cloud -> laptop is what the user does in the web viewer: triage
-(seen / dismissed / note) and site requests (see site_requests.py).
+(seen / dismissed / note), the search criteria (the filters, Issue #110) and site
+requests (see site_requests.py).
 
 Triage conflicts resolve by timestamp: each side stamps its own changes
 (``Listing.triage_updated_at`` locally, ``triage.updated_at`` in the cloud,
@@ -17,7 +18,17 @@ from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from ..models import Listing, ListingStatus, Observation, Site, SyncState, WatchRun
+from ..models import (
+    Currency,
+    Listing,
+    ListingStatus,
+    Observation,
+    Operation,
+    SearchCriteria,
+    Site,
+    SyncState,
+    WatchRun,
+)
 from ..normalize import compute_cost_per_m2
 from ..services.matching import _candidates, all_matches
 from ..services.price_history import price_points
@@ -33,13 +44,17 @@ class SyncReport:
     pushed: dict = field(default_factory=dict)   # table -> rows
     pulled_triage: int = 0
     applied_triage: int = 0
+    applied_criteria: int = 0   # web edits to a search applied locally
+    imported_criteria: int = 0  # searches created on the web, imported as local rows
     repairs: list = field(default_factory=list)  # proposal decisions acted on
 
     def line(self):
         pushed = ", ".join(f"{k}={v}" for k, v in self.pushed.items())
         repairs = "".join(f"; {m}" for m in self.repairs)
+        criteria = (f"; criteria applied={self.applied_criteria} imported={self.imported_criteria}"
+                    if self.applied_criteria or self.imported_criteria else "")
         return (f"pushed [{pushed or 'nothing'}]; triage pulled={self.pulled_triage} "
-                f"applied={self.applied_triage}{repairs}")
+                f"applied={self.applied_triage}{criteria}{repairs}")
 
 
 # -- watermarks ---------------------------------------------------------------
@@ -145,6 +160,37 @@ def triage_rows(since):
                  updated_at=li.triage_updated_at) for li in qs]
 
 
+def _pair(low, high):
+    """The cloud rejects max < min (a CHECK); an inconsistent local row must not abort the sync."""
+    return (low, None) if low is not None and high is not None and high < low else (low, high)
+
+
+def criteria_rows(since=None):
+    qs = SearchCriteria.objects.order_by("id")
+    if since:
+        qs = qs.filter(updated_at__gt=since)
+    for c in qs:
+        price_min, price_max = _pair(c.price_min, c.price_max)
+        m2_min, m2_max = _pair(c.m2_min, c.m2_max)
+        rooms_min, rooms_max = _pair(c.rooms_min, c.rooms_max)
+        yield _row(id=c.id, name=(c.name or "My search")[:120], enabled=c.enabled,
+                   neighborhoods=[str(n) for n in (c.neighborhoods or [])][:50],
+                   operation_type=c.operation_type, price_currency=c.price_currency,
+                   price_min=price_min, price_max=price_max, m2_min=m2_min, m2_max=m2_max,
+                   property_types=[str(t) for t in (c.property_types or [])][:50],
+                   rooms_min=rooms_min, rooms_max=rooms_max, deleted=False, updated_at=c.updated_at)
+
+
+def _prune_criteria(client):
+    """Drop cloud rows of searches that no longer exist locally (deleted on the laptop)."""
+    local = set(SearchCriteria.objects.values_list("id", flat=True))
+    cloud = [r["id"] for r in client.select("search_criteria", {"select": "id", "id": "gt.0"})]
+    gone = [i for i in cloud if i not in local]
+    if gone:
+        client.delete("search_criteria", {"id": "in.(" + ",".join(str(i) for i in gone) + ")"})
+    return len(gone)
+
+
 def push(client, report=None):
     report = report or SyncReport()
     started = timezone.now()
@@ -159,12 +205,15 @@ def push(client, report=None):
     report.pushed["runs"] = client.upsert("runs", list(run_rows()))
     report.pushed["triage"] = client.upsert(
         "triage", triage_rows(_get("triage_pushed_at")), on_conflict="listing_id")
+    report.pushed["criteria"] = client.upsert("search_criteria", criteria_rows(_get("criteria_pushed_at")))
+    _prune_criteria(client)
     report.pushed["candidates"] = publish_candidates(client)
     report.pushed["proposals"] = push_proposals(client)
     client.upsert("sync_meta", [_row(key="last_push_at", value=started.isoformat(),
                                      updated_at=started)], on_conflict="key")
     _set("prices_pushed_at", started)
     _set("triage_pushed_at", started)
+    _set("criteria_pushed_at", started)
     return report
 
 
@@ -199,9 +248,64 @@ def pull_triage(client, report=None):
     return report
 
 
+def _criteria_values(row):
+    """Local field values from a cloud row, tolerant of anything the web could send."""
+    def number(v):
+        return None if v is None else Decimal(str(v))
+
+    def count(v):
+        return None if v is None else int(v)
+
+    def words(v):
+        return [str(w).strip() for w in (v or []) if w is not None and str(w).strip()]
+
+    operation = row.get("operation_type")
+    currency = row.get("price_currency")
+    return {
+        "name": (str(row.get("name") or "").strip() or "My search")[:120],
+        "enabled": bool(row.get("enabled")),
+        "neighborhoods": words(row.get("neighborhoods")),
+        "operation_type": operation if operation in Operation.values else Operation.SALE,
+        "price_currency": currency if currency in Currency.values else Currency.USD,
+        "price_min": number(row.get("price_min")), "price_max": number(row.get("price_max")),
+        "m2_min": number(row.get("m2_min")), "m2_max": number(row.get("m2_max")),
+        "property_types": words(row.get("property_types")),
+        "rooms_min": count(row.get("rooms_min")), "rooms_max": count(row.get("rooms_max")),
+    }
+
+
+def pull_criteria(client, report=None):
+    """Apply the web's edits to the search criteria (Issue #110). The newer edit wins; a search
+    created on the web (negative id) is imported once under a real local id and its cloud row is
+    removed (the next push publishes it under that id); a web delete removes the local search."""
+    report = report or SyncReport()
+    for row in client.select("search_criteria", {"select": "*", "order": "updated_at.asc"}):
+        rid = row["id"]
+        updated = parse_datetime(row["updated_at"])
+        if rid < 0:
+            if not row.get("deleted"):
+                SearchCriteria(**_criteria_values(row)).save()
+                report.imported_criteria += 1
+            client.delete("search_criteria", {"id": f"eq.{rid}"})
+            continue
+        local = SearchCriteria.objects.filter(pk=rid).first()
+        if row.get("deleted"):
+            if local is not None:
+                local.delete()
+                report.applied_criteria += 1
+            client.delete("search_criteria", {"id": f"eq.{rid}"})
+            continue
+        if local is None or local.updated_at >= updated:
+            continue  # deleted on the laptop (push prunes the cloud row), or the laptop edited later
+        SearchCriteria.objects.filter(pk=rid).update(**_criteria_values(row), updated_at=updated)
+        report.applied_criteria += 1
+    return report
+
+
 def pull(client, report=None):
-    """Everything the web wrote: triage, then decisions on repair proposals."""
+    """Everything the web wrote: triage, the search criteria, then decisions on repair proposals."""
     report = pull_triage(client, report)
+    pull_criteria(client, report)
     report.repairs = pull_proposal_decisions(client)
     return report
 

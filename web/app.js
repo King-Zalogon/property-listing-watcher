@@ -1,6 +1,7 @@
 // Property Watcher web viewer: hash-routed single page over the cloud copy.
 //   #/                 matches (filters in the hash query: show, sort, search, hide_seen)
 //   #/listing/<id>     one listing: price history, triage, note
+//   #/searches         the search criteria (filters): edit, add, delete; the laptop applies them
 //   #/sites            site health + recent runs
 //   #/requests         ask the laptop to start watching a new site
 import { api, ApiError, currentEmail, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
@@ -46,6 +47,7 @@ async function route() {
   });
   try {
     if (path.startsWith("/listing/")) await renderListing(path.split("/")[2]);
+    else if (path === "/searches") await renderSearches();
     else if (path === "/sites") await renderSites();
     else if (path === "/requests") await renderRequests();
     else await renderMatches(params);
@@ -602,6 +604,114 @@ function requestActions(r) {
   return el("div", { class: "request-decision" },
     act("✓ Approve", () => api.decideRequest(r.id, "approve"), "btn btn-small btn-primary"),
     act("✕ Reject", () => api.decideRequest(r.id, "reject")));
+}
+
+// ---- searches (the filters) -------------------------------------------------------
+
+const OPERATION_OPTIONS = [["sale", "Sale"], ["rent", "Rent"]];
+const CURRENCY_OPTIONS = [["USD", "USD"], ["ARS", "ARS"]];
+
+const listText = (values) => (values || []).join(", ");
+const listValue = (text) => text.split(",").map((part) => part.trim()).filter(Boolean);
+
+function numberValue(text, label, whole = false) {
+  const clean = text.trim().replace(",", ".");
+  if (!clean) return null;
+  const n = Number(clean);
+  if (!Number.isFinite(n) || n < 0 || (whole && !Number.isInteger(n))) {
+    throw new Error(`${label} must be a ${whole ? "whole " : ""}number, 0 or more.`);
+  }
+  return n;
+}
+
+function searchCard(search) {
+  const key = `s${String(search.id).replace("-", "n")}`;
+  const error = el("div", { class: "banner bad", role: "alert", hidden: true });
+  const text = (name, label, value, { wide = false, ...attrs } = {}) => {
+    const input = el("input", { type: "text", id: `${key}-${name}`, name, value: value ?? "", autocomplete: "off", ...attrs });
+    return [el("label", { class: `field ${wide ? "wide" : ""}`.trim(), for: `${key}-${name}` }, el("span", {}, label), input), input];
+  };
+  const select = (name, label, options, value) => {
+    const input = el("select", { id: `${key}-${name}`, name },
+      options.map(([v, l]) => el("option", { value: v, selected: v === value }, l)));
+    return [el("label", { class: "field", for: `${key}-${name}` }, el("span", {}, label), input), input];
+  };
+  const number = (name, label, value) => text(name, label, value ?? "", { inputmode: "decimal" });
+  const [nameField, name] = text("name", "Name", search.name, { maxlength: 120 });
+  const enabled = el("input", { type: "checkbox", id: `${key}-enabled`, name: "enabled", checked: search.enabled });
+  const [opField, operation] = select("operation_type", "Operation", OPERATION_OPTIONS, search.operation_type);
+  const [curField, currency] = select("price_currency", "Price currency", CURRENCY_OPTIONS, search.price_currency);
+  const [pminField, pmin] = number("price_min", "Price min", search.price_min);
+  const [pmaxField, pmax] = number("price_max", "Price max", search.price_max);
+  const [mminField, mmin] = number("m2_min", "m² min", search.m2_min);
+  const [mmaxField, mmax] = number("m2_max", "m² max", search.m2_max);
+  const [rminField, rmin] = number("rooms_min", "Rooms min", search.rooms_min);
+  const [rmaxField, rmax] = number("rooms_max", "Rooms max", search.rooms_max);
+  const [hoodField, hoods] = text("neighborhoods", "Neighborhoods (comma-separated, e.g. Villa Urquiza, Belgrano)",
+    listText(search.neighborhoods), { wide: true });
+  const [typeField, types] = text("property_types", "Property types (comma-separated; blank for any)",
+    listText(search.property_types), { wide: true });
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
+  const fail = (message) => { error.textContent = message; error.hidden = false; save.disabled = false; };
+  return el("form", { class: "card search-form", novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    error.hidden = true;
+    let fields;
+    try {
+      fields = {
+        name: name.value.trim() || "My search", enabled: enabled.checked,
+        operation_type: operation.value, price_currency: currency.value,
+        price_min: numberValue(pmin.value, "Price min"), price_max: numberValue(pmax.value, "Price max"),
+        m2_min: numberValue(mmin.value, "m² min"), m2_max: numberValue(mmax.value, "m² max"),
+        rooms_min: numberValue(rmin.value, "Rooms min", true), rooms_max: numberValue(rmax.value, "Rooms max", true),
+        neighborhoods: listValue(hoods.value), property_types: listValue(types.value),
+      };
+    } catch (err) {
+      return fail(err.message);
+    }
+    for (const [lo, hi, label] of [["price_min", "price_max", "Price"], ["m2_min", "m2_max", "m²"], ["rooms_min", "rooms_max", "Rooms"]]) {
+      if (fields[lo] !== null && fields[hi] !== null && fields[hi] < fields[lo]) return fail(`${label} max must be at least ${label} min.`);
+    }
+    save.disabled = true;
+    try {
+      await api.saveSearch(search.id, fields);
+      toast("Saved. Your laptop applies it, and recomputes the matches, on its next sync.");
+      route();
+    } catch (err) {
+      fail(`Couldn't save: ${err.message}`);
+    }
+  } },
+    el("h2", {}, search.name),
+    error,
+    el("label", { class: "check", for: `${key}-enabled` }, enabled, el("span", {}, "Enabled")),
+    el("div", { class: "search-grid" }, nameField, opField, curField, pminField, pmaxField, mminField, mmaxField,
+      rminField, rmaxField, hoodField, typeField),
+    el("div", { class: "search-actions" }, save,
+      el("button", { class: "btn", type: "button", onclick: async () => {
+        if (!window.confirm(`Delete the search "${search.name}"?`)) return;
+        try { await api.deleteSearch(search.id); toast("Deleted. The laptop removes it on its next sync."); route(); }
+        catch (err) { toast(`Couldn't delete: ${err.message}`); }
+      } }, "Delete")));
+}
+
+async function renderSearches() {
+  const searches = await api.searches();
+  const add = el("button", { class: "btn btn-primary", type: "button", onclick: async (e) => {
+    e.target.disabled = true;
+    try {
+      // Like the laptop's own panel, a new search starts off so a half-edited one never changes Matches.
+      await api.createSearch({ name: "New search", enabled: false });
+      toast("Added (off). Set it up and enable it, then save.");
+      route();
+    } catch (err) {
+      toast(`Couldn't add: ${err.message}`);
+      e.target.disabled = false;
+    }
+  } }, "Add a search");
+  mount(main, el("h1", {}, "Searches"),
+    el("p", { class: "muted" }, "A listing is a match if it fits any enabled search. Changes are applied by your laptop on its next sync, which also recomputes the matches."),
+    searches.length ? searches.map(searchCard) : el("p", { class: "empty" }, "No searches yet. Add one; your laptop picks it up on its next sync."),
+    add);
 }
 
 route();

@@ -10,9 +10,9 @@ import pytest
 from django.utils import timezone
 
 from watcher.cloud.client import CloudClient
-from watcher.cloud.sync import pull_triage, push, sync
+from watcher.cloud.sync import pull_criteria, pull_triage, push, sync
 from watcher.devtools import cloudstack
-from watcher.models import Listing, Observation
+from watcher.models import Listing, Observation, SearchCriteria
 
 _ok, _why = cloudstack.available()
 if not _ok and os.environ.get("PW_REQUIRE_CLOUDSTACK"):  # CI: never skip silently
@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(not _ok, reason=f"local Supabase emulator unavai
 
 VIEWER = "viewer@example.com"
 STRANGER = "stranger@example.com"
-TABLES = "viewers, sites, listings, price_points, triage, runs, site_requests, sync_meta"
+TABLES = "viewers, sites, listings, price_points, triage, runs, site_requests, sync_meta, search_criteria"
 PORTAL_OWNER = "portal-owner@example.com"
 PORTAL_DIRECT = "portal-direct@example.com"
 PORTAL_GROUP = "portal-group@example.com"
@@ -530,3 +530,74 @@ def test_laptop_carries_out_web_proposal_decisions(sb, cloud, decision, status, 
                    f"where id = {p.id}") == f"{status}|-"
     push(cloud)                                                    # idempotent afterwards
     assert pull(cloud, SyncReport()).repairs == []
+
+
+# -- search criteria both ways (Issue #110) -------------------------------------------------------
+
+def test_viewer_reads_and_edits_the_criteria_a_stranger_cannot(sb, cloud, match_world):
+    push(cloud)
+    crit = SearchCriteria.objects.get()
+    with _as(sb, VIEWER) as v:
+        [row] = v.get("/search_criteria", params={"select": "id,name"}).json()
+        assert row == {"id": crit.id, "name": "vu"}
+        edit = v.patch("/search_criteria", params={"id": f"eq.{crit.id}"}, json={"price_max": 70000},
+                       headers={"Prefer": "return=representation"})
+        assert edit.status_code == 200 and Decimal(str(edit.json()[0]["price_max"])) == Decimal("70000")
+    with _as(sb, STRANGER) as s:
+        assert s.get("/search_criteria").json() == []
+        blocked = s.patch("/search_criteria", params={"id": f"eq.{crit.id}"}, json={"price_max": 1},
+                          headers={"Prefer": "return=representation"})
+        assert blocked.status_code in (401, 403) or blocked.json() == []   # RLS hides the row
+
+
+def test_viewer_creates_with_a_negative_id_cannot_forge_ids_or_hard_delete(sb, cloud, match_world):
+    push(cloud)
+    with _as(sb, VIEWER) as v:
+        made = v.post("/search_criteria", json={"name": "From phone", "neighborhoods": ["Belgrano"]},
+                      headers={"Prefer": "return=representation"})
+        assert made.status_code == 201 and made.json()[0]["id"] < 0
+        assert v.post("/search_criteria", json={"id": 99, "name": "forged"}).status_code in (401, 403)
+        assert v.delete("/search_criteria", params={"id": f"eq.{made.json()[0]['id']}"}).status_code in (401, 403)
+        bad = v.post("/search_criteria", json={"name": "bad", "price_min": 90, "price_max": 10})
+        assert bad.status_code == 400                        # CHECK: max >= min
+        hide = v.patch("/search_criteria", params={"id": f"eq.{made.json()[0]['id']}"}, json={"deleted": True})
+        assert hide.status_code in (200, 204)                 # a web delete is a soft delete
+
+
+def test_web_edit_reaches_the_laptop_and_changes_the_matches(sb, cloud, match_world):
+    push(cloud)
+    crit = SearchCriteria.objects.get()
+    with _as(sb, VIEWER) as v:                                # the owner tightens the budget on the phone
+        v.patch("/search_criteria", params={"id": f"eq.{crit.id}"}, json={"price_max": 50000})
+    report = sync(cloud)
+    crit.refresh_from_db()
+    assert report.applied_criteria == 1 and crit.price_max == Decimal("50000")
+    with _as(sb, VIEWER) as v:                                # matches were recomputed with the new filter
+        [row] = v.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert row["is_match"] is False
+
+
+def test_search_created_on_the_web_becomes_a_local_search_once(sb, cloud, match_world):
+    push(cloud)
+    with _as(sb, VIEWER) as v:
+        v.post("/search_criteria", json={"name": "Coghlan", "neighborhoods": ["Coghlan"], "operation_type": "sale"})
+    report = sync(cloud)
+    created = SearchCriteria.objects.get(name="Coghlan")
+    assert report.imported_criteria == 1 and created.id > 0
+    with _as(sb, VIEWER) as v:                                # the negative row is gone, the real one is there
+        ids = sorted(r["id"] for r in v.get("/search_criteria", params={"select": "id"}).json())
+    assert ids == sorted([SearchCriteria.objects.get(name="vu").id, created.id])
+    assert sync(cloud).imported_criteria == 0
+
+
+def test_web_delete_removes_the_local_search_and_a_local_delete_removes_the_cloud_row(sb, cloud, match_world):
+    extra = SearchCriteria.objects.create(name="second", neighborhoods=["Belgrano"])
+    push(cloud)
+    vu = SearchCriteria.objects.get(name="vu")
+    with _as(sb, VIEWER) as v:
+        v.patch("/search_criteria", params={"id": f"eq.{extra.id}"}, json={"deleted": True})
+    pull_criteria(cloud)
+    assert not SearchCriteria.objects.filter(pk=extra.id).exists()
+    vu.delete()                                               # deleted on the laptop
+    push(cloud)
+    assert sb.psql("select count(*) from search_criteria") == "0"
