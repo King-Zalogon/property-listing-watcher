@@ -26,9 +26,7 @@ GitHub repo → **Settings → Secrets and variables → Actions → New reposit
 
 | Secret | Value |
 |---|---|
-| `SUPABASE_ACCESS_TOKEN` | supabase.com → Account → Access Tokens → Generate |
-| `SUPABASE_PROJECT_REF` | the Reference ID from step 1.2 |
-| `SUPABASE_DB_PASSWORD` | the database password from step 1.1 |
+| `SUPABASE_DB_URL` | Supabase Dashboard → **Connect** → **Session Pooler** → copy the connection URI and replace its password placeholder with the database password from step 1.1. URL-encode reserved characters in the password. Use the Session Pooler URI (IPv4, port 5432), not the direct database URI. |
 
 Then **Actions → Supabase migrations → Run workflow**. Future schema changes
 are applied automatically when they reach `main`. The final
@@ -37,6 +35,13 @@ authenticated grants after the older standalone setup migration and gates the
 viewer on the `property-listing-watcher` app grant. Run the full migration set
 in order. (Alternative without secrets: paste each file of
 `supabase/migrations/`, in order, into Supabase → SQL Editor → Run.)
+
+Keep `SUPABASE_DB_URL` only in this repository's GitHub Actions secret store;
+do not add it to Vercel or browser-facing environment variables. The migration
+workflow connects directly through the Session Pooler, so it does not need a
+Supabase Management API access token. After adding `SUPABASE_DB_URL`, the old
+`SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`, and `SUPABASE_DB_PASSWORD`
+repository secrets are no longer used by this workflow and can be deleted.
 
 After deploying the viewer, register its Vercel URL in the portal:
 
