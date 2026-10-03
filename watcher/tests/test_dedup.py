@@ -264,3 +264,48 @@ def test_reject_stale_pending_flags_clears_exact_different_pair(two_sites):
     assert [f.pk for f in reject_stale_pending_flags()] == [flag.pk]
     flag.refresh_from_db()
     assert flag.status == DuplicateFlag.Status.REJECTED
+
+
+# --- Issue #65: the year of a number-less "<month> de <year>" street is no block --
+
+NOVIEMBRE = "15 de Noviembre de 1889"
+
+
+@pytest.mark.parametrize("key, expected", [
+    ("15 de noviembre de 1889", False),     # number-less date street: the year is the name
+    ("15 de noviembre de 1889 2300", True),
+    ("9 de julio", False),
+    ("mendoza 5200", True),
+    ("vega", False),
+    ("", False),
+])
+def test_key_has_house_block(key, expected):
+    from watcher.normalize import key_has_house_block
+    assert key_has_house_block(key) is expected
+
+
+def test_numberless_month_year_street_not_flagged(two_sites):
+    assert _pair(two_sites, NOVIEMBRE, NOVIEMBRE, m2_a="60", m2_b="61").count() == 0
+
+
+def test_month_year_street_with_house_number_keeps_block_rules(two_sites):
+    # A round block number on one side: block-level comparison still flags.
+    assert _pair(two_sites, f"{NOVIEMBRE} 2345", f"{NOVIEMBRE} 2300", m2_a="60", m2_b="61").count() == 1
+
+
+def test_month_year_street_exact_different_numbers_not_flagged(two_sites):
+    # Both exact and different: different buildings (Issue #44).
+    assert _pair(two_sites, f"{NOVIEMBRE} 2345", f"{NOVIEMBRE} 2350", m2_a="60", m2_b="61").count() == 0
+
+
+def test_reject_stale_pending_flags_clears_numberless_month_year_pair(two_sites):
+    a, b = two_sites
+    la = _listing(a, "1", addr=NOVIEMBRE); _obs(la, price="1", m2="60")
+    lb = _listing(b, "2", addr=NOVIEMBRE); _obs(lb, price="1", m2="61")
+    flag = DuplicateFlag.objects.create(
+        listing_a=la, listing_b=lb, match_reason="same block (15 de noviembre de 1889)",
+        status=DuplicateFlag.Status.PENDING,
+    )
+    assert [f.pk for f in reject_stale_pending_flags()] == [flag.pk]
+    flag.refresh_from_db()
+    assert flag.status == DuplicateFlag.Status.REJECTED
