@@ -15,8 +15,11 @@
   the Supabase **service_role** key, which never leaves the laptop's `.env`.
 - **The web viewer** signs in with Supabase Auth and can only read, plus write
   its own triage (seen / dismissed / note) and request a new site to watch.
-- **Row-level security** gates every table on `public.viewers` (e-mails from
-  `PW_VIEWER_EMAILS`, synced by the laptop), so an open sign-up reads nothing.
+- **Row-level security** gates every table on the app's access check. When
+  installed alongside Zalonline, the viewer uses `can_access_application` and
+  the `property-listing-watcher` user/group grants. A standalone Supabase
+  project keeps the `public.viewers` e-mail allowlist synced from
+  `PW_VIEWER_EMAILS`.
 - **Triage** syncs both ways; the side that changed most recently wins. Sync
   always pulls before pushing.
 - **Sites needing review** (web requests the laptop couldn't auto-approve, plus
@@ -30,8 +33,10 @@
   shows it with Apply / Dismiss. The web only records the decision; the next
   cycle's pull step carries it out before crawling.
 
-Schema: `supabase/migrations/*.sql`. Sync: `watcher/cloud/`
-(`python manage.py cloud_sync`).
+Schema: `supabase/migrations/*.sql`. The final integration migration restores
+the portal's authenticated table grants after the legacy standalone migration
+and enables central app grants when the portal schema exists. Sync:
+`watcher/cloud/` (`python manage.py cloud_sync`).
 
 ## Web viewer (`web/`)
 

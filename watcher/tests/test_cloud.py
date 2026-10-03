@@ -22,11 +22,65 @@ pytestmark = pytest.mark.skipif(not _ok, reason=f"local Supabase emulator unavai
 VIEWER = "viewer@example.com"
 STRANGER = "stranger@example.com"
 TABLES = "viewers, sites, listings, price_points, triage, runs, site_requests, sync_meta"
+PORTAL_OWNER = "portal-owner@example.com"
+PORTAL_DIRECT = "portal-direct@example.com"
+PORTAL_GROUP = "portal-group@example.com"
+PORTAL_STRANGER = "portal-stranger@example.com"
+
+PORTAL_SCHEMA = """
+create table public.portal_profiles (user_id uuid primary key, role text not null);
+create table public.applications (id uuid primary key, slug text not null, is_enabled boolean not null);
+create table public.portal_groups (id uuid primary key, name text not null);
+create table public.group_memberships (group_id uuid not null, user_id uuid not null);
+create table public.user_app_access (application_id uuid not null, user_id uuid not null);
+create table public.group_app_access (application_id uuid not null, group_id uuid not null);
+create table public.activity_events (
+  id bigint generated always as identity primary key, actor_id uuid, action text not null
+);
+alter table public.applications enable row level security;
+grant select on public.applications to authenticated;
+create or replace function public.is_portal_owner() returns boolean
+  language sql stable security definer set search_path = '' as $$
+    select exists (
+      select 1 from public.portal_profiles p
+      where p.user_id = (select auth.uid()) and p.role = 'owner'
+    );
+  $$;
+create or replace function public.can_access_application(target_id uuid) returns boolean
+  language sql stable security definer set search_path = '' as $$
+    select public.is_portal_owner()
+      or exists (
+        select 1 from public.user_app_access a
+        where a.application_id = target_id and a.user_id = (select auth.uid())
+      )
+      or exists (
+        select 1 from public.group_app_access a
+        join public.group_memberships m on m.group_id = a.group_id
+        where a.application_id = target_id and m.user_id = (select auth.uid())
+      );
+  $$;
+create policy portal_apps_read on public.applications
+  for select to authenticated using (public.can_access_application(id));
+"""
 
 
 @pytest.fixture(scope="module")
 def stack():
     with cloudstack.LocalSupabase(users={VIEWER: "pw", STRANGER: "pw"}, serve_web=False) as sb:
+        yield sb
+
+
+@pytest.fixture(scope="module")
+def shared_stack():
+    users = {
+        PORTAL_OWNER: "pw",
+        PORTAL_DIRECT: "pw",
+        PORTAL_GROUP: "pw",
+        PORTAL_STRANGER: "pw",
+    }
+    with cloudstack.LocalSupabase(
+        users=users, serve_web=False, pre_migration_sql=PORTAL_SCHEMA,
+    ) as sb:
         yield sb
 
 
@@ -63,6 +117,41 @@ def test_only_listed_viewers_can_read(sb, cloud, match_world):
         assert [r["id"] for r in v.get("/listings", params={"select": "id"}).json()] == [match_world.id]
     with _as(sb, STRANGER) as s:
         assert s.get("/listings").json() == []          # signed in, but not a viewer
+
+
+def test_shared_portal_grants_gate_property_viewer_and_keep_portal_grants(shared_stack):
+    sb = shared_stack
+    app_id = "00000000-0000-0000-0000-000000000001"
+    group_id = "00000000-0000-0000-0000-000000000002"
+    sb.psql(f"""
+      insert into public.applications values ('{app_id}', 'property-listing-watcher', true);
+      insert into public.portal_profiles values ('{cloudstack._uuid_for(PORTAL_OWNER)}', 'owner');
+      insert into public.portal_groups values ('{group_id}', 'test group');
+      insert into public.user_app_access values ('{app_id}', '{cloudstack._uuid_for(PORTAL_DIRECT)}');
+      insert into public.group_memberships values ('{group_id}', '{cloudstack._uuid_for(PORTAL_GROUP)}');
+      insert into public.group_app_access values ('{app_id}', '{group_id}');
+      insert into public.sites (id, name) values (1, 'shared project test');
+    """)
+
+    # The legacy initializer revokes public-schema table grants; the final
+    # integration migration must restore them without changing the portal RLS.
+    assert sb.psql(
+        "select has_table_privilege('authenticated', 'public.applications', 'select')"
+    ) == "t"
+    assert sb.psql(
+        "select has_sequence_privilege('authenticated', 'public.activity_events_id_seq', 'usage')"
+    ) == "t"
+
+    for email in (PORTAL_OWNER, PORTAL_DIRECT, PORTAL_GROUP):
+        with _as(sb, email) as client:
+            assert client.get("/applications", params={"select": "slug"}).json() == [
+                {"slug": "property-listing-watcher"}
+            ]
+            assert client.get("/sites", params={"select": "id"}).json() == [{"id": 1}]
+
+    with _as(sb, PORTAL_STRANGER) as client:
+        assert client.get("/applications", params={"select": "slug"}).json() == []
+        assert client.get("/sites", params={"select": "id"}).json() == []
 
 
 def test_viewer_cannot_write_crawled_data(sb, cloud, match_world):
