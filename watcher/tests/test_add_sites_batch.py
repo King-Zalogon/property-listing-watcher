@@ -175,3 +175,31 @@ def test_known_engine_limitation_flagged_not_generic_ladder_hint(monkeypatch, tm
     out = _run(monkeypatch, routes, entries, tmp_path, auto_approve=True)
     assert "[needs-review]" in out
     assert "__doPostBack" in out
+
+
+@pytest.mark.django_db
+def test_site_config_is_used_for_the_dry_run_and_saved(monkeypatch, tmp_path):
+    # Civile (Issue #71): a Tokko site whose catalog is /comprar, not /Venta.
+    import re
+    base = "https://civilepropiedades.com.ar"
+    page1 = fixture("tokko_civile_comprar.html")
+    last = re.sub(r'<a [^>]*rel="next"[^>]*>.*?</a>', "", page1, flags=re.S)
+    routes = {
+        base + "/robots.txt": ("", 404),
+        base: (page1, 200),
+        base + "/comprar": (page1, 200),
+        base + "/comprar?page=2": (last, 200),
+    }
+    entries = [{"name": "Civile", "url": base, "platform_hint": "tokko",
+                "site_config": {"tokko_category_path": "/comprar"}}]
+    out = _run(monkeypatch, routes, entries, tmp_path, auto_approve=True)
+    assert "12 listings parsed, 2 page(s), complete=True" in out
+    site = Site.objects.get(base_url=base)
+    assert site.platform == Platform.TOKKO and site.enabled is False
+    assert site.site_config["tokko_category_path"] == "/comprar"
+
+
+def test_site_config_must_be_a_mapping(monkeypatch, tmp_path):
+    from django.core.management.base import CommandError
+    with pytest.raises(CommandError, match="site_config"):
+        _run(monkeypatch, {}, [{"url": "https://x.example", "site_config": "/comprar"}], tmp_path)
