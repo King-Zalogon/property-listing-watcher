@@ -10,6 +10,12 @@ import { add, ago, dec, el, fmtDate, money, mount, num, pct, safeUrl, toast } fr
 
 const main = document.getElementById("main");
 const topbar = document.querySelector(".topbar");
+const ZALONLINE_WORKSPACE_URL = "https://zalonline.vercel.app/";
+
+function workspaceLink() {
+  return el("div", { class: "workspace-return" },
+    el("a", { class: "btn", href: ZALONLINE_WORKSPACE_URL }, "Back to Zalonline"));
+}
 
 // ---- routing ----------------------------------------------------------------
 
@@ -59,7 +65,8 @@ function renderUnconfigured() {
   topbar.hidden = true;
   mount(main, el("div", { class: "login card" },
     el("h1", {}, "Not configured"),
-    el("p", { class: "muted" }, "config.js has no Supabase URL / anon key. Set SUPABASE_URL and SUPABASE_ANON_KEY in the Vercel project and redeploy.")));
+    el("p", { class: "muted" }, "config.js has no Supabase URL / anon key. Set SUPABASE_URL and SUPABASE_ANON_KEY in the Vercel project and redeploy."),
+    workspaceLink()));
 }
 
 function renderLogin(message) {
@@ -86,7 +93,8 @@ function renderLogin(message) {
     error,
     el("label", { class: "field", for: "email" }, el("span", {}, "E-mail"), email),
     el("label", { class: "field", for: "password" }, el("span", {}, "Password"), password),
-    submit);
+    submit,
+    workspaceLink());
   mount(main, form);
   email.focus();
 }
