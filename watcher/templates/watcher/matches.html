@@ -69,6 +69,9 @@
           {% for key, label in sorts %}<option value="{{ key }}" {% if key == sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </label>
+      <a class="btn sort-dir" href="{{ sort_dir.url }}" data-dir="{{ sort_dir.direction }}"
+         aria-label="Sort direction: {{ sort_dir.aria_sort }}. Activate to reverse."
+         title="{{ sort_dir.title }}">{{ sort_dir.arrow }}</a>
       <noscript><button class="btn" type="submit">Apply</button></noscript>
     </form>
   {% endif %}

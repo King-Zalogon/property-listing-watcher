@@ -232,3 +232,43 @@ def test_empty_state_link_shows_seen_even_when_remembered(admin_client, world):
     assert "Everything open is marked seen" in body
     assert 'href="?show=open&amp;sort=cost_m2&amp;hide_seen=0"' in body
     assert _order(admin_client.get("/?show=open&sort=cost_m2&hide_seen=0").content.decode())
+
+
+# --- Issue #69: direction toggle in the filter bar (the only control on mobile) --
+
+def _dir_link(body):
+    m = re.search(r'<a class="btn sort-dir" href="([^"]+)" data-dir="(\w+)"\s+'
+                  r'aria-label="([^"]+)"\s+title="([^"]+)">(.)</a>', body)
+    assert m, "direction toggle missing"
+    return {"href": m[1].replace("&amp;", "&"), "dir": m[2], "label": m[3], "arrow": m[5]}
+
+
+def test_direction_toggle_states(admin_client, world):
+    asc = _dir_link(admin_client.get("/?sort=price&dir=asc").content.decode())
+    assert asc["dir"] == "asc" and asc["arrow"] == "▲"
+    assert asc["label"] == "Sort direction: ascending. Activate to reverse."
+    assert asc["href"] == "?show=open&sort=price&dir=desc"
+    desc = _dir_link(admin_client.get("/?sort=price&dir=desc").content.decode())
+    assert desc["dir"] == "desc" and desc["arrow"] == "▼" and "descending" in desc["label"]
+    assert desc["href"].endswith("sort=price&dir=asc")
+
+
+def test_direction_toggle_uses_the_default_when_no_dir(admin_client, world):
+    link = _dir_link(admin_client.get("/").content.decode())        # cost/m² is asc by default
+    assert link["dir"] == "asc" and link["href"].endswith("sort=cost_m2&dir=desc")
+    newest = _dir_link(admin_client.get("/?sort=newest").content.decode())
+    assert newest["dir"] == "desc" and newest["href"].endswith("sort=newest&dir=asc")
+
+
+def test_one_tap_reverses_the_order(admin_client, world):
+    before = _order(admin_client.get("/?sort=price&dir=asc").content.decode())
+    link = _dir_link(admin_client.get("/?sort=price&dir=asc").content.decode())["href"]
+    after = _order(admin_client.get("/" + link).content.decode())
+    assert after == before[::-1] and len(before) == 3
+
+
+def test_direction_toggle_keeps_filters(admin_client, world):
+    _mark_seen(world[0])
+    body = admin_client.get("/?show=open&search=1&hide_seen=1&changed=1&sort=address&dir=asc").content.decode()
+    href = _dir_link(body)["href"]
+    assert href.startswith("?show=open&search=1&hide_seen=1&changed=1&sort=address&dir=desc")
