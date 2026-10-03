@@ -69,11 +69,14 @@ python manage.py add_site https://example.com.ar/
 # Onboard a whole batch of reconnaissance-cleared candidates at once:
 python manage.py add_sites_batch --config batch_candidates.yaml
 #   per-candidate status: added / dry-run-ok / needs-review / rejected / skipped
-#   --auto-approve   persist Site + SiteConfig DISABLED for candidates that pass
-#                    all gates (robots.txt, platform/preset resolution, a clean
-#                    dry-run crawl); never overrides a robots.txt disallow, and
-#                    never auto-escalates past onboarding rung 2 (wrapper
-#                    induction / local LLM stay human-reviewed)
+#   --auto-approve   persist AND ENABLE the candidates that pass the objective
+#                    quality gates (complete enumeration, plausible prices, links
+#                    on the site's own host, a location on most listings); the
+#                    rest are reported with the reasons and nothing is saved.
+#                    Config-driven sites start on probation (3 runs re-checked,
+#                    alerts held). Never overrides a robots.txt disallow.
+python manage.py activate_sites    # same gates for sites saved disabled and never run
+#   --dry-run        crawl and report, enable nothing
 
 # Validate filtering on live data WITHOUT touching stored criteria (read-only):
 python manage.py validate_matches --neighborhood "Villa Urquiza" --no-max-price
