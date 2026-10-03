@@ -1,0 +1,68 @@
+# Candidate sites for `manage.py add_sites_batch --config batch_candidates.yaml`.
+#
+# Each entry: name, url, platform_hint (used only when robots.txt/detection
+# doesn't already resolve an adapter -- e.g. "mapaprop" for a custom platform
+# with a registered preset). Recon has already vetted every site below for
+# Villa Urquiza relevance and legal/robots-clean scraping; this file is the
+# reusable input for the batch-onboarding command, not a one-off script.
+
+# --- Group A: existing Tokko Broker adapter -------------------------------
+- name: "Laurenzano Matias"
+  url: "https://laurenzanomatias.com.ar"
+  platform_hint: tokko
+- name: "Campitelli Inmuebles"
+  url: "https://campitelliinmuebles.com.ar"
+  platform_hint: tokko
+- name: "Dibar Propiedades"
+  url: "https://dibarpropiedades.com.ar"
+  platform_hint: tokko
+- name: "RCM Propiedades"
+  url: "https://rcmpropiedades.com"
+  platform_hint: tokko
+- name: "Lencioni Propiedades"
+  url: "https://lencioni-propiedades.com.ar"
+  platform_hint: tokko
+- name: "Fernando Scolnik"
+  url: "https://fernandoscolnik.com.ar"
+  platform_hint: tokko
+- name: "Valjor Negocios Inmobiliarios"
+  url: "https://valjor.com"
+  platform_hint: tokko
+- name: "Desimone Grillo"
+  url: "https://desimonegrillo.com.ar"
+  platform_hint: tokko
+
+# --- Group A: WordPress + Houzez preset (recon expected RealHomes; a live
+# dry-run found all three actually run the Houzez theme instead -- see the
+# Houzez preset in platforms/presets.py) ------------------------------------
+- name: "Horanis Propiedades"
+  url: "https://horanis.ar"
+  platform_hint: houzez
+- name: "Lopez Magnolio"
+  url: "https://lopezmagnolio.com"
+  platform_hint: houzez
+- name: "Curcio Propiedades"
+  url: "https://curciopropiedades.com"
+  platform_hint: houzez
+
+# --- Group B: unknown/custom platform, onboarding ladder rungs 1-2 ---------
+- name: "Quercia Propiedades"
+  url: "https://quercia.com.ar"
+  platform_hint: mapaprop
+- name: "Guimat Propiedades"
+  url: "https://guimatpropiedades.com.ar"
+  platform_hint: custom
+- name: "Vega Vende"
+  url: "https://vegavende.com"
+  platform_hint: custom
+- name: "Migliorisi Propiedades"
+  url: "https://migliorisi.com.ar"
+  platform_hint: custom
+- name: "C. Caccia Operaciones Inmobiliarias"
+  url: "https://ccacciapropiedades.com.ar"
+  platform_hint: som_network
+
+# --- Group C: verify before assuming adapter reuse --------------------------
+- name: "Matias Marcolini"
+  url: "https://marcoliniprop.com"
+  platform_hint: wordpress_custom

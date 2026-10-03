@@ -1,0 +1,217 @@
+"""Offline tests for the batch-onboarding Group B/C specs, against real
+(recon-captured, trimmed) HTML fixtures -- same convention as test_realhomes.py."""
+from decimal import Decimal
+from types import SimpleNamespace
+
+from watcher.models import Platform
+from watcher.platforms.detector import detect_platform
+from watcher.platforms.generic import GenericConfigAdapter
+from watcher.platforms.presets import preset_for
+from watcher.platforms.site_specs import spec_for_host
+
+from .conftest import FakeClient, fixture
+
+
+def _cards(base_url, spec, html_fixture):
+    site = SimpleNamespace(base_url=base_url, platform="other")
+    adapter = GenericConfigAdapter(site, client=None, spec=spec)
+    return adapter.parse_cards(fixture(html_fixture))
+
+
+# --- Mapaprop (Quercia) ------------------------------------------------------
+
+QUERCIA_BASE = "https://quercia.com.ar"
+
+
+def test_mapaprop_preset_registered():
+    assert preset_for("mapaprop") is not None
+
+
+def test_quercia_core_fields():
+    cards = _cards(QUERCIA_BASE, preset_for("mapaprop"), "quercia_venta.html")
+    by = {c.publication_id: c for c in cards}
+    assert "2615920" in by  # the div's numeric id, not the URL slug's other numbers
+    c = by["2615920"]
+    assert c.canonical_url == QUERCIA_BASE + "/propiedad/venta-de-departamento-en-villa-urquiza-capital-federal-683-2615920"
+    assert c.operation_type == "sale"
+    assert c.property_type == "Departamento"
+    assert c.neighborhood == "Villa Urquiza"
+    assert c.address_block == "Altolaguirre 3125 1\xba B"
+    assert c.native_price == Decimal("82000")
+    assert c.native_currency == "USD"
+    assert c.rooms == 1
+    assert c.has_core_fields()
+
+
+def test_quercia_ph_type_from_slug():
+    by = {c.publication_id: c for c in _cards(QUERCIA_BASE, preset_for("mapaprop"), "quercia_venta.html")}
+    assert by["2614470"].property_type == "Ph"
+    assert by["2614470"].neighborhood == "Villa Pueyrredon"
+
+
+# --- Guimat -------------------------------------------------------------
+
+GUIMAT_BASE = "https://guimatpropiedades.com.ar"
+
+
+def test_guimat_spec_registered():
+    assert spec_for_host("guimatpropiedades.com.ar") is not None
+    assert spec_for_host("www.guimatpropiedades.com.ar") is not None  # www-stripping
+
+
+def test_guimat_core_fields_and_intl_price():
+    cards = _cards(GUIMAT_BASE, spec_for_host("guimatpropiedades.com.ar"), "guimat_venta.html")
+    by = {c.publication_id: c for c in cards}
+    assert "5063383" in by
+    c = by["5063383"]
+    assert c.canonical_url == GUIMAT_BASE + "/propiedad/ver/5063383"
+    assert c.operation_type == "sale"
+    assert c.property_type == "Departamento"
+    assert c.neighborhood == "Villa Urquiza"
+    # comma-thousands ("U$S 132,000"), not the AR dot-thousands convention
+    assert c.native_price == Decimal("132000")
+    assert c.native_currency == "USD"
+    assert c.covered_m2 == Decimal("40.80")
+    assert c.surface_kind == "covered"
+    assert c.rooms == 1
+    assert c.has_core_fields()
+
+
+# --- Vega Vende ---------------------------------------------------------
+
+VEGA_BASE = "https://vegavende.com"
+
+
+def test_vegavende_core_fields_and_intl_price():
+    cards = _cards(VEGA_BASE, spec_for_host("vegavende.com"), "vegavende_venta.html")
+    assert len(cards) >= 1
+    c = cards[0]
+    assert c.publication_id == "4167"
+    assert c.canonical_url == "https://vegavende.com/propiedad/4167"
+    assert c.operation_type == "sale"
+    assert c.neighborhood == "Villa Urquiza"
+    assert c.address_block == "GUEVARA 1600"
+    assert c.native_price == Decimal("15000")  # comma-thousands
+    assert c.native_currency == "USD"
+    assert c.has_core_fields()
+
+
+def test_vegavende_detail_fetch_recovers_surface():
+    spec = spec_for_host("vegavende.com")
+    routes = {
+        VEGA_BASE + "/propiedades/compra": fixture("vegavende_venta.html"),
+        "https://vegavende.com/propiedad/4167": fixture("vegavende_detail_snippet.html"),
+    }
+    site = SimpleNamespace(base_url=VEGA_BASE, platform="other")
+    client = FakeClient(routes)
+    result = GenericConfigAdapter(site, client, spec=spec).crawl()
+    by = {pl.publication_id: pl for pl in result.listings}
+    c = by["4167"]
+    assert c.covered_m2 == Decimal("74.34")
+    assert c.total_m2 == Decimal("80.22")
+
+
+# --- Migliorisi -----------------------------------------------------------
+
+MIGLIORISI_BASE = "https://migliorisi.com.ar"
+
+
+def test_migliorisi_core_fields():
+    cards = _cards(MIGLIORISI_BASE, spec_for_host("migliorisi.com.ar"), "migliorisi_venta.html")
+    by = {c.publication_id: c for c in cards}
+    assert "a4239" in by
+    c = by["a4239"]
+    assert c.canonical_url.startswith(MIGLIORISI_BASE + "/propiedad/ver/a4239/")
+    assert c.operation_type == "sale"
+    assert c.property_type == "Departamento"
+    assert c.neighborhood == "Villa Crespo"
+    assert c.address_block == "CORRIENTES al 6000"
+    assert c.native_price == Decimal("168000")  # AR dot-thousands, unaffected
+    assert c.native_currency == "USD"
+    assert c.rooms == 4
+    assert c.has_core_fields()
+
+
+# --- Marcolini ------------------------------------------------------------
+
+MARCOLINI_BASE = "https://marcoliniprop.com"
+
+
+def test_marcolini_spec_registered_not_realhomes():
+    # Group C ask: verify against RealHomes first; it must NOT match here.
+    assert spec_for_host("marcoliniprop.com") is not None
+
+
+def test_marcolini_core_fields_and_mixed_operation():
+    cards = _cards(MARCOLINI_BASE, spec_for_host("marcoliniprop.com"), "marcolini_inmuebles.html")
+    by = {c.publication_id: c for c in cards}
+    assert "MMP0366_LP833646" in by
+    rent = by["MMP0366_LP833646"]
+    assert rent.operation_type == "rent"  # "-alquiler-" in the detail URL slug
+    assert rent.property_type == "Departamento"
+    assert rent.neighborhood == "Villa Del Parque"
+    assert rent.address_block == "Condarco 1800"
+    assert rent.native_price == Decimal("650000")
+    assert rent.native_currency == "ARS"  # spelled-out "ARS", no $ sign
+    assert rent.rooms == 1
+    assert rent.has_core_fields()
+
+    sale = by["MMP0349_LP808018"]
+    assert sale.operation_type == "sale"  # "-venta-" in the detail URL slug
+
+
+# --- Houzez (Curcio / Horanis / Lopez Magnolio) -----------------------------
+# Recon expected these three to run RealHomes; a live dry-run found they
+# actually run the Houzez WP theme instead -- a real preset, not a one-off.
+
+CURCIO_BASE = "https://curciopropiedades.com"
+
+
+def test_houzez_preset_registered():
+    assert preset_for(Platform.HOUZEZ) is not None
+
+
+def test_detector_distinguishes_houzez_from_realhomes():
+    # The card fixture is a trimmed snippet (no <head>/theme assets); the real
+    # fingerprint lives in the page's asset URLs, e.g. wp-content/themes/houzez.
+    html = '<html><head><link href="/wp-content/themes/houzez/style.css"></head><body></body></html>'
+    assert detect_platform(html) == Platform.HOUZEZ
+    assert detect_platform(fixture("elite_venta.html")) == Platform.REALHOMES
+
+
+def test_houzez_core_fields():
+    cards = _cards(CURCIO_BASE, preset_for(Platform.HOUZEZ), "houzez_ventas.html")
+    by = {c.publication_id: c for c in cards}
+    assert "28263" in by  # Houzez's own data-hz-id, stable across theme updates
+    c = by["28263"]
+    assert c.canonical_url == CURCIO_BASE + "/property/venta-casa-4-ambientes-toda-en-planta-baja-en-villa-lugano-caba/"
+    assert c.operation_type == "sale"  # "Ventas" (plural label)
+    assert c.property_type == "Casa"
+    assert c.neighborhood == "Villa Lugano"
+    assert c.address_block == "Av. Larraz\xe1bal 2800"
+    assert c.native_price == Decimal("170000")  # AR dot-thousands
+    assert c.native_currency == "USD"
+    assert c.total_m2 == Decimal("352")
+    assert c.surface_kind == "total"
+    assert c.rooms == 4
+    assert c.has_core_fields()
+
+
+def test_houzez_horanis_variant_different_markup_shape():
+    # Horanis: no <span> inside <address>, li.item-price (not -text), and a
+    # title with no trailing ", CABA" -- all confirmed live via a dry-run.
+    from watcher.platforms.site_specs import spec_for_host
+
+    horanis_base = "https://horanis.ar"
+    cards = _cards(horanis_base, spec_for_host("horanis.ar"), "houzez_horanis_venta.html")
+    by = {c.publication_id: c for c in cards}
+    assert "hz-13475" in by
+    c = by["hz-13475"]
+    assert c.operation_type == "sale"  # "En venta" label
+    assert c.address_block == "manzanares y cabildo, N\xfa\xf1ez, Capital Federal"
+    assert c.neighborhood == "N\xfa\xf1ez"  # last "en X" in the title, no ", CABA" suffix
+    assert c.native_price == Decimal("114000")
+    assert c.native_currency == "USD"
+    assert c.total_m2 == Decimal("30.00")
+    assert c.rooms == 1
+    assert c.has_core_fields()

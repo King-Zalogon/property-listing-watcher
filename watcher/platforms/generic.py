@@ -6,6 +6,7 @@ invoked at runtime — the spec is authored once (preset / induction / LLM) and
 human-reviewed. Two runtime modes: ``selectors`` (CSS) and ``structured``.
 """
 import re
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urljoin
 
 from selectolax.parser import HTMLParser
@@ -21,6 +22,7 @@ from .base import Adapter, CrawlResult, ParsedListing
 _MAX_PAGES = 50
 _MIN_PAGE_BYTES = 5000
 _GENERIC_CITIES = {"capital-federal", "buenos-aires", "gran-buenos-aires", "caba"}
+_INTL_NUM_RE = re.compile(r"[\d,.]+")
 
 
 # --- field transforms (text -> typed value) ---------------------------------
@@ -31,6 +33,23 @@ def _t_price_amount(text):
 
 def _t_currency(text):
     return parse_price(text)[1]
+
+
+def _t_price_amount_intl(text):
+    """Like ``price_amount``, but ',' is the thousands separator (e.g. 'U$S
+    132,000'), the international convention some sites use instead of the AR
+    '.'-thousands one ``parse_price`` assumes. Never guess between the two —
+    each site's card format is confirmed by inspection, not sniffed at runtime.
+    """
+    if not text:
+        return None
+    m = _INTL_NUM_RE.search(text)
+    if not m:
+        return None
+    try:
+        return Decimal(m.group(0).replace(",", ""))
+    except InvalidOperation:
+        return None
 
 
 def _t_first_int(text):
@@ -56,6 +75,16 @@ def _t_type_after_dash(text):
 
 def _t_deslug(text):
     return (text or "").replace("-", " ").replace("_", " ").strip().title()
+
+
+def _t_currency_word(text):
+    """Like ``currency``, but also recognizes a spelled-out 'ARS' (no $ sign)."""
+    low = (text or "").lower()
+    if "usd" in low or "u$s" in low:
+        return "USD"
+    if "ars" in low:
+        return "ARS"
+    return _t_currency(text)
 
 
 def _t_neighborhood_from_classes(class_str):
@@ -94,7 +123,9 @@ def _t_realhomes_address(text):
 
 _TRANSFORMS = {
     "price_amount": _t_price_amount,
+    "price_amount_intl": _t_price_amount_intl,
     "currency": _t_currency,
+    "currency_word": _t_currency_word,
     "m2": parse_m2,
     "first_int": _t_first_int,
     "operation": _t_operation,
@@ -108,6 +139,12 @@ _TRANSFORMS = {
 }
 
 
+def _select(card, selector, nth):
+    """Nth match of ``selector`` within ``card`` (0-indexed; default 0 == css_first)."""
+    nodes = card.css(selector)
+    return nodes[nth] if 0 <= nth < len(nodes) else None
+
+
 def _extract(card, fs, base_url):
     """Resolve one field spec against a card element."""
     source = fs.get("source")
@@ -116,8 +153,12 @@ def _extract(card, fs, base_url):
     raw = ""
     if source == "card_attr":
         raw = card.attributes.get(fs["attr"]) or ""
+    elif source == "card_text":
+        # For fields distinguishable only by regex over the whole card's text
+        # (e.g. two visually-identical badges only one CSS class covers).
+        raw = card.text(separator=" ", strip=True)
     elif source == "selector_text":
-        node = card.css_first(fs["selector"])
+        node = _select(card, fs["selector"], fs.get("nth", 0))
         raw = node.text(separator=" ", strip=True) if node else ""
     elif source == "selector_text_match":
         # Several same-selector elements per card (e.g. "Ambientes: 3",
@@ -129,7 +170,7 @@ def _extract(card, fs, base_url):
                 raw = text
                 break
     elif source == "selector_attr":
-        node = card.css_first(fs["selector"])
+        node = _select(card, fs["selector"], fs.get("nth", 0))
         raw = (node.attributes.get(fs["attr"]) if node else "") or ""
     if "regex" in fs:
         m = re.search(fs["regex"], raw)
