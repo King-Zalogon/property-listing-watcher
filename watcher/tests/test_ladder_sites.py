@@ -229,3 +229,9 @@ def test_lopez_magnolio_pagination_keeps_the_filter_after_the_page_segment():
     assert idx == "/search-results/?status%5B%5D=venta"
     assert a._page_url(idx, a.spec["enumeration"]["pagination"], 3) == (
         "https://lopezmagnolio.com/search-results/page/3/?status%5B%5D=venta")
+
+
+def test_ashardjian_otros_pages_use_the_tipo_parameter():
+    urls = spec_for_host("ashardjian.com.ar")["enumeration"]["index_urls"]
+    assert "/ventaotros.php" not in urls                      # that page is only a type picker
+    assert "/ventaotros.php?tipo=3" in urls and len(urls) == 12

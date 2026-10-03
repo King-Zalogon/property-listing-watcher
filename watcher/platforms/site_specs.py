@@ -477,7 +477,11 @@ _ASHARDJIAN = {
     "source_type": "selectors",
     "enumeration": {
         "mode": "index_pages",
-        "index_urls": ["/ventacasa.php", "/ventadeptos.php", "/ventalocales.php", "/ventaotros.php"],
+        # ventaotros.php alone is a "pick a type" form; the listings are at ?tipo=N.
+        "index_urls": [
+            "/ventacasa.php", "/ventadeptos.php", "/ventalocales.php",
+            *[f"/ventaotros.php?tipo={n}" for n in (3, 5, 6, 7, 8, 9, 10, 11, 12)],
+        ],
         "operation": "sale",
         "pagination": {"type": "none"},
     },
@@ -506,7 +510,7 @@ _ASHARDJIAN = {
         "rooms": {"source": "card_text", "regex": r"(?i)(\d+)\s*dormitorios?", "transform": "first_int"},
     },
     "notes": (
-        "Table layout; four sale category pages, each one page. Blurb text carries type, m2 "
+        "Table layout; sale category pages (casas, deptos, locales, 9 \"otros\" types), each one page. Blurb text carries type, m2 "
         "('80 m2 cubiertos') and bedrooms. Only listings in Capital Federal use the ', Capital Federal' tail."
     ),
 }
