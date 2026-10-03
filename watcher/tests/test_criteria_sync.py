@@ -1,0 +1,172 @@
+"""Issue #110: the search criteria (the filters) sync both ways with the web viewer.
+
+Runs against an in-memory stand-in for the cloud client, so it needs no emulator; the real RLS,
+CHECK constraints and PostgREST behavior are covered in test_cloud.py (CI)."""
+from datetime import timedelta
+from decimal import Decimal
+
+import pytest
+from django.utils import timezone
+
+from watcher.cloud.sync import SyncReport, criteria_rows, pull_criteria, push
+from watcher.models import Operation, SearchCriteria
+
+
+class FakeCloud:
+    """Just enough of CloudClient for the criteria tables (select / upsert / delete)."""
+
+    def __init__(self):
+        self.tables = {"search_criteria": {}}
+        self.deleted = []
+
+    def select(self, table, params=None):
+        rows = list(self.tables.get(table, {}).values())
+        params = params or {}
+        if params.get("id") == "gt.0":
+            rows = [r for r in rows if r["id"] > 0]
+        if "select" in params and params["select"] != "*":
+            keep = params["select"].split(",")
+            rows = [{k: r[k] for k in keep} for r in rows]
+        return sorted(rows, key=lambda r: r.get("updated_at", "")) if params.get("order") else rows
+
+    def upsert(self, table, rows, on_conflict="id"):
+        rows = list(rows)
+        for row in rows:
+            self.tables.setdefault(table, {})[row[on_conflict]] = row
+        return len(rows)
+
+    def delete(self, table, filters):
+        spec = filters["id"]
+        if spec.startswith("eq."):
+            ids = [int(spec[3:])]
+        else:
+            ids = [int(x) for x in spec[spec.index("(") + 1:-1].split(",")]
+        for i in ids:
+            self.tables[table].pop(i, None)
+            self.deleted.append(i)
+
+    # other tables the push touches are not under test
+    def insert(self, *a, **k):
+        return 0
+
+    def update(self, *a, **k):
+        return None
+
+
+def _web_row(rid, **kw):
+    row = {"id": rid, "name": "Web search", "enabled": True, "neighborhoods": ["Villa Urquiza"],
+           "operation_type": "sale", "price_currency": "USD", "price_min": 45000, "price_max": 80000,
+           "m2_min": 35, "m2_max": None, "property_types": [], "rooms_min": None, "rooms_max": None,
+           "deleted": False, "updated_at": timezone.now().isoformat()}
+    row.update(kw)
+    return row
+
+
+@pytest.fixture
+def search(db):
+    return SearchCriteria.objects.create(
+        name="v1", neighborhoods=["Villa Urquiza"], price_min=45000, price_max=80000, m2_min=35)
+
+
+def test_rows_mirror_the_local_search(search):
+    row = next(criteria_rows())
+    assert row["id"] == search.id and row["name"] == "v1" and row["neighborhoods"] == ["Villa Urquiza"]
+    assert row["price_min"] == "45000.00" and row["deleted"] is False
+
+
+def test_an_inconsistent_local_row_cannot_abort_the_sync(db):
+    SearchCriteria.objects.create(name="", price_min=90000, price_max=10000, rooms_min=5, rooms_max=2,
+                                  neighborhoods=["x"] * 80)
+    row = next(criteria_rows())
+    assert row["name"] == "My search"                       # cloud CHECK: 1..120 chars
+    assert row["price_max"] is None and row["rooms_max"] is None   # cloud CHECK: max >= min
+    assert len(row["neighborhoods"]) == 50
+
+
+def test_newer_web_edit_updates_the_local_search(search):
+    cloud = FakeCloud()
+    later = (timezone.now() + timedelta(minutes=5)).isoformat()
+    cloud.tables["search_criteria"][search.id] = _web_row(
+        search.id, name="Cheaper", price_max=70000, enabled=False, neighborhoods=["Belgrano", "Núñez"],
+        updated_at=later)
+    report = pull_criteria(cloud)
+    search.refresh_from_db()
+    assert report.applied_criteria == 1
+    assert (search.name, search.price_max, search.enabled) == ("Cheaper", Decimal("70000"), False)
+    assert search.neighborhoods == ["Belgrano", "Núñez"]
+
+
+def test_older_web_edit_does_not_overwrite_a_newer_local_one(search):
+    cloud = FakeCloud()
+    earlier = (timezone.now() - timedelta(minutes=5)).isoformat()
+    cloud.tables["search_criteria"][search.id] = _web_row(search.id, name="Stale", updated_at=earlier)
+    report = pull_criteria(cloud)
+    search.refresh_from_db()
+    assert report.applied_criteria == 0 and search.name == "v1"
+
+
+def test_search_created_on_the_web_is_imported_once_and_its_cloud_row_removed(db):
+    cloud = FakeCloud()
+    cloud.tables["search_criteria"][-1] = _web_row(-1, name="Rentals", operation_type="rent",
+                                                   price_currency="ARS", rooms_min=2)
+    report = pull_criteria(cloud)
+    created = SearchCriteria.objects.get()
+    assert report.imported_criteria == 1
+    assert (created.name, created.operation_type, created.price_currency, created.rooms_min) == (
+        "Rentals", Operation.RENT, "ARS", 2)
+    assert created.id > 0 and -1 not in cloud.tables["search_criteria"]
+    pull_criteria(cloud)                                     # nothing left to import
+    assert SearchCriteria.objects.count() == 1
+
+
+def test_web_delete_removes_the_local_search_and_the_cloud_row(search):
+    cloud = FakeCloud()
+    cloud.tables["search_criteria"][search.id] = _web_row(search.id, deleted=True)
+    pull_criteria(cloud)
+    assert not SearchCriteria.objects.filter(pk=search.id).exists()
+    assert search.id not in cloud.tables["search_criteria"]
+
+
+def test_web_values_are_sanitised_on_import(db):
+    cloud = FakeCloud()
+    cloud.tables["search_criteria"][-2] = _web_row(
+        -2, name="  ", operation_type="barter", price_currency="EUR", neighborhoods=[" Belgrano ", "", None])
+    pull_criteria(cloud)
+    c = SearchCriteria.objects.get()
+    assert c.name == "My search" and c.operation_type == Operation.SALE and c.price_currency == "USD"
+    assert c.neighborhoods == ["Belgrano"]
+
+
+def test_push_publishes_local_searches_and_prunes_deleted_ones(search):
+    cloud = FakeCloud()
+    cloud.tables["search_criteria"][999] = _web_row(999)          # a search deleted on the laptop
+    report = push(cloud, SyncReport())
+    assert search.id in cloud.tables["search_criteria"] and 999 not in cloud.tables["search_criteria"]
+    assert report.pushed["criteria"] == 1
+
+
+def test_push_only_sends_searches_changed_since_the_last_push(search):
+    cloud = FakeCloud()
+    push(cloud, SyncReport())
+    cloud.tables["search_criteria"][search.id]["name"] = "edited on the web"   # a web edit not pulled yet
+    push(cloud, SyncReport())
+    assert cloud.tables["search_criteria"][search.id]["name"] == "edited on the web"   # not clobbered
+    search.name = "edited locally"
+    search.save()
+    push(cloud, SyncReport())
+    assert cloud.tables["search_criteria"][search.id]["name"] == "edited locally"
+
+
+def test_editing_a_search_locally_stamps_updated_at(search):
+    old = timezone.now() - timedelta(hours=1)          # back-dated: two quick clock reads can tie on Windows
+    SearchCriteria.objects.filter(pk=search.pk).update(updated_at=old)
+    search.refresh_from_db()
+    search.m2_min = 40
+    search.save()
+    search.refresh_from_db()
+    assert search.updated_at > old
+    SearchCriteria.objects.filter(pk=search.pk).update(updated_at=old)
+    search.refresh_from_db()
+    search.save(update_fields=["name"])                       # update_fields saves still stamp it
+    search.refresh_from_db()
+    assert search.updated_at > old

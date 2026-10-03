@@ -285,11 +285,23 @@ class SearchCriteria(models.Model):
     rooms_min = models.PositiveIntegerField(null=True, blank=True)
     rooms_max = models.PositiveIntegerField(null=True, blank=True)
 
+    # Conflict rule for the two-way sync with the web viewer (Issue #110): the newer edit wins.
+    updated_at = models.DateTimeField(default=timezone.now, editable=False)
+
     class Meta:
         verbose_name_plural = "Search criteria"
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        # Every local edit is stamped; the cloud sync applies web edits with queryset.update()
+        # so it can keep the web's own timestamp.
+        self.updated_at = timezone.now()
+        fields = kwargs.get("update_fields")
+        if fields is not None:
+            kwargs["update_fields"] = {*fields, "updated_at"}
+        super().save(*args, **kwargs)
 
 
 class SiteHealth(models.Model):
