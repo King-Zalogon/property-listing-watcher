@@ -271,3 +271,39 @@ def test_every_category_empty_is_still_an_anomaly_even_when_allowed():
                            "https://m.example/b": "<html>" + "<p>none</p>" * 1500 + "</html>"})
     result = a.crawl()
     assert result.anomaly and not result.complete
+
+
+# --- Issue #94: embedded JSON ("structured") source ------------------------------------------
+
+def _json_adapter(items_json, path="props.items", selector='script[data-page="app"]'):
+    spec = {
+        "source_type": "structured",
+        "enumeration": {"mode": "index_pages", "index_urls": ["/x"], "operation": "sale",
+                        "pagination": {"type": "none"}},
+        "json": {"selector": selector, "path": path},
+        "fields": {
+            "publication_id": {"source": "json", "key": "id"},
+            "canonical_url": {"source": "json", "key": "meta.url", "absolute_url": True},
+            "price": {"source": "json", "key": "price", "transform": "price_amount"},
+            "currency": {"source": "json", "key": "cur", "transform": "currency"},
+        },
+    }
+    html = f'<html><body><script data-page="app" type="application/json">{items_json}</script></body></html>'
+    return GenericConfigAdapter(SimpleNamespace(base_url="https://j.example", platform="other"), None,
+                                spec=spec), html
+
+
+def test_embedded_json_reads_dotted_keys_and_ignores_non_dict_items():
+    a, html = _json_adapter('{"props": {"items": [{"id": 7, "meta": {"url": "/p/7"}, "price": "1.500", '
+                            '"cur": "USD"}, "junk", {"meta": {"url": "/p/8"}}]}}')
+    cards = a.parse_cards(html)
+    assert [c.publication_id for c in cards] == ["7"]      # item without an id is skipped
+    assert cards[0].canonical_url == "https://j.example/p/7"
+    assert cards[0].native_price == Decimal("1500") and cards[0].native_currency == "USD"
+
+
+def test_embedded_json_missing_or_broken_script_yields_no_cards():
+    a, _ = _json_adapter("{}")
+    assert a.parse_cards("<html><body>no script here</body></html>") == []
+    assert a.parse_cards('<script data-page="app" type="application/json">{not json</script>') == []
+    assert a.parse_cards('<script data-page="app" type="application/json">{"props": {"items": 5}}</script>') == []

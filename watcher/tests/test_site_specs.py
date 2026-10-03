@@ -133,31 +133,46 @@ def test_migliorisi_core_fields():
 
 
 # --- Marcolini ------------------------------------------------------------
+# Issue #94: the site was rebuilt as a Laravel + Inertia app; the old WordPress page
+# (/inmuebles/, fixture marcolini_inmuebles.html) 404s, so these tests now cover the embedded
+# page-props JSON of /resultados-de-busqueda?operacion=venta.
 
 MARCOLINI_BASE = "https://marcoliniprop.com"
 
 
-def test_marcolini_spec_registered_not_realhomes():
-    # Group C ask: verify against RealHomes first; it must NOT match here.
-    assert spec_for_host("marcoliniprop.com") is not None
+def test_marcolini_spec_registered_and_structured():
+    spec = spec_for_host("marcoliniprop.com")
+    assert spec is not None and spec["source_type"] == "structured"
+    assert spec["enumeration"]["index_urls"] == ["/resultados-de-busqueda?operacion=venta"]
 
 
-def test_marcolini_core_fields_and_mixed_operation():
-    cards = _cards(MARCOLINI_BASE, spec_for_host("marcoliniprop.com"), "marcolini_inmuebles.html")
+def test_marcolini_embedded_json_fields():
+    cards = _cards(MARCOLINI_BASE, spec_for_host("marcoliniprop.com"), "marcolini_resultados_venta.html")
+    assert len(cards) == 9 and len({c.publication_id for c in cards}) == 9
     by = {c.publication_id: c for c in cards}
-    assert "MMP0366_LP833646" in by
-    rent = by["MMP0366_LP833646"]
-    assert rent.operation_type == "rent"  # "-alquiler-" in the detail URL slug
-    assert rent.property_type == "Departamento"
-    assert rent.neighborhood == "Villa Del Parque"
-    assert rent.address_block == "Condarco 1800"
-    assert rent.native_price == Decimal("650000")
-    assert rent.native_currency == "ARS"  # spelled-out "ARS", no $ sign
-    assert rent.rooms == 1
-    assert rent.has_core_fields()
+    c = by["lp808018"]
+    assert c.canonical_url == (
+        "https://marcoliniprop.com/inmueble/casa-venta-7-ambientes-villa-urquiza-capital-federal-buenos-aires-lp808018")
+    assert c.operation_type == "sale" and c.property_type == "Casa"
+    assert c.neighborhood == "Villa Urquiza" and c.address_block == "Quesada 5200"
+    assert c.native_price == Decimal("795000") and c.native_currency == "USD"
+    assert c.total_m2 == Decimal("403.00") and c.rooms == 7
+    d = by["lp835072"]
+    assert d.property_type == "Departamento" and d.native_price == Decimal("107000") and d.rooms == 2
+    assert all(x.has_core_fields() and x.operation_type == "sale" for x in cards)
 
-    sale = by["MMP0349_LP808018"]
-    assert sale.operation_type == "sale"  # "-venta-" in the detail URL slug
+
+def test_marcolini_crawl_walks_inertia_pages_until_an_empty_one():
+    from watcher.tests.conftest import FakeClient
+
+    page1 = fixture("marcolini_resultados_venta.html")
+    base = "https://marcoliniprop.com/resultados-de-busqueda?operacion=venta"
+    client = FakeClient({base: page1, base + "&page=2": page1.replace("-lp", "-lp9")})
+    result = GenericConfigAdapter(
+        SimpleNamespace(base_url=MARCOLINI_BASE, platform="other"), client, spec=spec_for_host("marcoliniprop.com")
+    ).crawl()
+    assert len(result.listings) == 18 and result.complete          # page 3 is a 404 -> end of the index
+    assert client.calls[1].endswith("operacion=venta&page=2")
 
 
 # --- Houzez (Curcio / Horanis / Lopez Magnolio) -----------------------------
