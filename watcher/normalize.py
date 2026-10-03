@@ -20,6 +20,18 @@ NEIGHBORHOOD_ALIASES = {
     "urquiza r": "Villa Urquiza",
 }
 
+# CABA barrios + nearby GBA localities: enough to spot the neighborhood line.
+KNOWN_NEIGHBORHOODS = (
+    "Agronomía", "Almagro", "Balvanera", "Barracas", "Belgrano", "Boedo", "Caballito", "Chacarita",
+    "Coghlan", "Colegiales", "Constitución", "Flores", "Floresta", "La Boca", "La Paternal", "Liniers",
+    "Mataderos", "Monte Castro", "Montserrat", "Nueva Pompeya", "Núñez", "Nuñez", "Palermo",
+    "Parque Avellaneda", "Parque Chacabuco", "Parque Chas", "Parque Patricios", "Puerto Madero",
+    "Recoleta", "Retiro", "Saavedra", "San Cristóbal", "San Nicolás", "San Telmo", "Vélez Sársfield",
+    "Versalles", "Villa Crespo", "Villa del Parque", "Villa Devoto", "Villa General Mitre", "Villa Lugano",
+    "Villa Luro", "Villa Ortúzar", "Villa Pueyrredón", "Villa Real", "Villa Riachuelo", "Villa Santa Rita",
+    "Villa Soldati", "Villa Urquiza", "Vicente López", "Olivos", "Florida", "Martínez", "San Isidro",
+)
+
 _OPERATION_MAP = {
     "venta": Operation.SALE,
     "ventas": Operation.SALE,

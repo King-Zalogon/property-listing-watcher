@@ -96,3 +96,14 @@
 - name: "Beigel"
   url: "https://beigel.com.ar"
   platform_hint: custom
+
+# --- Issue #91: more hand-reviewed specs from the ladder probe --------------------
+- name: "Inmobiliaria Villanueva"
+  url: "https://www.inmobiliariavillanueva.com"
+  platform_hint: custom
+- name: "Ashardjian"
+  url: "https://ashardjian.com.ar"
+  platform_hint: custom
+- name: "Lopez Magnolio"
+  url: "https://lopezmagnolio.com"
+  platform_hint: custom

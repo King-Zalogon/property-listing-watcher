@@ -1,0 +1,496 @@
+<!DOCTYPE html><html dir="ltr" lang="en-US"><head>
+<title>JOSE VILLANUEVA - Desarrollos Inmobiliarios</title>
+</head>
+<body class="stretched side-push-panel" data-loader-html="<div><img src='demos/car/images/page-loader.gif' alt='Loader'></div>">
+<div id="wrapper" class="clearfix">
+<div class="whatsapp">
+	<a href="https://api.whatsapp.com/send?phone=5491140675600&amp;text=Hola!" target="_blank"></a>
+</div>
+		<section id="content" class="clearfix">
+<div class="content-wrap pb-0">
+  <div class="container">
+	<form action="https://www.inmobiliariavillanueva.com/propiedades.php" method="get">
+    <div class="row buscador center topmargin-lg">
+      <div class="col-md-3">
+        <select name="id_operacion" id="id_operacion" class="sm-form-control" required="">  <option value="">-- Tipo de Transacción --</option><option value="3">Alquileres</option><option value="2" selected="selected">Ventas</option></select>      </div>
+      <div class="col-md-3">
+        <select name="id_tipo1" id="id_tipo1" onchange="cargar_dormitorios(1)" class="sm-form-control">  <option value="">-- Tipo de Propiedad --</option><option value="2">Casa</option><option value="5">Departamento</option><option value="1">Terrenos</option><option value="8">Oficina</option><option value="9">Campos</option><option value="7">Local</option><option value="6">Galpón</option><option value="4">Cochera</option><option value="3">Casaquinta</option></select>      </div>
+      <div class="col-md-3">
+		<div id="div_dormitorios1">
+    <select name="dormitorios" id="dormitorios1" class="sm-form-control">
+		  <option value="" selected="selected">-- Cantidad de Dormitorios --</option>
+		  <option value="monoambiente">Monoambiente</option>
+		  <option value="1">1</option>
+		  <option value="2">2</option>
+		  <option value="3">3</option>
+		  <option value="4+">4+</option>
+		</select>
+		  </div> 
+      </div>
+      <div class="col-md-3"> <input type="submit" class="button button-small btn-block center" value="BUSCAR"></div>
+    </div>
+	</form>  
+    <hr>
+    <div id="portfolio" class="portfolio topmargin-lg  row grid-container" data-layout="fitRows"> 
+    						<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/780-av-alvarez-jonte-6000.html">
+										<div class="sale-flash badge badge-secondary p-2">Casa - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 215,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Av Alvarez Jonte 6000 | Versalles</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/812-gral-cesar-diaz-3300.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 69,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Gral Cesar Diaz 3300 | Villa Santa Rita</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/760-a-m-cervantes-3000.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 115,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>A M Cervantes 3000 | Villa Santa Rita</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/740-fragueiro-500.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 159,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Fragueiro 500 | Versalles</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/634-gualeguaychu-1800.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 155,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Gualeguaychú 1800 | Monte Castro</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/774-av-nazca-1700.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 88,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Av Nazca 1700 | Villa Santa Rita</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/680-miranda-4500.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 179,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Miranda 4500 | Monte Castro</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/698-camarones-2700.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 89,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Camarones 2700 | Villa Santa Rita</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/735-argerich-1800.html">
+										<div class="sale-flash badge badge-secondary p-2">Casa - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 449,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Argerich 1800 | Villa del Parque</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/765-av-alvarez-jonte-6000.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 215,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Av Alvarez Jonte 6000 | Versalles</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/578-a-m-cervantes-2900.html">
+										<div class="sale-flash badge badge-secondary p-2">Terrenos - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 390,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>A M Cervantes 2900 | Villa Santa Rita</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/729-humberto-primo-2200.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 77,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Humberto Primo 2200 | San Cristobal</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/543-av-santa-fe-1100.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 60,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Av Santa Fe 1100 | Recoleta</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/23-felipe-vallese-900.html">
+										<div class="sale-flash badge badge-secondary p-2">Terrenos - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 320,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Felipe Vallese 900 | Caballito</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/617-viamonte-1700.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 140,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Viamonte 1700 | San Nicolás</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/798-juan-a-garcia-2800.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 159,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Juan A Garcia 2800 | Villa del Parque</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/748-av-corrientes-3300.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 60,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Av Corrientes 3300 | Balvanera</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/490-humberto-primo-2200.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> $ Consultar</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Humberto Primo 2200 | San Cristobal</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/759-neuquen-2400.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 117,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Neuquen 2400 | Flores</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/623-gavilan-2100.html">
+										<div class="sale-flash badge badge-secondary p-2">Galpón - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 450,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Gavilan 2100 | Villa General Mitre</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/80-r-e-san-martin-3000.html">
+										<div class="sale-flash badge badge-secondary p-2">Terrenos - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 320,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>R. E. San Martin 3000 | Villa Santa Rita</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/679-joaquin-v-gonzalez-2100.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 105,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Joaquín V Gonzalez 2100 | Monte Castro</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/555-juan-a-garcia-2600.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 59,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Juan A Garcia 2600 | Paternal</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/96-melincue-3500.html">
+										<div class="sale-flash badge badge-secondary p-2">Terrenos - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 410,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Melincue 3500 | Villa del Parque</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/283-biarritz-2700.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 159,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Biarritz 2700 | Villa del Parque</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/91-san-blas-3200.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 179,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>San Blas  3200 | Villa Santa Rita</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/802-argerich-1800.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 165,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Argerich 1800 | Villa del Parque</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/778-gral-cesar-diaz-2900.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 109,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Gral Cesar Diaz 2900 | Villa Santa Rita</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/742-san-nicolas-2300.html">
+										<div class="sale-flash badge badge-secondary p-2">Terrenos - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 310,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>San Nicolas 2300 | Villa del Parque</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/788-campana-4900.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 89,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Campana 4900 | Villa Pueyrredón</h3>
+								</div>
+							</div>
+						</article>
+												<article class="portfolio-item col-md-3">
+							<div class="grid-inner">
+								<div class="portfolio-image">
+									<a href="https://www.inmobiliariavillanueva.com/propiedad/792-adofo-p-carranza-2600.html">
+										<div class="sale-flash badge badge-secondary p-2">Departamento - Ventas</div>
+										<div class="badge badge-secondary p-2 badge-precio"> USD 119,000</div>
+									</a>
+								</div>
+								<div class="ford-producto-home">
+									<h3>Adofo P Carranza 2600 | Villa del Parque</h3>
+								</div>
+							</div>
+						</article>
+    </div>
+	  <div class="row float-right topmargin-sm">
+</div>  </div>
+  <div>
+	<div id="default"></div>  
+  </div>
+  </div></section>
+</div>
+<div id="gotoTop" class="icon-angle-up"></div>
+<input type="hidden" id="basepath" value="https://www.inmobiliariavillanueva.com/">
+<div class="modal fade" id="myModal" tabindex="-1" role="dialog" aria-labelledby="myModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-body">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h4 class="modal-title" id="myModalLabel">CONTACTO</h4>
+          <button type="button" class="close" data-dismiss="modal" aria-hidden="true">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="row">
+            <div class="col-md-6">
+              <p class="lead">En <strong>JOSE VILLANUEVA Propiedades</strong> estamos disponibles para responder al instante su consulta, en todos nuestros canales de comunicación.</p>
+              <hr>
+              <div class="team-title">
+                <h4> Villanueva Propiedades</h4>
+                <span>Av. Nazca 1954</span> </div>
+              <div class="team-content">
+                <ul class="iconlist">
+                  <li><i class="icon-phone3"></i>Ventas: (54-11) 4581-5600</li>
+                  <li><i class="icon-phone3"></i>Administracion: (54-11) 4581-5600</li>
+                  <li><i class="icon-time"></i>Lunes a Viernes de 9 a 13 y 15:30 a 19:30<br>
+                    Feriados: 10 a 18 - Domingo: Cerrado.</li>
+                </ul>
+              </div>
+            </div>
+            <div class="col-md-6">
+              <form action="#" method="post" class="mb-0">
+                <div class="row">
+                  <h4 class="titulo-consulta">FORMULARIO DE CONSULTA</h4>
+					<div class="col-12 input-daterange travel-date-group">
+                    <input type="text" name="nombre2" value="" class="form-control text-left mt-3" placeholder="Ingrese su Nombre y Apellido * " required="">
+                    <input type="text" class="form-control text-left mt-3" name="email2" value="" placeholder="Ingrese su Correo Electrónico * " required="" ="">
+                    <input type="text" class="form-control text-left mt-3" name="telefono2" value="" placeholder="Ingrese su Teléfono">
+                    <textarea class=" mt-3 required form-control" id="template-contactform-message" name="mensaje2" rows="3" cols="30" placeholder="Ingrese su Consulta * " required="" ="">                    </textarea>
+                  </div>
+                  <div class="col-12 mt-2">
+					<div class="g-recaptcha" data-sitekey="6Lf7jK8bAAAAAKrtjLhSJhF9Jy7z5ZZagi_1oiFS"></div>
+                    <button class="button button-circle button-red button-large btn-block m-0 mt-3 ">Enviar Consulta</button>
+					                  </div>
+					<input type="hidden" name="senal" value="enviar-corto-menu">
+                </div></form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body></html>

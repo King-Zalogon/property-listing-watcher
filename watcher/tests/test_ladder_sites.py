@@ -161,6 +161,118 @@ def test_ladder_sites_have_hand_reviewed_specs():
         assert "synthesized" not in spec  # reviewed by hand, origin MANUAL
 
 
+# --- Issue #91: comma-thousands synth fix + Villanueva / Ashardjian ----------------------------
+
+def test_synth_handles_comma_thousands_prices_and_picks_the_intl_transform():
+    spec, score = synth.synthesize(fixture("villanueva_venta.html"),
+                                   index_url="/propiedades.php?id_operacion=2",
+                                   base_url="https://www.inmobiliariavillanueva.com")
+    assert spec is not None and score.cards >= 30
+    assert spec["fields"]["price"]["transform"] == "price_amount_intl"
+    assert score.listings[0].native_price == Decimal("215000")  # not 215.000
+
+
+def test_synth_keeps_ar_dot_thousands_transform():
+    spec, _ = synth.synthesize(fixture("mandia_sale_p1.html"), base_url="https://x")
+    assert spec["fields"]["price"]["transform"] == "price_amount"
+
+
+def test_villanueva_fields():
+    cards = _cards("inmobiliariavillanueva.com", "villanueva_venta.html")
+    assert len(cards) == 31 and len({c.publication_id for c in cards}) == 31
+    c = cards[0]
+    assert c.publication_id == "780"
+    assert c.canonical_url == "https://www.inmobiliariavillanueva.com/propiedad/780-av-alvarez-jonte-6000.html"
+    assert c.operation_type == "sale" and c.property_type == "Casa"
+    assert c.neighborhood == "Versalles" and c.address_block == "Av Alvarez Jonte 6000"
+    assert c.native_price == Decimal("215000") and c.native_currency == "USD"
+    consult = next(x for x in cards if x.publication_id == "490")
+    assert consult.native_price is None  # "$ Consultar" is not a price
+    assert all(c.has_core_fields() for c in cards)
+
+
+def test_ashardjian_table_layout_fields():
+    cards = _cards("ashardjian.com.ar", "ashardjian_ventacasa.html")
+    assert len(cards) == 3  # spacer cells without a listing link are skipped
+    c = cards[0]
+    assert c.publication_id == "20136"
+    assert c.canonical_url == "https://ashardjian.com.ar/detalle.php?ID=20136&t=1"
+    assert c.property_type == "Casa" and c.neighborhood == "Palermo"
+    assert c.address_block == "JULIAN ALVAREZ al 2700"
+    assert c.native_price == Decimal("390000") and c.native_currency == "USD"
+    assert c.covered_m2 == Decimal("80") and c.surface_kind == "covered" and c.rooms == 2
+
+
+def test_ashardjian_apartment_page_has_41_unique_listings():
+    cards = _cards("ashardjian.com.ar", "ashardjian_ventadeptos.html")
+    assert len(cards) == 41 and len({c.publication_id for c in cards}) == 41
+    assert all(c.property_type == "Departamento" and c.native_currency == "USD" for c in cards)
+    assert cards[0].native_price == Decimal("265000")
+
+
+def test_lopez_magnolio_search_results_fields():
+    cards = _cards("lopezmagnolio.com", "lopezmagnolio_venta.html")
+    assert len(cards) == 15 and len({c.publication_id for c in cards}) == 15
+    c = cards[0]
+    assert c.publication_id == "hz-19316" and c.operation_type == "sale"
+    assert c.property_type == "Departamento"
+    assert c.native_price == Decimal("208000") and c.native_currency == "USD"  # "USD208,000": comma-thousands
+    assert c.neighborhood == "Parque Chacabuco"
+    assert c.total_m2 == Decimal("105") and c.rooms == 3
+    assert next(x for x in cards if x.publication_id == "hz-18914").neighborhood == "Villa Ortúzar"
+    assert all(c.has_core_fields() for c in cards)
+
+
+def test_lopez_magnolio_pagination_keeps_the_filter_after_the_page_segment():
+    a = _adapter("lopezmagnolio.com")
+    idx = a.spec["enumeration"]["index_urls"][0]
+    assert idx == "/search-results/?status%5B%5D=venta"
+    assert a._page_url(idx, a.spec["enumeration"]["pagination"], 3) == (
+        "https://lopezmagnolio.com/search-results/page/3/?status%5B%5D=venta")
+
+
+def test_ashardjian_otros_pages_use_the_tipo_parameter():
+    urls = spec_for_host("ashardjian.com.ar")["enumeration"]["index_urls"]
+    assert "/ventaotros.php" not in urls                      # that page is only a type picker
+    assert "/ventaotros.php?tipo=3" in urls and len(urls) == 12
+
+
+# --- multi-category sites: an empty category is not a breakage -------------------------------
+
+def _two_index_adapter(allow):
+    spec = {
+        "source_type": "selectors",
+        "enumeration": {"mode": "index_pages", "index_urls": ["/a", "/b"], "operation": "sale",
+                        "pagination": {"type": "none"}, "allow_empty_indexes": allow},
+        "card_selector": "div.c",
+        "fields": {"publication_id": {"source": "card_attr", "attr": "data-id"},
+                   "canonical_url": {"source": "card_attr", "attr": "data-url"}},
+    }
+    full = "<html><body>" + "<p>x</p>" * 1500 + '<div class="c" data-id="1" data-url="/p/1"></div></body></html>'
+    empty = "<html><body>" + "<p>no results</p>" * 1500 + "</body></html>"
+    client = FakeClient({"https://m.example/a": empty, "https://m.example/b": full})
+    return GenericConfigAdapter(SimpleNamespace(base_url="https://m.example", platform="other"), client, spec=spec)
+
+
+def test_empty_category_is_an_anomaly_by_default():
+    result = _two_index_adapter(False).crawl()
+    assert result.anomaly and not result.complete
+
+
+def test_empty_category_is_tolerated_when_the_spec_allows_it():
+    result = _two_index_adapter(True).crawl()
+    assert not result.anomaly and result.complete
+    assert [c.publication_id for c in result.listings] == ["1"]
+
+
+def test_every_category_empty_is_still_an_anomaly_even_when_allowed():
+    a = _two_index_adapter(True)
+    a.client = FakeClient({"https://m.example/a": "<html>" + "<p>none</p>" * 1500 + "</html>",
+                           "https://m.example/b": "<html>" + "<p>none</p>" * 1500 + "</html>"})
+    result = a.crawl()
+    assert result.anomaly and not result.complete
+
+
 # --- Issue #94: embedded JSON ("structured") source ------------------------------------------
 
 def _json_adapter(items_json, path="props.items", selector='script[data-page="app"]'):
