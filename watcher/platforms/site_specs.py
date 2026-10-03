@@ -478,10 +478,12 @@ _ASHARDJIAN = {
     "enumeration": {
         "mode": "index_pages",
         # ventaotros.php alone is a "pick a type" form; the listings are at ?tipo=N.
+        # Some types have no listings at the moment (an empty page is not a breakage here).
         "index_urls": [
             "/ventacasa.php", "/ventadeptos.php", "/ventalocales.php",
             *[f"/ventaotros.php?tipo={n}" for n in (3, 5, 6, 7, 8, 9, 10, 11, 12)],
         ],
+        "allow_empty_indexes": True,
         "operation": "sale",
         "pagination": {"type": "none"},
     },

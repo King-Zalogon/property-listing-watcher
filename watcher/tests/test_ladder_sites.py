@@ -235,3 +235,39 @@ def test_ashardjian_otros_pages_use_the_tipo_parameter():
     urls = spec_for_host("ashardjian.com.ar")["enumeration"]["index_urls"]
     assert "/ventaotros.php" not in urls                      # that page is only a type picker
     assert "/ventaotros.php?tipo=3" in urls and len(urls) == 12
+
+
+# --- multi-category sites: an empty category is not a breakage -------------------------------
+
+def _two_index_adapter(allow):
+    spec = {
+        "source_type": "selectors",
+        "enumeration": {"mode": "index_pages", "index_urls": ["/a", "/b"], "operation": "sale",
+                        "pagination": {"type": "none"}, "allow_empty_indexes": allow},
+        "card_selector": "div.c",
+        "fields": {"publication_id": {"source": "card_attr", "attr": "data-id"},
+                   "canonical_url": {"source": "card_attr", "attr": "data-url"}},
+    }
+    full = "<html><body>" + "<p>x</p>" * 1500 + '<div class="c" data-id="1" data-url="/p/1"></div></body></html>'
+    empty = "<html><body>" + "<p>no results</p>" * 1500 + "</body></html>"
+    client = FakeClient({"https://m.example/a": empty, "https://m.example/b": full})
+    return GenericConfigAdapter(SimpleNamespace(base_url="https://m.example", platform="other"), client, spec=spec)
+
+
+def test_empty_category_is_an_anomaly_by_default():
+    result = _two_index_adapter(False).crawl()
+    assert result.anomaly and not result.complete
+
+
+def test_empty_category_is_tolerated_when_the_spec_allows_it():
+    result = _two_index_adapter(True).crawl()
+    assert not result.anomaly and result.complete
+    assert [c.publication_id for c in result.listings] == ["1"]
+
+
+def test_every_category_empty_is_still_an_anomaly_even_when_allowed():
+    a = _two_index_adapter(True)
+    a.client = FakeClient({"https://m.example/a": "<html>" + "<p>none</p>" * 1500 + "</html>",
+                           "https://m.example/b": "<html>" + "<p>none</p>" * 1500 + "</html>"})
+    result = a.crawl()
+    assert result.anomaly and not result.complete
