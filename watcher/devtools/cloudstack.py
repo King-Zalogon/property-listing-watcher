@@ -109,11 +109,12 @@ def available():
 class LocalSupabase:
     """Context manager: ``with LocalSupabase() as sb: sb.url, sb.anon_key ...``"""
 
-    def __init__(self, users=None, serve_web=True, port=None):
+    def __init__(self, users=None, serve_web=True, port=None, pre_migration_sql=None):
         # email -> password for the fake auth endpoint.
         self.users = dict(users or {"viewer@example.com": "viewer-pass"})
         self.serve_web = serve_web
         self.port = port or _free_port()
+        self.pre_migration_sql = pre_migration_sql
         self.url = f"http://127.0.0.1:{self.port}"
         self.anon_key = sign_jwt({"role": "anon", "iss": "local"}, ttl=10 * 365 * 86400)
         self.service_key = sign_jwt({"role": "service_role", "iss": "local"}, ttl=10 * 365 * 86400)
@@ -196,6 +197,8 @@ class LocalSupabase:
 
     def _bootstrap(self):
         self.psql(_BOOTSTRAP_SQL)
+        if self.pre_migration_sql:
+            self.psql(self.pre_migration_sql)
         for path in sorted(MIGRATIONS.glob("*.sql")):
             self.psql(path.read_text(encoding="utf-8"))
 
