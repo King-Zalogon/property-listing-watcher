@@ -304,6 +304,7 @@ class GenericConfigAdapter(Adapter):
 
         enum = self.spec.get("enumeration", {})
         pagination = enum.get("pagination", {"type": "none"})
+        empty_indexes = 0
         for idx in enum.get("index_urls", []):
             page = 1
             while page <= _MAX_PAGES:
@@ -317,6 +318,9 @@ class GenericConfigAdapter(Adapter):
                 cards = self.parse_cards(resp.text)
                 if not cards:
                     if page == 1 and len(resp.text) > _MIN_PAGE_BYTES:
+                        if enum.get("allow_empty_indexes"):
+                            empty_indexes += 1  # a category with no listings (checked below)
+                            break
                         result.anomaly = True
                         result.note = f"{idx}: HTTP 200 + substantial body but no cards"
                         return result
@@ -326,6 +330,12 @@ class GenericConfigAdapter(Adapter):
                 if pagination.get("type") == "none":
                     break
                 page += 1
+        if empty_indexes and not result.listings:
+            # Empty categories are fine on a multi-category site, but if *every* page came back
+            # empty the template changed: still a breakage, never a clean (delisting) crawl.
+            result.anomaly = True
+            result.note = "every index page returned a substantial body with no cards"
+            return result
         result.complete = True
 
         # Detail enrichment: only where a card lacks a needed minimal field, and

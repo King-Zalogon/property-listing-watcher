@@ -23,9 +23,15 @@ from urllib.parse import urljoin, urlsplit
 
 from selectolax.parser import HTMLParser
 
+from ..normalize import KNOWN_NEIGHBORHOODS
 from ..platforms.generic import GenericConfigAdapter
 
-PRICE_RE = re.compile(r"(U\$S|USD|US\$|u\$s|\$)\s*\d{1,3}(?:[.\s]\d{3})+|(U\$S|USD|US\$)\s*\d{4,}", re.I)
+PRICE_RE = re.compile(
+    r"(U\$S|USD|US\$|u\$s|\$)\s*\d{1,3}(?:[.\s]\d{3})+|(U\$S|USD|US\$)\s*\d{4,}"
+    r"|(U\$S|USD|US\$|U\$D)\s*\d{1,3}(?:,\d{3})+", re.I)
+# "USD 215,000": comma as the thousands separator (international style), not decimals.
+_INTL_PRICE_RE = re.compile(r"\d,\d{3}\b")
+_AR_PRICE_RE = re.compile(r"\d\.\d{3}\b")
 M2_RE = re.compile(r"\d+(?:[.,]\d+)?\s*(m²|m2|mts2?|metros)", re.I)
 ROOMS_RE = re.compile(r"(\d+)\s*(amb|ambientes?|dorm|dormitorios?)\b", re.I)
 TYPE_WORDS = ("Departamento", "Depto", "Casa", "PH", "Dúplex", "Duplex", "Triplex", "Monoambiente",
@@ -33,17 +39,7 @@ TYPE_WORDS = ("Departamento", "Depto", "Casa", "PH", "Dúplex", "Duplex", "Tripl
 TYPE_RE = re.compile(r"\b(" + "|".join(TYPE_WORDS) + r")\b", re.I)
 ADDRESS_RE = re.compile(r"^[A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ.' ]{2,40}\s(al\s)?\d{2,5}\b")
 OPERATION_RE = re.compile(r"\b(venta|alquiler|alquiler temporario)\b", re.I)
-# CABA barrios + nearby GBA localities: enough to spot the neighborhood line.
-NEIGHBORHOODS = (
-    "Agronomía", "Almagro", "Balvanera", "Barracas", "Belgrano", "Boedo", "Caballito", "Chacarita",
-    "Coghlan", "Colegiales", "Constitución", "Flores", "Floresta", "La Boca", "La Paternal", "Liniers",
-    "Mataderos", "Monte Castro", "Montserrat", "Nueva Pompeya", "Núñez", "Nuñez", "Palermo",
-    "Parque Avellaneda", "Parque Chacabuco", "Parque Chas", "Parque Patricios", "Puerto Madero",
-    "Recoleta", "Retiro", "Saavedra", "San Cristóbal", "San Nicolás", "San Telmo", "Vélez Sársfield",
-    "Versalles", "Villa Crespo", "Villa del Parque", "Villa Devoto", "Villa General Mitre", "Villa Lugano",
-    "Villa Luro", "Villa Ortúzar", "Villa Pueyrredón", "Villa Real", "Villa Riachuelo", "Villa Santa Rita",
-    "Villa Soldati", "Villa Urquiza", "Vicente López", "Olivos", "Florida", "Martínez", "San Isidro",
-)
+NEIGHBORHOODS = KNOWN_NEIGHBORHOODS  # kept for importers of the old name
 NB_RE = re.compile(r"\b(" + "|".join(sorted(map(re.escape, NEIGHBORHOODS), key=len, reverse=True)) + r")\b", re.I)
 _CLASS_OK = re.compile(r"^[A-Za-z_][\w-]*$")
 _BAD_HREF = re.compile(r"^(#|javascript:|mailto:|tel:|https?://(wa\.me|api\.whatsapp|www\.facebook|twitter|instagram))",
@@ -242,10 +238,13 @@ def spec_for_cards(html, card_selector, index_url="/", operation="sale"):
             return {"source": "selector_text_match", "selector": sel, "match": regex.pattern}
         return {"source": "selector_text", "selector": sel}
 
+    sample = " ".join(_text(n) for card in cards for n in _price_nodes(card))
+    price_transform = ("price_amount_intl" if _INTL_PRICE_RE.search(sample) and not _AR_PRICE_RE.search(sample)
+                       else "price_amount")
     fields = {
         "publication_id": pub,
         "canonical_url": url,
-        "price": {**text_field(price_sel, price_match, PRICE_RE), "transform": "price_amount"},
+        "price": {**text_field(price_sel, price_match, PRICE_RE), "transform": price_transform},
         "currency": {**text_field(price_sel, price_match, PRICE_RE), "transform": "currency"},
         "surface_kind": {"source": "const", "value": "total"},
     }
