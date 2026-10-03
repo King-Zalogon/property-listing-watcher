@@ -249,6 +249,33 @@ def test_add_site_holds_the_lock_while_fetching():
 
 
 @pytest.mark.django_db
+def test_add_sites_batch_refused_when_busy_without_fetching(tmp_path):
+    """Issue #70."""
+    _hold_elsewhere()
+    cfg = tmp_path / "batch.yaml"
+    cfg.write_text("- {name: X, url: 'https://busy.example'}\n", encoding="utf-8")
+    err = StringIO()
+    with patch("watcher.management.commands.add_sites_batch.build_fetcher") as build:
+        with pytest.raises(SystemExit) as e:
+            call_command("add_sites_batch", config=str(cfg), stderr=err)
+    assert e.value.code == crawl_lock.EXIT_BUSY
+    assert "CRAWL_BUSY" in err.getvalue()
+    build.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_add_sites_batch_holds_the_lock_while_running(tmp_path):
+    cfg = tmp_path / "batch.yaml"
+    cfg.write_text("[]\n", encoding="utf-8")
+    seen = []
+    with patch("watcher.management.commands.add_sites_batch.Command._run",
+               lambda self, candidates, auto_approve: seen.append(crawl_lock.is_held()) or []):
+        call_command("add_sites_batch", config=str(cfg), stdout=StringIO())
+    assert seen == [True]
+    assert not crawl_lock.is_held()
+
+
+@pytest.mark.django_db
 def test_sync_agencies_refused_when_busy_without_dry_running():
     """Issue #60."""
     _hold_elsewhere()

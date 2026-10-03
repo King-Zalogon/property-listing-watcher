@@ -67,7 +67,10 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--config", required=True, help="Path to a YAML list of {name, url, platform_hint}.")
-        parser.add_argument("--auto-approve", action="store_true", help="Persist Site+SiteConfig (disabled) for candidates that pass all gates.")
+        parser.add_argument(
+            "--auto-approve", action="store_true",
+            help="Persist Site+SiteConfig (disabled) for candidates that pass all gates.",
+        )
 
     def handle(self, *args, **options):
         candidates = self._load_config(options["config"])
@@ -94,7 +97,7 @@ class Command(BaseCommand):
             with open(path, encoding="utf-8") as fh:
                 data = yaml.safe_load(fh) or []
         except OSError as exc:
-            raise CommandError(f"Could not read config {path}: {exc}")
+            raise CommandError(f"Could not read config {path}: {exc}") from exc
         if not isinstance(data, list):
             raise CommandError("Config must be a YAML list of {name, url, platform_hint} entries.")
         for i, entry in enumerate(data):
@@ -191,7 +194,10 @@ class Command(BaseCommand):
             row["reason"] = result.note or "zero listings parsed"
             return row
 
-        row["reason"] = f"{len(result.listings)} listings parsed, {result.pages_fetched} page(s), complete={result.complete}"
+        row["reason"] = (
+            f"{len(result.listings)} listings parsed, {result.pages_fetched} page(s), "
+            f"complete={result.complete}"
+        )
         if not auto_approve:
             row["status"] = "dry-run-ok"
             return row

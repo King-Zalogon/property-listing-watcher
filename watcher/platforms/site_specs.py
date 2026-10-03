@@ -80,7 +80,11 @@ _VEGA_VENDE = {
         "publication_id": {"source": "card_attr", "attr": "href", "regex": r"/propiedad/(\d+)"},
         "canonical_url": {"source": "card_attr", "attr": "href", "absolute_url": True},
         "operation": {"source": "selector_text", "selector": ".custom_font_pill_card", "transform": "operation"},
-        "neighborhood": {"source": "selector_text", "selector": ".custom_card_subtitle_full_width_2", "transform": "deslug_neighborhood"},
+        "neighborhood": {
+            "source": "selector_text",
+            "selector": ".custom_card_subtitle_full_width_2",
+            "transform": "deslug_neighborhood",
+        },
         "address_block": {"source": "selector_text", "selector": "h5.card-title"},
         "property_type": {
             "source": "selector_text", "selector": ".custom_card_subtitle_full_width",
@@ -135,7 +139,12 @@ _MIGLIORISI = {
             "source": "selector_text", "selector": "h2.adr",
             "regex": r"\.\s*(.+?)\s+de\s+\d+\s+ambientes", "transform": "strip",
         },
-        "rooms": {"source": "selector_text", "selector": "h2.adr", "regex": r"de\s+(\d+)\s+ambientes", "transform": "first_int"},
+        "rooms": {
+            "source": "selector_text",
+            "selector": "h2.adr",
+            "regex": r"de\s+(\d+)\s+ambientes",
+            "transform": "first_int",
+        },
         "neighborhood": {
             "source": "selector_text", "selector": "h2.adr",
             "regex": r"en\s+(?:Venta|Alquiler)\s+en\s+(.+)$", "transform": "strip",
@@ -169,12 +178,22 @@ _MARCOLINI = {
             "source": "selector_text", "selector": "small.text-muted",
             "regex": r"C[oó]digo:\s*#(\S+)",
         },
-        "canonical_url": {"source": "selector_attr", "selector": "h3.card-title a", "attr": "href", "absolute_url": True},
+        "canonical_url": {
+            "source": "selector_attr",
+            "selector": "h3.card-title a",
+            "attr": "href",
+            "absolute_url": True,
+        },
         "operation": {
             "source": "selector_attr", "selector": "h3.card-title a", "attr": "href",
             "regex": r"-(alquiler|venta)-", "transform": "operation",
         },
-        "property_type": {"source": "selector_text", "selector": "h3.card-title a", "regex": r"^(.+?)\s+en\s+", "transform": "strip"},
+        "property_type": {
+            "source": "selector_text",
+            "selector": "h3.card-title a",
+            "regex": r"^(.+?)\s+en\s+",
+            "transform": "strip",
+        },
         "neighborhood": {
             "source": "selector_text", "selector": "h3.card-title a",
             "regex": r"\s+en\s+(.+)$", "transform": "deslug_neighborhood",
@@ -182,7 +201,12 @@ _MARCOLINI = {
         "address_block": {"source": "selector_text", "selector": "span.property-address", "regex": r"^([^,]+)"},
         "price": {"source": "selector_text", "selector": "span.precio", "transform": "price_amount"},
         "currency": {"source": "selector_text", "selector": "span.precio", "transform": "currency_word"},
-        "rooms": {"source": "selector_text", "selector": "div.caracteristicas span", "regex": r"(\d+)\s*amb", "transform": "first_int"},
+        "rooms": {
+            "source": "selector_text",
+            "selector": "div.caracteristicas span",
+            "regex": r"(\d+)\s*amb",
+            "transform": "first_int",
+        },
     },
     "notes": (
         "RealHomes preset does not apply (custom theme, verified mismatch on "

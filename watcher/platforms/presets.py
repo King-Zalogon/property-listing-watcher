@@ -112,7 +112,12 @@ _HOUZEZ_SALE = {
     "card_selector": "div.item-listing-wrap[data-hz-id]",
     "fields": {
         "publication_id": {"source": "card_attr", "attr": "data-hz-id"},
-        "canonical_url": {"source": "selector_attr", "selector": "h2.item-title a", "attr": "href", "absolute_url": True},
+        "canonical_url": {
+            "source": "selector_attr",
+            "selector": "h2.item-title a",
+            "attr": "href",
+            "absolute_url": True,
+        },
         "operation": {"source": "selector_text", "selector": "a.label-status", "transform": "operation"},
         "property_type": {"source": "selector_text", "selector": "li.h-type span"},
         "neighborhood": {
