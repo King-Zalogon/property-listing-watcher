@@ -20,7 +20,7 @@ from watcher.models import Platform, Site, SiteConfig, SiteHealth
 from watcher.platforms.detector import detect_platform
 from watcher.platforms.presets import preset_for
 from watcher.platforms.registry import resolve_adapter
-from watcher.services import crawl_lock
+from watcher.services import crawl_lock, site_quality
 
 _XINTEL_INM_RE = re.compile(r"""['"]inm['"]\s*:\s*['"]([A-Za-z0-9]+)['"]""")
 _XINTEL_APIKEY_RE = re.compile(r"""['"]apiK['"]\s*:\s*['"]([A-Za-z0-9]+)['"]""")
@@ -52,9 +52,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--auto-approve", action="store_true",
             help="Persist Site+SiteConfig and enable immediately, but only if the dry-run "
-                 "passes every quality gate (known platform, complete enumeration, >=1 "
-                 "listing, at least one listing with real minimal fields). Writes nothing "
-                 "on gate failure.",
+                 "passes every quality gate (complete enumeration, listings with real minimal "
+                 "fields, plausible prices, links on the site's own host, a location on most "
+                 "listings). Config-driven sites start on probation. Writes nothing on "
+                 "gate failure.",
         )
 
     def handle(self, *args, **options):
@@ -186,7 +187,7 @@ class Command(BaseCommand):
     # --- --auto-approve ------------------------------------------------------
 
     def _handle_auto_approve(self, site, spec, platform, site_config_override, result):
-        failures = self._gate_failures(platform, result)
+        failures = self._gate_failures(platform, result, site.base_url)
         if failures:
             self.stdout.write(self.style.ERROR("\nAuto-approve gates failed (nothing written):"))
             for reason in failures:
@@ -197,14 +198,16 @@ class Command(BaseCommand):
             f"\nAuto-approved and enabled: {site.name} — {len(result.listings)} listings, platform={platform}"
         ))
 
-    def _gate_failures(self, platform, result):
-        """Return every failing gate's reason; empty list == all gates pass."""
+    def _gate_failures(self, platform, result, base_url=""):
+        """Return every failing gate's reason; empty list == all gates pass.
+
+        Gate 1 used to be "the platform must be a known one", which sent every config-driven
+        site to a human. It is now the objective quality assessment (Issue #108,
+        services/site_quality): the mistakes a human would catch (wrong currency, wrong id or
+        link selector, no location) are caught by checks, and an enabled site is then kept
+        on probation. Known platforms need only one listing to judge; others need three.
+        """
         failures = []
-        if platform == Platform.OTHER:
-            failures.append(
-                "gate 1 (known platform): platform is 'other' -- unknown platforms always "
-                "require manual review, never auto-enabled"
-            )
         if not result.complete:
             failures.append(
                 "gate 2 (complete enumeration): crawl did not reach the complete-enumeration "
@@ -218,6 +221,11 @@ class Command(BaseCommand):
                 "publication_id + canonical_url plus either a real price or >=3 other "
                 "populated minimal fields"
             )
+        else:
+            minimum = 1 if platform != Platform.OTHER else site_quality.MIN_LISTINGS
+            report = site_quality.assess(
+                [pl for pl in result.listings if pl.has_core_fields()], base_url, min_listings=minimum)
+            failures.extend(f"gate 1 (quality): {reason}" for reason in report.failures)
         return failures
 
     @staticmethod
@@ -239,7 +247,12 @@ class Command(BaseCommand):
         if site_config_override:
             site.site_config = site_config_override
         site.save()
-        SiteHealth.objects.get_or_create(site=site)
+        health, _ = SiteHealth.objects.get_or_create(site=site)
+        if enabled and (spec is not None or site.platform == Platform.OTHER):
+            # Config-driven sites are the less proven path: their first runs are re-checked
+            # against the quality gates and their alerts held (services/site_quality).
+            health.probation_runs_left = site_quality.PROBATION_RUNS
+            health.save(update_fields=["probation_runs_left"])
         if spec is not None:
             SiteConfig.objects.create(
                 site=site,

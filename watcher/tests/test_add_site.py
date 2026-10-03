@@ -44,10 +44,22 @@ def test_all_gates_pass_for_a_clean_result():
     assert Command()._gate_failures(Platform.TOKKO, _result()) == []
 
 
-def test_gate1_fails_for_unknown_platform():
-    failures = Command()._gate_failures(Platform.OTHER, _result())
-    assert len(failures) == 1
-    assert "gate 1" in failures[0]
+def test_gate1_is_quality_not_platform_an_unknown_platform_can_pass():
+    # Issue #108: "platform is other" no longer sends a site to a human; three clean listings do.
+    listings = [_pl(publication_id=str(i), canonical_url=f"{BASE_URL}/p/{i}") for i in range(3)]
+    assert Command()._gate_failures(Platform.OTHER, _result(listings=listings), BASE_URL) == []
+
+
+def test_gate1_unknown_platform_needs_three_listings_to_be_judged():
+    failures = Command()._gate_failures(Platform.OTHER, _result(), BASE_URL)   # a single listing
+    assert len(failures) == 1 and "gate 1 (quality)" in failures[0] and "too few" in failures[0]
+
+
+def test_gate1_quality_catches_a_misread_currency():
+    listings = [_pl(publication_id=str(i), canonical_url=f"{BASE_URL}/p/{i}",
+                    native_price=Decimal("695"), native_currency=Currency.ARS) for i in range(3)]
+    failures = Command()._gate_failures(Platform.TOKKO, _result(listings=listings), BASE_URL)
+    assert any("gate 1 (quality)" in f and "price" in f for f in failures)
 
 
 def test_gate2_fails_for_incomplete_enumeration():
@@ -83,7 +95,7 @@ def test_gate4_fails_without_publication_id_or_canonical_url():
 
 def test_multiple_gate_failures_all_reported():
     failures = Command()._gate_failures(Platform.OTHER, _result(complete=False, listings=[]))
-    assert len(failures) == 3  # platform, complete, count -- gate 4 skipped (moot on 0 listings)
+    assert len(failures) == 2  # complete, count -- gates 1 and 4 are moot on 0 listings
 
 
 # --- integration: full command, offline -------------------------------------

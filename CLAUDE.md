@@ -71,8 +71,13 @@ Read-only means:
   all sites* (one shared `Fetcher` per run), honest User-Agent. Don't add
   concurrency to crawling (enforced across processes by `services/crawl_lock.py`).
 - **Minimal data**: no descriptions, photos or agent contact data are stored.
-- **Human-in-the-loop**: duplicates, roster candidates and parse anomalies are
-  flagged for review, never auto-resolved.
+- **Human-in-the-loop**: duplicates and parse anomalies are flagged for review, never
+  auto-resolved. Onboarding is the exception by design (Issue #108): a new site is enabled
+  without a human when it passes the objective quality gates (`services/site_quality`:
+  complete enumeration, plausible prices, links on its own host, a location on most
+  listings), then stays on probation (`SiteHealth.probation_runs_left`): its first runs are
+  re-checked before anything is written, a failure pauses it, and alerts for its matches are
+  held until probation ends. Don't weaken a gate to make a site pass; fix the spec.
 - **Native price is never overwritten**; each scrape appends an `Observation`.
 - **Delisting only after N misses on a complete enumeration**; a partial crawl
   must never delist.

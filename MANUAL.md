@@ -131,6 +131,21 @@ You'll see "safe to close this tab". Or just close the launcher console window.
 
 ## 3. Adding a site
 
+**Automatic (recommended).** Put the agency in `batch_candidates.yaml` (name, url) and run:
+```powershell
+python manage.py add_sites_batch --config batch_candidates.yaml --auto-approve
+```
+Each site is crawled once and checked against objective quality gates: complete
+enumeration, plausible prices and currency, links on the site's own host, and a
+neighborhood or address on most listings. A site that passes is **enabled
+automatically**; a site built from a config (not a dedicated Tokko/Pixel/Xintel adapter)
+starts on **probation**: its first 3 runs are re-checked before anything is saved (a
+failure pauses it and you get the usual health alert), and alerts for its matches are
+held until probation ends. A site that fails stays out and the reasons are printed.
+Sites saved disabled by an older version: `python manage.py activate_sites`.
+
+**Manual steps** (if you want to look first):
+
 1. **Dry-run** (looks only, writes nothing) — confirm it parses correctly:
    ```powershell
    python manage.py add_site https://www.example.com.ar/
