@@ -203,3 +203,35 @@ def test_site_config_must_be_a_mapping(monkeypatch, tmp_path):
     from django.core.management.base import CommandError
     with pytest.raises(CommandError, match="site_config"):
         _run(monkeypatch, {}, [{"url": "https://x.example", "site_config": "/comprar"}], tmp_path)
+
+
+@pytest.mark.django_db
+def test_batch_prints_live_progress_and_a_final_report(monkeypatch, tmp_path):
+    routes = {
+        TOKKO_BASE + "/robots.txt": ("", 404),
+        UNKNOWN_BASE + "/robots.txt": ("", 404),
+        UNKNOWN_BASE: ("<html><body>Nothing recognizable here.</body></html>", 200),
+    }
+    entries = [{"name": "Mystery", "url": UNKNOWN_BASE, "platform_hint": ""}]
+    out = _run(monkeypatch, routes, entries, tmp_path)
+    assert "[1/1] Mystery ..." in out and "    -> needs-review" in out
+    assert out.index("[1/1]") < out.index("1 candidate(s)")
+
+
+@pytest.mark.django_db
+def test_batch_ctrl_c_still_reports_the_sites_done_so_far(monkeypatch, tmp_path):
+    from watcher.management.commands import add_sites_batch as mod
+
+    calls = []
+
+    def fake_process(self, cand, fetcher, auto_approve):
+        calls.append(cand["name"])
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return {"name": cand["name"], "url": cand["url"], "status": "dry-run-ok", "platform": "", "reason": "",
+                "network_note": ""}
+
+    monkeypatch.setattr(mod.Command, "_process_one", fake_process)
+    out = _run(monkeypatch, {}, [{"name": n, "url": f"https://{n}.example"} for n in ("a", "b", "c")], tmp_path)
+    assert calls == ["a", "b"]                         # "c" never started
+    assert "Interrupted after 1 of 3" in out and "1 candidate(s): dry-run-ok=1" in out

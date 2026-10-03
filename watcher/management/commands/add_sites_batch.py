@@ -85,9 +85,20 @@ class Command(BaseCommand):
     def _run(self, candidates, auto_approve):
         rows = []
         fetcher = build_fetcher()
+        total = len(candidates)
         try:
-            for cand in candidates:
-                rows.append(self._process_one(cand, fetcher, auto_approve))
+            for i, cand in enumerate(candidates, 1):
+                # Sites are crawled one at a time with a >=5 s gap, so a batch takes minutes:
+                # say what is happening instead of staying silent until the final report.
+                self.stdout.write(f"[{i}/{total}] {cand.get('name') or cand.get('url')} ...")
+                self.stdout.flush()
+                try:
+                    rows.append(self._process_one(cand, fetcher, auto_approve))
+                except KeyboardInterrupt:
+                    self.stdout.write(self.style.WARNING(
+                        f"\nInterrupted after {len(rows)} of {total} site(s); report for those so far:"))
+                    break
+                self.stdout.write(f"    -> {rows[-1]['status']}")
         finally:
             fetcher.close()
         return rows
