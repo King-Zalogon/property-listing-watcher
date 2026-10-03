@@ -3,8 +3,10 @@
 Reads a deterministic ``SiteConfig.spec`` (enumeration strategy + per-field
 extraction rules) and yields the shared ``ParsedListing``. No model is ever
 invoked at runtime — the spec is authored once (preset / induction / LLM) and
-human-reviewed. Two runtime modes: ``selectors`` (CSS) and ``structured``.
+human-reviewed. Two runtime modes: ``selectors`` (CSS) and ``structured`` (a JSON document
+embedded in the page: ``json.selector`` + ``json.path``, fields read with ``source: "json"``).
 """
+import json
 import re
 from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
@@ -145,13 +147,25 @@ def _select(card, selector, nth):
     return nodes[nth] if 0 <= nth < len(nodes) else None
 
 
+def _json_value(item, key):
+    """``item[key]`` where ``key`` may be dotted ("meta.price"); None when absent."""
+    for part in key.split("."):
+        if not isinstance(item, dict) or part not in item:
+            return None
+        item = item[part]
+    return item
+
+
 def _extract(card, fs, base_url):
-    """Resolve one field spec against a card element."""
+    """Resolve one field spec against a card element (or, for embedded JSON, a dict)."""
     source = fs.get("source")
     if source == "const":
         return fs.get("value")
     raw = ""
-    if source == "card_attr":
+    if source == "json":
+        value = _json_value(card, fs["key"])
+        raw = "" if value is None else str(value)
+    elif source == "card_attr":
         raw = card.attributes.get(fs["attr"]) or ""
     elif source == "card_text":
         # For fields distinguishable only by regex over the whole card's text
@@ -191,12 +205,31 @@ class GenericConfigAdapter(Adapter):
         self.spec = spec
         self.platform = site.platform
 
+    def _json_items(self, html):
+        """Listing dicts from a JSON <script> embedded in the page (Inertia ``data-page``,
+        ``__NEXT_DATA__``, ...): ``json.selector`` finds the script, ``json.path`` the array."""
+        cfg = self.spec.get("json", {})
+        node = HTMLParser(html or "").css_first(cfg.get("selector", "script[type='application/json']"))
+        if node is None:
+            return []
+        try:
+            data = json.loads(node.text())
+        except ValueError:
+            return []
+        for part in cfg.get("path", "").split("."):
+            if part:
+                data = data.get(part) if isinstance(data, dict) else None
+        return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
+
     def parse_cards(self, html):
-        tree = HTMLParser(html or "")
         fields = self.spec.get("fields", {})
         skip = [s.lower() for s in self.spec.get("skip_types", [])]
         out = []
-        for card in tree.css(self.spec.get("card_selector", "")):
+        if self.spec.get("source_type") == "structured" and self.spec.get("json"):
+            cards = self._json_items(html)
+        else:
+            cards = HTMLParser(html or "").css(self.spec.get("card_selector", ""))
+        for card in cards:
             pl = self._build(card, fields)
             if pl is None:
                 continue
