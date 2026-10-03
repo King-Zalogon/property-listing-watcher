@@ -68,6 +68,11 @@
   url: "https://marcoliniprop.com"
   platform_hint: wordpress_custom
 
+# --- Issue #29: hand-authored spec (Houzez child theme, own card variant) ---
+- name: "Raul Pita"
+  url: "https://raulpita.com"
+  platform_hint: custom
+
 # --- Tokko Theme D: catalog at /comprar, ?page=N pagination (Issue #71) -----
 - name: "Civile Propiedades"
   url: "https://civilepropiedades.com.ar"

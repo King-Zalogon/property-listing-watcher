@@ -37,7 +37,7 @@ def parse_price(text):
     if not text:
         return None, ""
     low = text.lower()
-    if "usd" in low or "u$s" in low:
+    if "usd" in low or "u$s" in low or "u$d" in low:
         currency = Currency.USD
     elif "$" in text:
         currency = Currency.ARS
