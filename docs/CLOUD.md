@@ -14,7 +14,8 @@
   read copy (sites, listings with match data, price change points, runs) with
   the Supabase **service_role** key, which never leaves the laptop's `.env`.
 - **The web viewer** signs in with Supabase Auth and can only read, plus write
-  its own triage (seen / dismissed / note) and request a new site to watch. Its
+  its own triage (seen / dismissed / note), edit the search criteria (filters)
+  and request a new site to watch. Its
   Add a site page can also import new URLs from the public
   `King-Zalogon/crumpled_paper_thrower` `agencies.txt` list into the pending
   request queue. Importing queues candidates only; the laptop's next cycle
@@ -26,6 +27,13 @@
   `PW_VIEWER_EMAILS`.
 - **Triage** syncs both ways; the side that changed most recently wins. Sync
   always pulls before pushing.
+- **Search criteria** (`search_criteria`, Issue #110) sync the same way, with
+  `SearchCriteria.updated_at` locally and a trigger-set `updated_at` in the cloud.
+  Searches created on the web take negative ids from a dedicated sequence (they can
+  never collide with local ids); the laptop imports them under a real id and removes
+  the negative row. A web delete is a soft delete (`deleted`), applied and then
+  removed by the laptop. Pulling happens before the laptop computes matches, so an
+  edit on the phone changes the matches on the next sync.
 - **Sites needing review** (web requests the laptop couldn't auto-approve, plus
   the roster sweep's (`sync_roster`) needs-review candidates, published with
   `source = 'roster'`) are approved or rejected on the web or on the laptop's
@@ -47,7 +55,8 @@ and enables central app grants when the portal schema exists. Sync:
 A static, dependency-free single page (HTML + ES modules, no build step, no
 CDN) that talks to Supabase's `/auth/v1` and `/rest/v1` APIs with `fetch`:
 sign in, Matches (open/dismissed, search, sort, hide seen), a listing page
-with the price-history chart and notes, Sites & runs, and "Add a site".
+with the price-history chart and notes, Searches (the filters), Sites & runs, and
+"Add a site".
 Deployed on Vercel (`vercel.json`): the build step `web/build-config.mjs`
 writes `config.js` from `SUPABASE_URL` + `SUPABASE_ANON_KEY` and refuses a
 service_role key. Strict security headers (CSP without inline scripts,

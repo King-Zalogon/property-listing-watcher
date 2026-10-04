@@ -140,6 +140,17 @@ export const api = {
     method: "POST", body: { listing_id: listingId, ...fields },
     prefer: "resolution=merge-duplicates,return=representation",
   }),
+  // The search criteria (the filters). Web-created rows get negative ids; a delete is a soft delete.
+  searches: () => rest("/search_criteria?deleted=is.false&order=name.asc"),
+  saveSearch: (id, fields) => rest(`/search_criteria?id=eq.${encodeURIComponent(id)}`, {
+    method: "PATCH", body: fields, prefer: "return=minimal",
+  }),
+  createSearch: (fields) => rest("/search_criteria", {
+    method: "POST", body: fields, prefer: "return=representation",
+  }),
+  deleteSearch: (id) => rest(`/search_criteria?id=eq.${encodeURIComponent(id)}`, {
+    method: "PATCH", body: { deleted: true }, prefer: "return=minimal",
+  }),
   requests: () => rest("/site_requests?order=requested_at.desc&limit=50"),
   allSiteRequestUrls: async () => {
     const urls = [];
