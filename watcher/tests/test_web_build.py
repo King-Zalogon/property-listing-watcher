@@ -51,3 +51,11 @@ def test_refuses_new_style_secret_key(tmp_path):
 def test_accepts_publishable_key(tmp_path):
     out = _build(tmp_path, {"SUPABASE_URL": "https://abc.supabase.co", "SUPABASE_ANON_KEY": "sb_publishable_abc"})
     assert out.returncode == 0, out.stderr
+
+
+def test_vercel_skips_builds_that_do_not_touch_the_viewer():
+    """Issue #133: the free plan rate-limits builds, so only web/ or vercel.json changes deploy."""
+    config = json.loads((WEB.parent / "vercel.json").read_text(encoding="utf-8"))
+    assert config["ignoreCommand"] == "git diff --quiet HEAD^ HEAD -- web vercel.json"
+    assert config["buildCommand"] == "node web/build-config.mjs" and config["outputDirectory"] == "web"
+    assert any(h["source"] == "/(.*)" for h in config["headers"])        # the security headers are intact
