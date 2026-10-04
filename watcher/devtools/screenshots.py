@@ -27,6 +27,7 @@ PAGES = {
     "matches": "/",
     "criteria": "/criteria/",
     "duplicates": "/duplicates/",
+    "all": "/all/",
     "sites": "/sites/",
     "runs": "/runs/",
     "listing": "/listing/2/",  # demo listing 7002: three prices over 12 days
@@ -52,6 +53,7 @@ DEMO_ONLY_PAGES = {"listing"}
 WEB_PAGES = {
     "login": "/?p=login#/",
     "matches": "/?p=matches#/",
+    "all": "/?p=all#/all",
     "searches": "/?p=searches#/searches",
     "listing": "/?p=listing#/listing/2",
     "sites": "/?p=sites#/sites",

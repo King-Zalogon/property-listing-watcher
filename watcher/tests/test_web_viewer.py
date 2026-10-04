@@ -314,6 +314,20 @@ def test_delete_a_search_is_a_soft_delete(page, cloud):
 
 # -- "Run now" (Issue #125) --------------------------------------------------------------------------
 
+def test_all_listings_page_and_the_no_neighborhood_filter(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/all")
+    page.wait_for_selector("#all-table tbody tr")
+    assert page.locator("h1").inner_text() == "All listings"
+    assert page.locator("#all-table tbody tr").count() == 10         # all demo listings, matching or not
+    page.select_option("select >> nth=0", value="__none__")
+    expect(page.locator("#all-table tbody tr")).to_have_count(1)
+    expect(page.locator("#all-table tbody tr")).to_contain_text("Cabildo al 3200")
+    expect(page.locator("#all-table tbody tr")).to_contain_text("none")
+    assert "null" not in page.locator("main").inner_text()
+
+
 def test_sites_page_shows_the_laptop_and_the_last_run(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")

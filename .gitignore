@@ -63,3 +63,7 @@ _mandia_*.html
 /web/config.js
 # --- cross-process crawl lock (Issue #58) ---
 crawl.lock
+
+# --- local launcher for the integration version (Issue #141): untracked on purpose so it survives branch switches ---
+/run_integration.cmd
+/.integration/
