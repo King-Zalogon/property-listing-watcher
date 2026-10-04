@@ -417,8 +417,8 @@ class RosterCandidate(models.Model):
 
 class ConfigProposal(models.Model):
     """A replacement scraper config generated for a site paused by a parse
-    anomaly (services/config_repair). Never applied automatically: the user
-    applies or dismisses it (human-in-the-loop, like RosterCandidate)."""
+    anomaly or gone stale (services/config_repair). Applied automatically only when it
+    passes the objective gates; otherwise the user applies or dismisses it."""
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending review"
