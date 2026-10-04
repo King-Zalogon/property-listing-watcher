@@ -26,7 +26,7 @@ class _Check:
     recover_item: AlertItem
 
 
-def _is_stale(health, now, stale_hours):
+def is_stale(health, now, stale_hours):
     """A site is stale if it has run before but not succeeded within the window."""
     if health is None:
         return False
@@ -60,7 +60,7 @@ def _checks(reports, fx, now):
                       (health.note if health else ""), s.base_url),
             AlertItem("site_paused", f"RESUMED: {s.name} no longer paused", "", s.base_url),
         ))
-        stale = _is_stale(health, now, cfg["STALE_HOURS"])
+        stale = is_stale(health, now, cfg["STALE_HOURS"])
         last = health.last_success_at if health else None
         checks.append(_Check(
             Notification.Kind.STALE, str(s.id), stale,
