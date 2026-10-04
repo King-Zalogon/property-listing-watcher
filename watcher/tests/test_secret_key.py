@@ -3,7 +3,7 @@ import importlib
 from io import StringIO
 
 import pytest
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 
 from config import settings as project_settings
 
@@ -25,6 +25,6 @@ def test_cloud_check_reports_the_key(settings, key, expected):
     out = StringIO()
     try:
         call_command("cloud_check", stdout=out)
-    except SystemExit:
+    except (CommandError, SystemExit):
         pass                                                   # the Supabase checks fail without a cloud: fine
     assert expected in out.getvalue()
