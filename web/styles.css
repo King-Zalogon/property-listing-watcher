@@ -194,3 +194,12 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
   table.stack td { display:flex; justify-content:space-between; gap:var(--space-4); border:none; padding:var(--space-1) var(--space-3); text-align:right; }
   table.stack td::before { content:attr(data-label); color:var(--text-1); font-weight:600; text-align:left; }
 }
+
+/* The All listings table has ten columns: stack it earlier than the 640px default (Issue #137). */
+#all-table td a { display:inline-flex; align-items:center; min-height:24px; }
+@media (max-width:1000px) {
+  #all-table thead { display:none; }
+  #all-table tr { display:block; border-bottom:1px solid var(--border); padding:var(--space-2) 0; }
+  #all-table td { display:flex; justify-content:space-between; gap:var(--space-4); border:none; padding:var(--space-1) var(--space-3); text-align:right; }
+  #all-table td::before { content:attr(data-label); color:var(--text-1); font-weight:600; text-align:left; }
+}
