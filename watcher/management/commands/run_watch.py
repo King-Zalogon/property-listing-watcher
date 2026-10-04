@@ -9,7 +9,7 @@ from watcher.fetch.fetcher import build_fetcher
 from watcher.models import Site, SiteHealth, WatchRun
 from watcher.services import crawl_lock, preflight
 from watcher.services.alerts import run_alerts
-from watcher.services.config_repair import needs_repair, propose_repair
+from watcher.services.config_repair import apply_proposal, needs_repair, propose_repair, safe_to_auto_apply
 from watcher.services.currency import fetch_fx_rate
 from watcher.services.dedup import find_duplicate_candidates
 from watcher.services.health_alerts import run_operational_alerts
@@ -126,8 +126,9 @@ class Command(BaseCommand):
         finish_run(run, new_duplicate_flags=len(created), match_alerts=sent, health_alerts=ops)
 
     def _repair(self, sites, fetcher):
-        """Paused sites: look for a replacement config (same fetcher, so the
-        politeness gap holds). Proposals wait for the user; never applied here."""
+        """Paused or stale sites: look for a replacement config (same fetcher, so the politeness gap
+        holds). A proposal that passes the objective gates is applied (the site resumes on probation);
+        any other waits for the owner (Issue #131)."""
         for site in sites:
             if not needs_repair(site):
                 continue
@@ -137,6 +138,8 @@ class Command(BaseCommand):
                 proposal, msg = None, f"{type(exc).__name__}: {exc}"
             style = self.style.WARNING if proposal else self.style.NOTICE
             self.stdout.write(style(f"[{site.name}] repair: {msg}"))
+            if proposal and safe_to_auto_apply(proposal):
+                self.stdout.write(self.style.SUCCESS(f"[{site.name}] repair: {apply_proposal(proposal)} (automatic)"))
 
     def _run_one(self, site, fx, fetcher):
         report = ingest_site(site, fx=fx, fetcher=fetcher)

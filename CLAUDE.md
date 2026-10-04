@@ -77,7 +77,9 @@ Read-only means:
   complete enumeration, plausible prices, links on its own host, a location on most
   listings), then stays on probation (`SiteHealth.probation_runs_left`): its first runs are
   re-checked before anything is written, a failure pauses it, and alerts for its matches are
-  held until probation ends. Don't weaken a gate to make a site pass; fix the spec.
+  held until probation ends. A repair proposal for a paused or stale site is applied the same way
+  when it passes the gates and finds >= 80% of the stored listings (`config_repair`). Don't weaken a
+  gate to make a site pass; fix the spec.
 - **Native price is never overwritten**; each scrape appends an `Observation`.
 - **Delisting only after N misses on a complete enumeration**; a partial crawl
   must never delist.
