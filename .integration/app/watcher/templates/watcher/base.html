@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="es-ar">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Property Watcher{% endblock %}</title>
+  <!-- Apply saved theme + sidebar-collapse state before paint to avoid a flash
+       (Section 3.1: remember operator context between sessions). Default: dark theme, expanded sidebar. -->
+  <script>(function(){try{
+    var t=localStorage.getItem('pw-theme');
+    if(t){document.documentElement.setAttribute('data-theme',t);}
+    var c=localStorage.getItem('pw-sidebar-collapsed');
+    if(c==='1'){document.documentElement.setAttribute('data-sidebar-collapsed','1');}
+  }catch(e){}})();</script>
+  <style>
+    /* ---- Design tokens: DARK is the default (defined on :root) ----
+       Section 5 (WEB_APP_DESIGN_STANDARDS.md) compliance pass (Prompt #12):
+       - text-2 and border-strong were below WCAG contrast minimums; recomputed
+         (see docs/WEB_APP_DESIGN_STANDARDS.md for the ratios: text-2 now
+         ~5-6:1 in both themes (was 4.49:1 dark-fail, 2.78:1 light-fail);
+         border-strong now >=3:1 UI-component contrast in both themes (was
+         ~1.3-1.8:1)).
+       - accent was fully saturated (S100%) in dark mode, which "vibrates" on
+         a dark surface per 5.2 -- desaturated to ~S75%.
+       - --on-accent added: dark ink on the (light) dark-mode accent, white on
+         the (dark) light-mode accent -- .btn-primary's old hardcoded white
+         text was only 2.6-2.7:1 against either accent value (fails 4.5:1). ---- */
+    :root {
+      --bg-0:#0f141a; --bg-1:#161c24; --bg-2:#1e2630; --bg-3:#27313d;
+      --text-0:#e7edf3; --text-1:#9fb0c0; --text-2:#8a9aa8;
+      --border:#2a333f; --border-strong:#63768a;
+      --accent:#70a1eb; --accent-ink:#bcd6ff; --accent-bg:#13294a; --on-accent:#0f141a;
+      --ok-bg:#13331f; --ok-ink:#79e0a3;
+      --warn-bg:#3a2a10; --warn-ink:#f3c374;
+      --danger-bg:#3a1b1b; --danger-ink:#f3938a;
+      --shadow:0 1px 2px rgba(0,0,0,.4), 0 2px 8px rgba(0,0,0,.25);
+      --radius:10px; --radius-full:999px;
+      /* 4px spacing grid (Section 5.1) */
+      --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px;
+      --space-6:24px; --space-8:32px; --space-12:48px; --space-16:64px;
+    }
+    /* ---- Light variant (opt-in via the toggle; same token names) ---- */
+    :root[data-theme="light"] {
+      --bg-0:#f6f7f9; --bg-1:#ffffff; --bg-2:#f0f2f5; --bg-3:#e7ebf0;
+      --text-0:#161c24; --text-1:#566370; --text-2:#5f707d;
+      --border:#e3e7ec; --border-strong:#8090a0;
+      --accent:#1558d6; --accent-ink:#0b3ea0; --accent-bg:#e8f0ff; --on-accent:#ffffff;
+      --ok-bg:#e7f6ea; --ok-ink:#1a7f37;
+      --warn-bg:#fff4e5; --warn-ink:#9a5100;
+      --danger-bg:#fdecec; --danger-ink:#b42318;
+      --shadow:0 1px 2px rgba(16,24,40,.06), 0 2px 8px rgba(16,24,40,.06);
+    }
+    * { box-sizing:border-box; }
+    html,body { margin:0; }
+    body {
+      font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+      background:var(--bg-0); color:var(--text-0); line-height:1.5;
+      -webkit-font-smoothing:antialiased;
+    }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    code { background:var(--bg-2); padding:.1rem var(--space-2); border-radius:var(--radius); font-size:.85em; }
+
+    /* Section 7.2: visible focus indicator on every focusable element, via
+       :focus-visible (keyboard/programmatic focus only, not mouse clicks). */
+    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
+    textarea:focus-visible, [tabindex]:focus-visible {
+      outline:2px solid var(--accent); outline-offset:2px; border-radius:2px;
+    }
+
+    /* ---- Navigation: persistent left sidebar (Section 4.1 -- >=4 sections
+       calls for a sidebar, collapsible to icons on desktop; a drawer on
+       mobile). Sidebar collapse state persists via data-sidebar-collapsed on
+       <html>, set pre-paint (same pattern as the theme attribute) to avoid a
+       flash of the wrong width. ---- */
+    .skip-link {
+      position:absolute; left:-9999px; top:0; background:var(--accent); color:var(--on-accent);
+      padding:var(--space-2) var(--space-4); z-index:100; border-radius:0 0 var(--radius) 0; font-weight:600;
+    }
+    .skip-link:focus-visible { left:0; }
+
+    .app-shell { display:flex; min-height:100vh; }
+    .sidebar {
+      width:240px; flex-shrink:0; background:var(--bg-1); border-right:1px solid var(--border);
+      display:flex; flex-direction:column; position:sticky; top:0; height:100vh; overflow-y:auto;
+    }
+    .sidebar-header { display:flex; align-items:center; justify-content:space-between; padding:var(--space-4) var(--space-2) var(--space-4) var(--space-3); gap:var(--space-1); }
+    .sidebar-header .brand { font-weight:700; font-size:.92rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .sidebar-collapse-btn, .drawer-close-btn {
+      background:none; border:1px solid var(--border); border-radius:var(--radius); color:var(--text-1);
+      cursor:pointer; padding:var(--space-1) var(--space-2); min-width:32px; min-height:32px; flex-shrink:0;
+    }
+    .sidebar-collapse-btn:hover, .drawer-close-btn:hover { background:var(--bg-2); color:var(--text-0); }
+    .sidebar nav { display:flex; flex-direction:column; gap:var(--space-1); padding:0 var(--space-2); flex:1; }
+    .sidebar nav a, .sidebar-footer .theme-toggle {
+      display:flex; align-items:center; gap:var(--space-3); color:var(--text-1); padding:var(--space-2) var(--space-3);
+      border-radius:var(--radius); font-size:.92rem; min-height:40px; white-space:nowrap; overflow:hidden;
+    }
+    .sidebar nav a:hover { background:var(--bg-2); color:var(--text-0); text-decoration:none; }
+    .sidebar nav a.active { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
+    .sidebar nav a.danger:hover { background:var(--danger-bg); color:var(--danger-ink); }
+    .sidebar nav .nav-divider { border-top:1px solid var(--border); margin:var(--space-2) var(--space-1); }
+    .nav-icon { font-size:1.05rem; flex-shrink:0; width:1.3em; text-align:center; }
+    .nav-label { overflow:hidden; text-overflow:ellipsis; }
+    .sidebar-footer { padding:var(--space-2); border-top:1px solid var(--border); }
+    .sidebar-footer .theme-toggle { width:100%; background:none; border:none; cursor:pointer; font-size:.92rem; }
+
+    html[data-sidebar-collapsed="1"] .sidebar { width:60px; }
+    html[data-sidebar-collapsed="1"] .sidebar-header { justify-content:center; }
+    html[data-sidebar-collapsed="1"] .sidebar-header .brand,
+    html[data-sidebar-collapsed="1"] .nav-label { display:none; }
+
+    .app-main-wrap { flex:1; min-width:0; display:flex; flex-direction:column; }
+    .mobile-topbar { display:none; }
+    .hamburger, .drawer-close-btn { display:none; }
+    .drawer-backdrop { display:none; }
+
+    main { max-width:1120px; margin:var(--space-6) auto; padding:0 var(--space-6); width:100%; scroll-padding-top:64px; }
+    /* Wide/data-dense pages (e.g. the 13-column Matches table) opt in to more
+       than the 1120px reading measure so they use the available desktop width
+       instead of scrolling inside a needlessly narrow box (Prompt #24 Part A).
+       .table-wrap keeps overflow-x:auto, so genuine narrow/mobile viewports
+       still scroll -- this only removes the *unnecessary* desktop scroll. */
+    main.wide { max-width:1520px; }
+    main.wide th { white-space:normal; }              /* headers may wrap so columns aren't forced wide */
+    main.wide table th, main.wide table td { padding-left:var(--space-2); padding-right:var(--space-2); }
+    h1 { margin:0 0 var(--space-1); font-size:1.5rem; letter-spacing:-.01em; }
+    h2 { font-size:1.1rem; margin:var(--space-6) 0 var(--space-2); }
+    .sub { color:var(--text-1); margin-top:0; }
+
+    /* ---- Cards & tables ---- */
+    .card { background:var(--bg-1); border:1px solid var(--border); border-radius:var(--radius);
+            box-shadow:var(--shadow); padding:var(--space-4); margin:var(--space-4) 0; }
+    .card > h2:first-child { margin-top:0; }
+    .table-wrap { overflow-x:auto; border:1px solid var(--border); border-radius:var(--radius);
+                  background:var(--bg-1); box-shadow:var(--shadow); margin-top:var(--space-4); }
+    table { border-collapse:collapse; width:100%; min-width:640px; }
+    th,td { text-align:left; padding:var(--space-2) var(--space-3); border-bottom:1px solid var(--border);
+            font-size:.9rem; vertical-align:top; }
+    td { min-height:40px; } /* Section 6.2: default row density 40-48px */
+    th { background:var(--bg-2); font-weight:600; color:var(--text-1); white-space:nowrap;
+         position:sticky; top:0; }
+    tr:last-child td { border-bottom:none; }
+    tbody tr:hover td { background:var(--bg-2); }
+    /* Reviewed ("seen") matches stay in place (cost/m² sort unchanged) but are
+       dimmed so the eye skips them (Prompt #20). The checkbox stays full-opacity
+       so it's easy to un-tick. */
+    tbody tr.seen-row td { opacity:.45; }
+    tbody tr.seen-row td:last-child { opacity:1; }
+    tbody tr.seen-row:hover td { opacity:.8; }
+    tbody tr.seen-row:hover td:last-child { opacity:1; }
+    td.num,th.num { text-align:right; font-variant-numeric:tabular-nums; }
+    /* Sortable headers (Issue #45): the sort icon is persistent only on the active
+       column; inactive columns reveal the affordance on hover/focus (Section 6.2). */
+    th a.sort-link { color:inherit; text-decoration:none; display:inline-block; }
+    th a.sort-link:hover, th a.sort-link:focus-visible { text-decoration:underline; }
+    th a.sort-link .sort-ind { margin-left:var(--space-1); opacity:0; font-size:.8em; }
+    th a.sort-link.on .sort-ind, th a.sort-link:hover .sort-ind, th a.sort-link:focus-visible .sort-ind { opacity:1; }
+    th a.sort-link:not(.on):hover .sort-ind, th a.sort-link:not(.on):focus-visible .sort-ind { opacity:.55; }
+    .nowrap { white-space:nowrap; }
+    /* Key/value tables (Settings): no min-width, long values wrap instead of
+       pushing the page sideways on phones. */
+    table.kv { min-width:0; }
+    table.kv td { overflow-wrap:anywhere; }
+
+    /* ---- Badges / banners ---- */
+    .badge { display:inline-block; padding:.12rem var(--space-2); border-radius:var(--radius-full); font-size:.72rem;
+             font-weight:700; letter-spacing:.02em; }
+    .badge-new{background:var(--ok-bg);color:var(--ok-ink);}
+    .badge-up{background:var(--danger-bg);color:var(--danger-ink);}
+    .badge-down{background:var(--accent-bg);color:var(--accent-ink);}
+    .badge-reserved{background:var(--warn-bg);color:var(--warn-ink);}
+    .badge-run-ok{background:var(--ok-bg);color:var(--ok-ink);}
+    .badge-run-partial,.badge-run-running{background:var(--warn-bg);color:var(--warn-ink);}
+    .badge-run-failed{background:var(--danger-bg);color:var(--danger-ink);}
+    .freshness{font-size:.88rem;margin:var(--space-1) 0 var(--space-3);}
+    details.site-runs summary{cursor:pointer;color:var(--accent);min-height:24px;}
+    details.site-runs ul{margin:var(--space-2) 0 0;padding-left:var(--space-4);text-align:left;}
+    details.site-runs li{margin-bottom:var(--space-1);}
+    .crumbs{margin:0 0 var(--space-2);font-size:.9rem;}
+    /* Matches filter bar + row actions */
+    .filter-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3) var(--space-6);margin:var(--space-3) 0;}
+    .segmented{display:inline-flex;border:1px solid var(--border-strong);border-radius:var(--radius);overflow:hidden;}
+    .segmented a{padding:var(--space-2) var(--space-3);color:var(--text-1);min-height:36px;display:inline-flex;align-items:center;}
+    .segmented button{background:none;border:none;color:var(--text-1);padding:var(--space-2) var(--space-3);min-height:36px;cursor:pointer;font:inherit;}
+    .segmented a + a{border-left:1px solid var(--border-strong);}
+    .segmented a.on, .segmented button.on{background:var(--accent-bg);color:var(--accent-ink);font-weight:600;}
+    .segmented a:hover, .segmented button:hover{text-decoration:none;background:var(--bg-2);}
+    .inline-field{display:inline-flex;align-items:center;gap:var(--space-2);font-size:.9rem;color:var(--text-1);min-height:36px;}
+    .inline-field select{width:auto;min-height:36px;}
+    .icon-btn{background:none;border:1px solid transparent;border-radius:var(--radius);color:var(--text-1);cursor:pointer;
+              min-width:28px;min-height:28px;font-size:.95rem;line-height:1;vertical-align:middle;}
+    .icon-btn:hover{background:var(--bg-3);color:var(--text-0);border-color:var(--border-strong);}
+    .row-actions .inline-form + .inline-form{margin-left:var(--space-1);}
+    .search-tabs{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center;margin:var(--space-4) 0 0;}
+    .search-tabs .segmented{flex-wrap:wrap;}
+    .segmented a .kind{margin-left:var(--space-1);}
+    @media (max-width:600px){
+      .search-tabs .segmented{flex-direction:column;width:100%;}
+      .search-tabs .segmented a + a{border-left:none;border-top:1px solid var(--border-strong);}
+    }
+    .danger-zone{margin-top:var(--space-2);}
+    .note-input{max-width:none;min-height:80px;font-family:inherit;resize:vertical;}
+    .mt-space-2{margin-top:var(--space-2);}
+    /* cost/m² vs the neighborhood median: below = good value (ok ink + ▼),
+       above = muted; the arrow/sign carries meaning, not color alone. */
+    .vs-area{font-size:.76rem;color:var(--text-1);white-space:nowrap;}
+    .vs-area.below{color:var(--ok-ink);font-weight:600;}
+    .stat .vs-area{white-space:normal;}
+    .vs-area.below::before{content:"▼ ";}
+    .vs-area.above::before{content:"▲ ";}
+    .since-strip{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);
+                 margin:var(--space-2) 0;border-radius:var(--radius);background:var(--accent-bg);color:var(--text-0);font-size:.92rem;}
+    .since-strip strong{color:var(--accent-ink);}
+    /* Rows new / re-priced since the last visit get an accent edge (the strip
+       above says what it means, so it isn't color-only information). */
+    tbody tr.since-row td:first-child{box-shadow:inset 3px 0 0 var(--accent);}
+    .note-snippet{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+    .status-line{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;}
+    .plain-list{list-style:none;padding:0;margin:0;}
+    .plain-list li{padding:var(--space-2) 0;border-bottom:1px solid var(--border);}
+    .plain-list li:last-child{border-bottom:none;}
+    .seen-toggle{display:inline-flex;align-items:center;gap:var(--space-2);cursor:pointer;min-height:32px;}
+    /* Stat tiles + price chart (listing page). Single series -> no legend; the
+       card title names it. Marks use the accent token; text stays in text tokens. */
+    .stat-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--space-4);margin:var(--space-4) 0;}
+    .stat{background:var(--bg-1);border:1px solid var(--border);border-radius:var(--radius);padding:var(--space-3) var(--space-4);box-shadow:var(--shadow);}
+    .stat-label{font-size:.82rem;color:var(--text-1);}
+    .stat-value{font-size:1.35rem;font-weight:600;margin:var(--space-1) 0;}
+    .price-chart{position:relative;margin:0 0 var(--space-4);}
+    .price-chart svg{width:100%;height:auto;display:block;touch-action:pan-y;}
+    .price-chart .grid{stroke:var(--border);stroke-width:1;}
+    .price-chart .axis{fill:var(--text-1);font-size:12px;}
+    .price-chart .line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;}
+    .price-chart .area{fill:var(--accent);opacity:.1;}
+    .price-chart .marker{fill:var(--accent);stroke:var(--bg-1);stroke-width:2;cursor:pointer;}
+    .price-chart .marker.active,.price-chart .marker:focus-visible{r:6;outline:none;stroke:var(--text-0);}
+    .price-chart .crosshair{stroke:var(--text-2);stroke-width:1;display:none;}
+    .price-chart .crosshair.on{display:inline;}
+    .price-chart svg.chart-lg{max-width:900px;}
+    .price-chart svg.chart-sm{display:none;}
+    @media (max-width:600px){
+      .price-chart svg.chart-lg{display:none;}
+      .price-chart svg.chart-sm{display:block;}
+      .stat-value{font-size:1.15rem;white-space:nowrap;}
+    }
+    .chart-tip{position:absolute;pointer-events:none;background:var(--bg-3);color:var(--text-0);border:1px solid var(--border-strong);
+               border-radius:var(--radius);padding:var(--space-1) var(--space-2);font-size:.85rem;white-space:nowrap;box-shadow:var(--shadow);}
+    .chart-tip span{color:var(--text-1);}
+    .banner { padding:var(--space-3) var(--space-4); border-radius:var(--radius); margin:var(--space-3) 0; font-size:.92rem;
+              border:1px solid transparent; }
+    .banner.ok{background:var(--ok-bg);color:var(--ok-ink);border-color:var(--border);}
+    .banner.warn{background:var(--warn-bg);color:var(--warn-ink);border-color:var(--border-strong);}
+    .banner.bad{background:var(--danger-bg);color:var(--danger-ink);border-color:var(--border-strong);}
+    .banner a{color:inherit;font-weight:700;}
+    .approx{color:var(--warn-ink);font-size:.78rem;}
+    .kind{color:var(--text-2);font-size:.78rem;}
+    .muted{color:var(--text-1);}
+    .empty{color:var(--text-1);font-style:italic;margin-top:var(--space-6);}
+    .help{border-bottom:1px dotted var(--text-2);cursor:help;}
+
+    /* ---- Forms & buttons ---- */
+    label.field{display:block;margin:var(--space-3) 0;}
+    label.field > span{display:block;font-size:.85rem;color:var(--text-1);margin-bottom:var(--space-1);}
+    label.field .field-error{display:block;color:var(--danger-ink);font-size:.82rem;margin-top:var(--space-1);}
+    input[type=text],input[type=number],input[type=email],select,textarea{
+      width:100%;max-width:420px;background:var(--bg-2);color:var(--text-0);
+      border:1px solid var(--border-strong);border-radius:var(--radius);padding:var(--space-2) var(--space-3);font-size:.92rem;
+      min-height:40px;}
+    input[aria-invalid=true],select[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--danger-ink);}
+    .row2{display:flex;gap:var(--space-4);flex-wrap:wrap;}
+    .row2 > label.field{flex:1;min-width:160px;}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2);
+         padding:var(--space-2) var(--space-4);border-radius:var(--radius);border:1px solid var(--border-strong);
+         background:var(--bg-2);color:var(--text-0);cursor:pointer;font-size:.9rem;text-decoration:none;
+         min-height:40px;white-space:nowrap;}
+    .btn:hover{background:var(--bg-3);text-decoration:none;}
+    .btn.sort-dir{min-width:36px;min-height:36px;padding:var(--space-1) var(--space-2);}  /* Issue #69 */
+    .btn:disabled{opacity:.55;cursor:not-allowed;}
+    .btn-primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600;}
+    .btn-ok{background:var(--ok-bg);border-color:var(--border-strong);color:var(--ok-ink);}
+    .btn-danger{background:var(--danger-bg);border-color:var(--border-strong);color:var(--danger-ink);}
+    .inline-form{display:inline;}
+    td .btn{padding:var(--space-2) var(--space-3);}
+    .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}
+    input[type=checkbox]{width:1.15rem;height:1.15rem;accent-color:var(--accent);vertical-align:middle;}
+    .banner-detail{margin:var(--space-1) 0;}
+    .banner-actions{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-2);}
+    .reject-reason{max-width:150px;min-height:32px;padding:var(--space-1) var(--space-2);font-size:.82rem;vertical-align:middle;}
+    /* Section 6.3 / 3.4: async-action feedback (used by JS toggling [data-busy]) */
+    .btn[data-busy]{opacity:.7;cursor:progress;}
+
+    /* ---- Small utility classes (Section 5.1: token system, no inline hardcoded values) ---- */
+    .card-narrow{max-width:640px;}
+    .card-medium{max-width:680px;}
+    .form-block-space{margin-top:var(--space-4);margin-bottom:var(--space-4);}
+    .mt-space-4{margin-top:var(--space-4);}
+    .ml-space-2{margin-left:var(--space-2);}
+    .compare-panel{flex:1;min-width:240px;border:1px solid var(--border);border-radius:var(--radius);padding:var(--space-3);}
+    .flag-meta{font-size:.82rem;margin-bottom:var(--space-2);}
+
+    footer.app{max-width:1120px;margin:var(--space-8) auto var(--space-6);padding:0 var(--space-6);
+               color:var(--text-2);font-size:.8rem;}
+
+    /* Tablets: the full sidebar would leave ~540px for content, so it shows
+       icons only here regardless of the saved preference. */
+    @media (min-width:768px) and (max-width:1100px){
+      .sidebar { width:60px; }
+      .sidebar-header { justify-content:center; }
+      .sidebar-header .brand, .nav-label, .sidebar-collapse-btn { display:none; }
+    }
+    @media (max-width:1023px){
+      /* Data tables marked .stack become one card per row below 1024px (phones, tablets), so every
+         field (price, m², link) is visible without sideways scrolling. Each
+         cell's data-label supplies the column name. */
+      table.stack{min-width:0;}
+      table.stack thead{display:none;}
+      table.stack tr{display:block;border-bottom:1px solid var(--border);padding:var(--space-2) 0;}
+      table.stack tr:last-child{border-bottom:none;}
+      table.stack td{display:flex;justify-content:space-between;align-items:baseline;gap:var(--space-4);
+                     border:none;padding:var(--space-1) var(--space-3);text-align:right;}
+      table.stack td::before{content:attr(data-label);color:var(--text-1);font-weight:600;text-align:left;flex-shrink:0;}
+      table.stack td[data-label=""]::before{content:none;}
+      table.stack td a{display:inline-flex;align-items:center;min-height:32px;}
+      table.stack td.stack-head{justify-content:flex-start;text-align:left;gap:var(--space-2);flex-wrap:wrap;font-weight:600;}
+      table.stack tbody tr:hover td{background:none;}
+      table.stack td[data-label=""]{justify-content:flex-start;}
+      table.stack td.actions{gap:var(--space-2);}
+    }
+    @media (max-width:767px){
+      .app-shell { display:block; }
+      .sidebar {
+        position:fixed; top:0; left:0; height:100vh; width:260px; z-index:50;
+        transform:translateX(-100%); box-shadow:var(--shadow);
+      }
+      @media (prefers-reduced-motion: no-preference) { .sidebar { transition:transform .2s ease; } }
+      html[data-sidebar-collapsed="1"] .sidebar { width:260px; } /* collapse-to-icons is desktop-only */
+      html[data-sidebar-collapsed="1"] .sidebar-header .brand,
+      html[data-sidebar-collapsed="1"] .nav-label { display:inline; }
+      html[data-sidebar-collapsed="1"] .sidebar-header { justify-content:space-between; }
+      .sidebar-collapse-btn { display:none; }
+      .drawer-close-btn { display:inline-block; }
+      .app-shell.drawer-open .sidebar { transform:translateX(0); }
+      .mobile-topbar {
+        display:flex; align-items:center; gap:var(--space-3); padding:var(--space-3) var(--space-4);
+        background:var(--bg-1); border-bottom:1px solid var(--border); position:sticky; top:0; z-index:20;
+      }
+      .hamburger {
+        display:inline-flex; align-items:center; justify-content:center;
+        background:var(--bg-2); border:1px solid var(--border); border-radius:var(--radius); color:var(--text-0);
+        font-size:1.1rem; min-width:44px; min-height:44px; cursor:pointer;
+      }
+      .drawer-backdrop.open {
+        display:block; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:40;
+      }
+      main{padding:0 var(--space-4);margin:var(--space-4) auto;}
+      h1{font-size:1.3rem;}
+      th,td{padding:var(--space-2) var(--space-2);}
+      input[type=checkbox]{width:24px;height:24px;}
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <span class="brand">🏠 Property Watcher</span>
+        <button class="sidebar-collapse-btn" type="button" onclick="pwToggleSidebar()"
+                aria-label="Collapse sidebar" title="Collapse sidebar" id="sidebarCollapseBtn">«</button>
+        <button class="drawer-close-btn" type="button" onclick="pwCloseDrawer()" aria-label="Close menu" title="Close menu">✕</button>
+      </div>
+      <nav aria-label="Main">
+        <a href="{% url 'watcher:matches' %}" class="{% if active == 'matches' %}active{% endif %}" {% if active == 'matches' %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true">🏘️</span><span class="nav-label">Matches</span>
+        </a>
+        <a href="{% url 'watcher:all_listings' %}" class="{% if active == 'all' %}active{% endif %}" {% if active == 'all' %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true">📋</span><span class="nav-label">All listings</span>
+        </a>
+        <a href="{% url 'watcher:criteria' %}" class="{% if active == 'criteria' %}active{% endif %}" {% if active == 'criteria' %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true">🎯</span><span class="nav-label">Criteria</span>
+        </a>
+        <a href="{% url 'watcher:duplicates' %}" class="{% if active == 'duplicates' %}active{% endif %}" {% if active == 'duplicates' %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true">🔗</span><span class="nav-label">Duplicates</span>
+        </a>
+        <a href="{% url 'watcher:sites' %}" class="{% if active == 'sites' %}active{% endif %}" {% if active == 'sites' %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true">🌐</span><span class="nav-label">Sites</span>
+        </a>
+        <a href="{% url 'watcher:runs' %}" class="{% if active == 'runs' %}active{% endif %}" {% if active == 'runs' %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true">🕒</span><span class="nav-label">Runs</span>
+        </a>
+        <a href="{% url 'watcher:candidates' %}" class="{% if active == 'candidates' %}active{% endif %}" {% if active == 'candidates' %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true">🕵️</span><span class="nav-label">Candidates</span>
+        </a>
+        <a href="{% url 'watcher:settings' %}" class="{% if active == 'settings' %}active{% endif %}" {% if active == 'settings' %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true">⚙️</span><span class="nav-label">Settings</span>
+        </a>
+        <div class="nav-divider" role="separator"></div>
+        <a href="/admin/">
+          <span class="nav-icon" aria-hidden="true">🛠️</span><span class="nav-label">Admin</span>
+        </a>
+        <a href="{% url 'watcher:shutdown' %}" class="danger" title="Stop the local server (only when started via the launcher)">
+          <span class="nav-icon" aria-hidden="true">⏻</span><span class="nav-label">Shut down</span>
+        </a>
+      </nav>
+      <div class="sidebar-footer">
+        <button class="theme-toggle" type="button" onclick="pwToggleTheme()" title="Switch light / dark" aria-label="Toggle theme">
+          <span class="nav-icon" aria-hidden="true">🌓</span><span class="nav-label">Theme</span>
+        </button>
+      </div>
+    </aside>
+    <div class="app-main-wrap">
+      <div class="mobile-topbar">
+        <button class="hamburger" type="button" onclick="pwOpenDrawer()" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">☰</button>
+        <span class="brand">🏠 Property Watcher</span>
+      </div>
+      <main id="main-content" tabindex="-1" class="{% block main_class %}{% endblock %}">
+        {% if messages %}
+          {% for m in messages %}
+            <div class="banner {% if m.tags == 'error' %}bad{% elif m.tags == 'warning' %}warn{% else %}ok{% endif %}">{{ m }}</div>
+          {% endfor %}
+        {% endif %}
+        {% block content %}{% endblock %}
+      </main>
+      <footer class="app">
+        Local-only, single-user tool. Data is for personal use; source links point back to the original listings.
+      </footer>
+    </div>
+  </div>
+  <div class="drawer-backdrop" id="drawerBackdrop" onclick="pwCloseDrawer()"></div>
+  <script>
+    function pwToggleTheme(){
+      var cur = document.documentElement.getAttribute('data-theme') || 'dark';
+      var next = cur === 'light' ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', next);
+      try { localStorage.setItem('pw-theme', next); } catch(e){}
+    }
+    function pwToggleSidebar(){
+      var html = document.documentElement;
+      var collapsed = html.getAttribute('data-sidebar-collapsed') === '1';
+      var next = collapsed ? '0' : '1';
+      html.setAttribute('data-sidebar-collapsed', next);
+      try { localStorage.setItem('pw-sidebar-collapsed', next); } catch(e){}
+      document.getElementById('sidebarCollapseBtn').setAttribute('aria-label', next === '1' ? 'Expand sidebar' : 'Collapse sidebar');
+    }
+    function pwOpenDrawer(){
+      document.querySelector('.app-shell').classList.add('drawer-open');
+      document.getElementById('drawerBackdrop').classList.add('open');
+      document.querySelector('.hamburger').setAttribute('aria-expanded', 'true');
+    }
+    function pwCloseDrawer(){
+      document.querySelector('.app-shell').classList.remove('drawer-open');
+      document.getElementById('drawerBackdrop').classList.remove('open');
+      var h = document.querySelector('.hamburger');
+      if (h) { h.setAttribute('aria-expanded', 'false'); }
+    }
+    document.addEventListener('keydown', function(e){
+      if (e.key === 'Escape') { pwCloseDrawer(); }
+    });
+  </script>
+</body>
+</html>

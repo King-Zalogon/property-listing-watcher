@@ -1,0 +1,101 @@
+# Cloud viewer architecture
+
+```
+ laptop (Windows)                     cloud
+ ┌─────────────────────────────┐      ┌──────────────────────────────────┐    ┌──────────────┐
+ │ SQLite + shared-state cycle │ ◀──▶ │ Supabase Postgres                │ ◀── │ web viewer   │
+ │ local UI / Task Scheduler   │      │ viewer copy + private DB state   │    │ (Vercel)     │
+ └─────────────────────────────┘      └──────────────────────────────────┘    └──────────────┘
+                                                    ▲
+                                                    │ restore / cycle / checkpoint
+                                      ┌────────────────────────────┐
+                                      │ GitHub Actions (opt-in)    │
+                                      │ scheduled or manual        │
+                                      └────────────────────────────┘
+```
+
+- **Shared-state cycles** use the latest compressed SQLite checkpoint as the
+  canonical crawler state. The laptop or hosted runner restores it, runs the
+  existing cycle, then publishes a new version. A shared Supabase lease
+  serializes the two machines; a run cannot start from an empty database.
+- The viewer-facing copy (sites, listings with match data, price change points,
+  runs) remains separate from the private full-state checkpoint. The latter is
+  stored as versioned chunks in `crawler_state_*` tables, protected by
+  service-role-only grants and RLS. The current and previous checkpoint are
+  retained; SQLite data is not placed in a GitHub artifact, repository branch,
+  or client bundle.
+- The Supabase **service_role** key stays in the laptop's `.env` and the
+  GitHub Actions `hosted-cycle` environment. It is never added to Vercel.
+- **The web viewer** signs in with Supabase Auth and can only read, plus write
+  its own triage (seen / dismissed / note), edit the search criteria (filters)
+  and request a new site to watch. Its
+  Add a site page can also import new URLs from the public
+  `King-Zalogon/crumpled_paper_thrower` `agencies.txt` list into the pending
+  request queue. Importing queues candidates only; the next shared-state cycle
+  performs the existing polite dry-run and quality checks.
+- **Row-level security** gates every table on the app's access check. When
+  installed alongside Zalonline, the viewer uses `can_access_application` and
+  the `property-listing-watcher` user/group grants. A standalone Supabase
+  project keeps the `public.viewers` e-mail allowlist synced from
+  `PW_VIEWER_EMAILS`.
+- **Triage** syncs both ways; the side that changed most recently wins. Sync
+  always pulls before pushing.
+- **Run now** (`run_requests`, Issue #125): the web inserts a pending request (one open
+  at a time, a partial unique index); the laptop's `poll_run_requests` (Task Scheduler
+  every 5 min, or `--loop`) stamps `sync_meta.last_poll_at`, claims the oldest pending
+  request with a status-filtered PATCH (so two pollers can't both run it), runs one
+  `cycle` and writes the outcome back. A busy crawl lock puts it back to pending; a
+  request left `running` for 3 h is closed as an error.
+- **Search criteria** (`search_criteria`, Issue #110) sync the same way, with
+  `SearchCriteria.updated_at` locally and a trigger-set `updated_at` in the cloud.
+  Searches created on the web take negative ids from a dedicated sequence (they can
+  never collide with local ids); the laptop imports them under a real id and removes
+  the negative row. A web delete is a soft delete (`deleted`), applied and then
+  removed by the laptop. Pulling happens before the laptop computes matches, so an
+  edit on the phone changes the matches on the next sync.
+- **Sites needing review** (web requests the laptop couldn't auto-approve, plus
+  the roster sweep's (`sync_roster`) needs-review candidates, published with
+  `source = 'roster'`) are approved or rejected on the web or on the laptop's
+  Candidates page. The web only records the decision; the laptop re-checks
+  and applies it next cycle, and a decision taken on the laptop closes the
+  web row on the next push.
+- **Broken sites**: when the laptop generates a replacement scraper config for
+  a site paused by a parse anomaly (`config_proposals`), the web's Sites page
+  shows it with Apply / Dismiss. The web only records the decision; the next
+  cycle's pull step carries it out before crawling.
+
+Schema: `supabase/migrations/*.sql`. The final integration migration restores
+the portal's authenticated table grants after the legacy standalone migration
+and enables central app grants when the portal schema exists. Sync:
+`watcher/cloud/` (`python manage.py cloud_sync`).
+
+The hosted runner is opt-in. Seed its initial checkpoint from the existing
+laptop database with `python manage.py cloud_state seed`; local scheduled runs
+must then use `cycle --shared-state` too. The checkpoint tables are inaccessible
+to authenticated viewers and are not part of the web sync API.
+
+## Web viewer (`web/`)
+
+A static, dependency-free single page (HTML + ES modules, no build step, no
+CDN) that talks to Supabase's `/auth/v1` and `/rest/v1` APIs with `fetch`:
+sign in, Matches (open/dismissed, search, sort, hide seen), All listings (every active
+listing, with a neighborhood / site / matches filter, including "no neighborhood"), a listing page
+with the price-history chart and notes, Searches (the filters), Sites & runs, and
+"Add a site".
+Deployed on Vercel (`vercel.json`): the build step `web/build-config.mjs`
+writes `config.js` from `SUPABASE_URL` + `SUPABASE_ANON_KEY` and refuses a
+service_role key. Strict security headers (CSP without inline scripts,
+`connect-src` limited to Supabase, no framing, `noindex`).
+
+Develop it locally with `python manage.py web_dev` (emulator + demo data,
+sign in as `demo@example.com` / `demo-pass`); screenshot + audit it with
+`python manage.py screenshot_ui --target web`.
+
+## Local Supabase emulator (development / CI)
+
+`watcher/devtools/cloudstack.py` runs a throwaway Postgres with Supabase's
+roles and `auth.*` helpers stubbed, applies the migrations, starts PostgREST
+and fronts it with a gateway speaking Supabase's `/rest/v1` + `/auth/v1` API.
+Tests in `watcher/tests/test_cloud.py` run sync and RLS against it; CI requires
+it (`PW_REQUIRE_CLOUDSTACK=1`). Needs a Postgres server and
+`scripts/get-postgrest.sh` (Linux).

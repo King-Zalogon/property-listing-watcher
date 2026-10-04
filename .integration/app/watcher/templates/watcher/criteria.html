@@ -1,0 +1,90 @@
+{% extends "watcher/base.html" %}
+{% block title %}Criteria · Property Watcher{% endblock %}
+{% block content %}
+  <h1>Search criteria</h1>
+  <p class="sub">A listing is a match when it fits <em>any</em> enabled search. Changes apply on the next page load / run.</p>
+
+  <div class="search-tabs">
+    <nav class="segmented" aria-label="Saved searches">
+      {% for s in searches %}
+        <a href="?id={{ s.pk }}" class="{% if s.pk == criteria.pk %}on{% endif %}" {% if s.pk == criteria.pk %}aria-current="page"{% endif %}>
+          {{ s.name }}{% if not s.enabled %} <span class="kind">(off)</span>{% endif %}
+        </a>
+      {% endfor %}
+    </nav>
+    <form method="post" action="{% url 'watcher:criteria_add' %}" class="inline-form">
+      {% csrf_token %}
+      <button class="btn" type="submit">＋ New search</button>
+      {% if criteria %}<button class="btn" type="submit" name="copy_from" value="{{ criteria.pk }}">Duplicate</button>{% endif %}
+    </form>
+  </div>
+
+  {% if form %}
+  <form method="post" action="?id={{ criteria.pk }}" class="card card-narrow">
+    {% csrf_token %}
+    {% if form.non_field_errors %}<div class="banner bad" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+
+    <label class="field">
+      <span>Name</span>{{ form.name }}
+    </label>
+
+    <label class="field">
+      <span><input type="checkbox" name="enabled" {% if form.enabled.value %}checked{% endif %}> Enabled</span>
+    </label>
+
+    <label class="field">
+      <span>Neighborhoods <span class="help" title="Comma-separated canonical names; must match how the matches page shows them.">(?)</span></span>
+      {{ form.neighborhoods }}
+      {% if form.neighborhoods.errors %}<div class="field-error" role="alert">{{ form.neighborhoods.errors }}</div>{% endif %}
+    </label>
+
+    <div class="row2">
+      <label class="field"><span>Operation</span>{{ form.operation_type }}</label>
+      <label class="field"><span>Price currency</span>{{ form.price_currency }}</label>
+    </div>
+
+    <div class="row2">
+      <label class="field"><span>Price min</span>{{ form.price_min }}</label>
+      <label class="field">
+        <span>Price max <span class="help" title="Leave blank for no upper limit.">(?)</span></span>
+        {{ form.price_max }}
+        <div class="field-error" id="id_price_max_error" role="alert">{{ form.price_max.errors }}</div>
+      </label>
+    </div>
+
+    <div class="row2">
+      <label class="field"><span>m² min</span>{{ form.m2_min }}</label>
+      <label class="field">
+        <span>m² max</span>{{ form.m2_max }}
+        <div class="field-error" id="id_m2_max_error" role="alert">{{ form.m2_max.errors }}</div>
+      </label>
+    </div>
+
+    <label class="field">
+      <span>Property types <span class="help" title="Comma-separated; blank = any type. A minus in front excludes a word: -Local, -Fondo de comercio.">(?)</span></span>
+      {{ form.property_types }}
+    </label>
+
+    <div class="row2">
+      <label class="field"><span>Rooms min</span>{{ form.rooms_min }}</label>
+      <label class="field">
+        <span>Rooms max</span>{{ form.rooms_max }}
+        <div class="field-error" id="id_rooms_max_error" role="alert">{{ form.rooms_max.errors }}</div>
+      </label>
+    </div>
+
+    <div class="mt-space-4">
+      <button type="submit" class="btn btn-primary">Save changes</button>
+      <a href="{% url 'watcher:matches' %}" class="btn ml-space-2">Cancel</a>
+    </div>
+  </form>
+  <form method="post" action="{% url 'watcher:criteria_delete' %}" class="danger-zone"
+        onsubmit="return confirm('Delete the search “{{ criteria.name|escapejs }}”? Listings are not affected.');">
+    {% csrf_token %}
+    <input type="hidden" name="id" value="{{ criteria.pk }}">
+    <button class="btn btn-danger" type="submit">Delete this search</button>
+  </form>
+  {% else %}
+    <p class="empty">No saved searches yet. Use <strong>＋ New search</strong> to create one.</p>
+  {% endif %}
+{% endblock %}

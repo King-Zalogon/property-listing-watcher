@@ -1,0 +1,146 @@
+# CLAUDE.md
+
+Local, single-user Django app that crawls Argentine real-estate agency sites
+and surfaces listings matching the user's criteria. The user runs it on native
+Windows in a conda env (`property-watcher`); cloud sessions install deps via
+`.claude/hooks/session-start.sh`.
+
+## Commands
+
+```bash
+python -m pytest -q                    # full suite (~20s, offline fixtures)
+ruff check .                           # lint (config in pyproject.toml); --fix for autofixes
+python manage.py screenshot_ui         # UI screenshots + audit -> screenshots/report.md
+python manage.py screenshot_ui --target web   # same for the web viewer (needs the emulator)
+python manage.py web_dev               # web viewer on the local Supabase emulator + demo data
+python manage.py run_watch --site X    # live crawl (hits real sites; avoid in dev)
+python manage.py cycle                 # scheduled job: pull triage, site requests, crawl, push
+python manage.py cloud_check           # diagnose the Supabase config
+python manage.py synth_eval            # unknown-site config synthesizer vs known adapters (offline)
+scripts/check.sh                       # everything CI runs (use --fast to skip screenshots)
+```
+
+Never run `run_watch`, `sync_agencies`, `add_site` or `seed_demo --force`
+against real sites or the real `db.sqlite3` just to test something. Use the
+fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
+(`PW_DB_PATH=... python manage.py seed_demo`).
+
+### Reading live sites: allowed, read-only
+
+Agents may **read** any live website: agency sites, roster lists, docs, anything
+on the web. Use it to investigate, to save fixtures, or to check how a site behaves.
+Read-only means:
+
+- Only `GET`/`HEAD` requests. Never submit forms, send `POST`/`PUT`/`DELETE`, log in,
+  create accounts, or change anything on a site.
+- Never bypass CAPTCHA, login walls, paywalls or anti-bot controls.
+- The crawl's politeness rules still apply: check robots.txt, send the honest
+  User-Agent (`WATCHER["USER_AGENT"]`), keep ≥5s between requests, and fetch only
+  the handful of pages the task needs. No bulk crawling from a dev session.
+- One owner-approved exception (Issue #93, 2026-10-04): a **read-only JSON search `POST`**,
+  the very query a site's own page sends to its own backend, is allowed for sites whose
+  spec declares `api.read_only: true` (the api mode of `GenericConfigAdapter`). It goes through
+  `SiteClient.post_json`, which enforces robots.txt, the >=5s gap and the honest User-Agent,
+  and only the crawler uses it. Everything else that sends data (forms, logins, writes) stays
+  forbidden, and a dev session never POSTs to a new site on its own initiative: that needs the
+  owner's OK first (one test POST per site, then the spec).
+- Saved pages go to `watcher/tests/fixtures/`, with session tokens (CSRF values,
+  cookies) redacted.
+- Writes stay forbidden. Never touch the real `db.sqlite3`, the real Supabase project
+  or the user's `.env`. That is why the commands above still never run against real
+  data. A dry-run `add_site <url>` (no `--save`) with a throwaway `PW_DB_PATH` is fine.
+
+## Layout
+
+- `watcher/fetch/`: robots-aware, rate-limited httpx client (`Fetcher`, `SiteClient`).
+- `watcher/platforms/`: one adapter per platform (`tokko`, `pixel`, `xintel`,
+  `generic` config-driven), all yielding `ParsedListing`.
+- `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
+  crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
+  (price change, delisting), `matching`, `dedup`, `alerts`, `health_alerts`,
+  `manual_run`/`manual_sync` (in-app buttons), `roster_triage`.
+- `watcher/management/commands/`: CLI entry points (`run_watch` is the
+  Task Scheduler target).
+- `watcher/views.py` + `templates/watcher/`: server-rendered control panel;
+  all CSS lives in `base.html` as tokens (no JS framework, no static build).
+- `watcher/devtools/`: demo data + screenshot/audit tooling (dev only).
+- `watcher/onboarding/synth.py`: builds a GenericConfigAdapter spec for an unknown site
+  (finds cards/fields, validates by parsing); `eval.py`/`synth_eval` score it against
+  the real adapters on fixtures (`test_synth.py` requires 100% recall + prices). When
+  improving it, add the failing page as a fixture + CASES entry first.
+- `watcher/cloud/` + `supabase/migrations/`: push results to / pull web triage from the
+  Supabase copy the web viewer reads (`docs/CLOUD.md`). `watcher/devtools/cloudstack.py`
+  is a local Supabase emulator (Postgres + PostgREST + fake auth) for tests and dev.
+
+## Rules that must not regress
+
+- **Politeness guardrails**: robots.txt every run, ≥5s between requests *across
+  all sites* (one shared `Fetcher` per run), honest User-Agent. Don't add
+  concurrency to crawling (enforced across processes by `services/crawl_lock.py`).
+- **Minimal data**: no descriptions, photos or agent contact data are stored.
+- **Human-in-the-loop**: duplicates and parse anomalies are flagged for review, never
+  auto-resolved. Onboarding is the exception by design (Issue #108): a new site is enabled
+  without a human when it passes the objective quality gates (`services/site_quality`:
+  complete enumeration, plausible prices, links on its own host, a location on most
+  listings), then stays on probation (`SiteHealth.probation_runs_left`): its first runs are
+  re-checked before anything is written, a failure pauses it, and alerts for its matches are
+  held until probation ends. A repair proposal for a paused or stale site is applied the same way
+  when it passes the gates and finds >= 80% of the stored listings (`config_repair`). Don't weaken a
+  gate to make a site pass; fix the spec.
+- **Native price is never overwritten**; each scrape appends an `Observation`.
+- **Delisting only after N misses on a complete enumeration**; a partial crawl
+  must never delist.
+- An LLM is never called during scheduled crawls (onboarding only, optional).
+
+- **Cloud**: the service_role key stays on the laptop; the web viewer only gets the anon
+  key. Every cloud table has RLS gated on `public.viewers`. Schema changes = a new
+  `supabase/migrations/<timestamp>_*.sql` file (never edit an applied one) plus tests in
+  `test_cloud.py` against the emulator.
+
+## Working autonomously (the user reviews after the fact)
+
+The user wants progress without waiting on them; they review merged work and
+steer by interrupting. Work is driven from the GitHub backlog. **Follow
+[`docs/GITHUB_WORK_MANAGEMENT_PROTOCOL.md`](docs/GITHUB_WORK_MANAGEMENT_PROTOCOL.md)**
+for task selection (priority label first; within a priority level, bugs before
+enhancements and docs, then unblocking, then oldest), claiming, the plan posted
+on the Issue, validation, merging and the final-report template. `AGENTS.md` only points here and there.
+
+Rules that hold in every case:
+
+- One Issue-numbered branch per task, from the latest `origin/main`:
+  `<work-type>/<issue-number>-<short-kebab>` (`fix`, `feat`, `docs`, `refactor`,
+  `test`, `chore`). This replaces the old `claude/...` naming. Never work on `main`.
+- Build the change with tests; for UI, run the `ui-review` skill (both targets
+  when `web/` is touched).
+- The full `scripts/check.sh` must pass locally (the emulator and Chromium are set
+  up by the session hook: `PW_CHROMIUM_EXECUTABLE`, `.tools/postgrest`).
+- Open a PR (clear summary + test plan), subscribe, wait for CI. When CI is green
+  and nothing is waiting on a review thread, **merge it yourself** (merge commit).
+- Keep PRs focused (one feature/fix each). Never touch the real Supabase project,
+  the user's `.env` or the real `db.sqlite3` from a dev session, and never write
+  to a live site; use the emulator and fixtures. Reading live sites is allowed
+  (see "Reading live sites" above).
+
+**Cloud vs. Windows:** in a Claude Code cloud container the fresh clone *is* the
+canonical repository (don't look for a Windows path or conda env). The
+native-Windows rules (canonical path, no extra worktrees or clones) apply only on
+the user's machines.
+
+Things only the user can do (accounts, secrets, deploy settings) go in
+`docs/SETUP_CLOUD.md` as short checklists; don't block on them.
+
+## Conventions
+
+- Tests assert on rendered markup (`b"<table class=\"stack\">"`, header text,
+  CSS rules), so template/CSS changes usually need test updates. Run the suite.
+- Comments often cite "Prompt #N" / kickstart sections: design history from
+  earlier sessions. Keep them accurate when changing the code they describe.
+- UI changes: follow `docs/WEB_APP_DESIGN_STANDARDS.md` and run the
+  `ui-review` skill (`.claude/skills/ui-review/SKILL.md`) before committing;
+  `screenshot_ui --strict` runs in CI.
+- Demo data (`watcher/devtools/demo_data.py`) should show every UI state; extend
+  it when adding one.
+- New migrations: `python manage.py makemigrations watcher` and commit them.
+- Dependencies: edit `requirements*.txt`, then re-lock with the `uv pip compile` commands in
+  the README (CI checks the `.lock` files are in sync). Install from the `.lock` files.
