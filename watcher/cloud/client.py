@@ -73,9 +73,13 @@ class CloudClient:
     def select(self, table, params=None):
         return self._check(self._http.get(f"/{table}", params=params or {})).json()
 
-    def update(self, table, filters, values):
-        self._check(self._http.patch(f"/{table}", params=filters, json=values,
-                                     headers={"Prefer": "return=minimal"}))
+    def update(self, table, filters, values, returning=False):
+        """PATCH the rows matching ``filters``. With ``returning`` the updated rows come back, so a
+        caller can tell whether its filter (e.g. ``status=eq.pending``) still matched anything."""
+        resp = self._check(self._http.patch(
+            f"/{table}", params=filters, json=values,
+            headers={"Prefer": "return=representation" if returning else "return=minimal"}))
+        return resp.json() if returning else None
 
     def delete(self, table, filters):
         self._check(self._http.delete(f"/{table}", params=filters))

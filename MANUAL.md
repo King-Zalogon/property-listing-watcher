@@ -330,6 +330,25 @@ So scrapes run on their own a few times a day:
 5. **Conditions**: start only if a network connection is available.
 6. Click **Run** once to test, then check `run_watch.log`.
 
+**"Run now" from the web viewer.** The web viewer's **Sites & runs** page has a
+**Run now** button. A browser cannot start anything on your laptop, so it leaves a
+request and the laptop picks it up with a second, tiny task that checks every 5
+minutes (one small HTTPS call when nothing is pending; it runs a full cycle only
+when you asked). Create it once, in PowerShell from the project folder:
+
+```powershell
+$action   = New-ScheduledTaskAction -Execute "$PWD\scheduled_poll.bat" -WorkingDirectory "$PWD"
+$trigger  = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable
+Register-ScheduledTask -TaskName "PropertyWatcher poll" -Action $action -Trigger $trigger -Settings $settings
+```
+
+(or leave `python manage.py poll_run_requests --loop --every 60` running in a
+console). The button's card shows when the laptop last checked in, so you can tell
+whether it is on; a request just waits until it is back. Only one run can be open
+at a time. Output goes to `poll.log`. The cycle it runs applies the filter edits
+you made on the web, checks requested sites, crawls and publishes the results.
+
 **Manually process a larger site-request queue.** From PowerShell in the
 project folder, run:
 

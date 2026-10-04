@@ -14,7 +14,8 @@ from django.core.management.base import BaseCommand, CommandError
 
 from watcher.cloud.client import CloudClient, CloudError
 
-TABLES = ("viewers", "sites", "listings", "price_points", "triage", "runs", "site_requests", "sync_meta")
+TABLES = ("viewers", "sites", "listings", "price_points", "triage", "runs", "site_requests", "sync_meta",
+          "config_proposals", "search_criteria", "run_requests")
 
 
 def _jwt_role(key):
@@ -75,6 +76,12 @@ class Command(BaseCommand):
                         ok(f"last push: {meta[0]['value']}")
                     else:
                         self.stdout.write("  --   never pushed yet: run `python manage.py cycle` (or cloud_sync)")
+                    polled = client.select("sync_meta", {"key": "eq.last_poll_at"})
+                    if polled:
+                        ok(f"'Run now' poller last checked in: {polled[0]['value']}")
+                    else:
+                        self.stdout.write("  --   the web 'Run now' button needs the poller: schedule "
+                                          "scheduled_poll.bat (see docs/SETUP_CLOUD.md)")
             except CloudError as exc:
                 hint = ("apply the SQL in supabase/migrations (GitHub Action 'Supabase migrations' "
                         "or the Supabase SQL editor)") if "404" in str(exc) or "PGRST205" in str(exc) \

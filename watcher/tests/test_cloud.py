@@ -9,6 +9,7 @@ import httpx
 import pytest
 from django.utils import timezone
 
+from watcher.cloud import run_requests
 from watcher.cloud.client import CloudClient
 from watcher.cloud.sync import pull_criteria, pull_triage, push, sync
 from watcher.devtools import cloudstack
@@ -21,7 +22,8 @@ pytestmark = pytest.mark.skipif(not _ok, reason=f"local Supabase emulator unavai
 
 VIEWER = "viewer@example.com"
 STRANGER = "stranger@example.com"
-TABLES = "viewers, sites, listings, price_points, triage, runs, site_requests, sync_meta, search_criteria"
+TABLES = ("viewers, sites, listings, price_points, triage, runs, site_requests, sync_meta, "
+          "search_criteria, run_requests")
 PORTAL_OWNER = "portal-owner@example.com"
 PORTAL_DIRECT = "portal-direct@example.com"
 PORTAL_GROUP = "portal-group@example.com"
@@ -601,3 +603,79 @@ def test_web_delete_removes_the_local_search_and_a_local_delete_removes_the_clou
     vu.delete()                                               # deleted on the laptop
     push(cloud)
     assert sb.psql("select count(*) from search_criteria") == "0"
+
+
+# -- "Run now" requests (Issue #125) -----------------------------------------------------------------
+
+def test_viewer_requests_one_run_at_a_time_and_a_stranger_cannot(sb, cloud):
+    push(cloud)
+    with _as(sb, VIEWER) as v:
+        ok = v.post("/run_requests", json={"status": "pending"}, headers={"Prefer": "return=representation"})
+        assert ok.status_code == 201 and ok.json()[0]["status"] == "pending"
+        again = v.post("/run_requests", json={"status": "pending"})
+        assert again.status_code == 409                       # the partial unique index: one open request
+        assert len(v.get("/run_requests").json()) == 1
+    with _as(sb, STRANGER) as s:
+        assert s.get("/run_requests").json() == []
+        assert s.post("/run_requests", json={"status": "pending"}).status_code in (401, 403)
+
+
+def test_viewer_cannot_forge_the_laptops_columns(sb, cloud):
+    push(cloud)
+    with _as(sb, VIEWER) as v:
+        assert v.post("/run_requests", json={"status": "done"}).status_code in (401, 403)   # policy: pending only
+        assert v.post("/run_requests", json={"status": "pending", "result": "forged"}).status_code in (401, 403)
+        made = v.post("/run_requests", json={"status": "pending"}, headers={"Prefer": "return=representation"})
+        rid = made.json()[0]["id"]
+        patched = v.patch("/run_requests", params={"id": f"eq.{rid}"}, json={"status": "done"})
+        assert patched.status_code in (401, 403)              # no UPDATE grant at all
+
+
+def test_viewer_cancels_a_pending_request_but_not_a_running_one(sb, cloud):
+    push(cloud)
+    with _as(sb, VIEWER) as v:
+        rid = v.post("/run_requests", json={"status": "pending"},
+                     headers={"Prefer": "return=representation"}).json()[0]["id"]
+        v.delete("/run_requests", params={"id": f"eq.{rid}"})
+        assert sb.psql("select count(*) from run_requests") == "0"
+        rid = v.post("/run_requests", json={"status": "pending"},
+                     headers={"Prefer": "return=representation"}).json()[0]["id"]
+    sb.psql(f"update run_requests set status = 'running' where id = {rid}")
+    with _as(sb, VIEWER) as v:
+        v.delete("/run_requests", params={"id": f"eq.{rid}"})
+    assert sb.psql("select count(*) from run_requests") == "1"           # RLS: only pending can be cancelled
+
+
+def test_the_laptop_picks_up_a_web_request_and_reports_back(sb, cloud):
+    push(cloud)
+    with _as(sb, VIEWER) as v:
+        v.post("/run_requests", json={"status": "pending"})
+    seen = []
+
+    def runner():
+        seen.append(sb.psql("select status from run_requests"))
+        return "Hakim: 40 listings checked, 2 new, 1 price changes"
+
+    assert run_requests.process(cloud, runner=runner) == "request 1 done"
+    assert seen == ["running"]
+    assert sb.psql("select status, result from run_requests") == "done|Hakim: 40 listings checked, 2 new, 1 price changes"
+    assert sb.psql("select count(*) from sync_meta where key = 'last_poll_at'") == "1"
+    with _as(sb, VIEWER) as v:                                # the button is available again
+        assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
+
+
+def test_a_request_left_running_by_a_dead_laptop_is_closed_and_a_new_one_can_be_made(sb, cloud):
+    push(cloud)
+    sb.psql("insert into run_requests (status, started_at) values ('running', now() - interval '5 hours')")
+    run_requests.process(cloud, runner=lambda: "unused")
+    assert sb.psql("select status, result from run_requests") == "error|The laptop stopped before this run finished."
+    with _as(sb, VIEWER) as v:
+        assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
+
+
+def test_only_one_of_two_pollers_claims_a_request(sb, cloud):
+    push(cloud)
+    sb.psql("insert into run_requests default values")
+    with CloudClient(url=sb.url, service_key=sb.service_key) as other:
+        assert run_requests.claim(cloud) == 1
+        assert run_requests.claim(other) is None

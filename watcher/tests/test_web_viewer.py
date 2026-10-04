@@ -2,6 +2,7 @@
 emulator filled through the real cloud_sync push (DemoCloud). Skipped unless
 Playwright/Chromium and the emulator are available; CI requires them."""
 import os
+import re
 
 import pytest
 
@@ -309,3 +310,50 @@ def test_delete_a_search_is_a_soft_delete(page, cloud):
     page.locator("form.search-form", has_text="New search").get_by_role("button", name="Delete").click()
     page.wait_for_selector("text=Deleted.")
     assert cloud.psql("select deleted from search_criteria where name = 'New search'") == "t"
+
+
+# -- "Run now" (Issue #125) --------------------------------------------------------------------------
+
+def test_sites_page_shows_the_laptop_and_the_last_run(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/sites")
+    card = page.locator("section.run-now")
+    expect(card).to_contain_text(re.compile(r"Laptop last checked in (just now|\d+ min ago)\."))
+    expect(card).to_contain_text("Last run finished 1 h ago: Hakim: 40 listings checked, 2 new, 1 price changes")
+    expect(card.get_by_role("button", name="Run now")).to_be_enabled()
+
+
+def test_run_now_leaves_a_request_the_laptop_can_finish(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/sites")
+    page.get_by_role("button", name="Run now").click()
+    card = page.locator("section.run-now")
+    expect(card).to_contain_text("Waiting for the laptop to pick it up")
+    expect(card.get_by_role("button", name="Run requested")).to_be_disabled()
+    assert cloud.psql("select count(*) from run_requests where status = 'pending'") == "1"
+    # the laptop's poller picks it up and finishes
+    cloud.psql("update run_requests set status = 'running', started_at = now() where status = 'pending'")
+    page.reload()
+    expect(page.locator("section.run-now")).to_contain_text("Running on the laptop")
+    expect(page.locator("section.run-now")).to_contain_text("The laptop is working on it.")
+    cloud.psql("update run_requests set status = 'done', finished_at = now(), "
+               "result = 'Hakim: 42 listings checked, 2 new, 0 price changes' where status = 'running'")
+    page.reload()
+    expect(page.locator("section.run-now")).to_contain_text("Last run finished just now: Hakim: 42 listings checked")
+    expect(page.get_by_role("button", name="Run now")).to_be_enabled()
+
+
+def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    cloud.psql("insert into run_requests (status, result, finished_at) values "
+               "('error', 'The laptop stopped before this run finished.', now())")
+    page.goto(cloud.url + "/#/sites")
+    page.reload()
+    expect(page.locator("section.run-now")).to_contain_text("Last run failed just now: The laptop stopped")
+    page.get_by_role("button", name="Run now").click()
+    page.get_by_role("button", name="Cancel").click()
+    expect(page.locator("section.run-now").get_by_role("button", name="Run now")).to_be_enabled()
+    assert cloud.psql("select count(*) from run_requests where status = 'pending'") == "0"
