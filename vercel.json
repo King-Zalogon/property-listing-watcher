@@ -3,6 +3,7 @@
   "framework": null,
   "buildCommand": "node web/build-config.mjs",
   "outputDirectory": "web",
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- web vercel.json",
   "headers": [
     {
       "source": "/(.*)",
