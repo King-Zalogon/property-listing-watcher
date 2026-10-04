@@ -22,6 +22,7 @@ from watcher.platforms.detector import detect_platform
 from watcher.platforms.presets import preset_for
 from watcher.platforms.registry import resolve_adapter
 from watcher.services import crawl_lock, preflight, site_quality
+from watcher.services.site_identity import find_existing_site
 
 _XINTEL_INM_RE = re.compile(r"""['"]inm['"]\s*:\s*['"]([A-Za-z0-9]+)['"]""")
 _XINTEL_APIKEY_RE = re.compile(r"""['"]apiK['"]\s*:\s*['"]([A-Za-z0-9]+)['"]""")
@@ -67,7 +68,7 @@ class Command(BaseCommand):
         base_url = options["base_url"].rstrip("/")
         # Match either host form: the public roster normalizes `www.` away, so a
         # site stored under its www host must still count as already-known.
-        if Site.objects.filter(base_url__in=_host_variants(base_url)).exists():
+        if find_existing_site(base_url) is not None:
             raise CommandError(f"A site with base_url {base_url} already exists.")
 
         try:

@@ -119,16 +119,36 @@ def _new_events(events):
     return new
 
 
+# More new duplicate flags than this in one run are announced as a single summary item: a first crawl
+# of a big site can raise hundreds, and a flood buries the matches (Issue #129).
+DUPLICATE_DIGEST_AT = 5
+
+
+def _digest_items(events):
+    """The items to send: every event individually, except that a flood of new duplicate flags
+    becomes one summary line linking to the Duplicates page."""
+    dups = [e for e in events if e.kind == "duplicate"]
+    if len(dups) <= DUPLICATE_DIGEST_AT:
+        return [e.item for e in events]
+    summary = AlertItem(
+        kind="duplicate", title=f"{len(dups)} possible duplicates to review",
+        detail="Listings that look like the same property on different sites.", url="",
+        app_url=_app_url("duplicates"))
+    return [e.item for e in events if e.kind != "duplicate"] + [summary]
+
+
 def run_alerts(reports, notifier=None):
-    """Send one notification for all not-yet-alerted events; record them. Returns count."""
+    """Send one notification for all not-yet-alerted events; record them. Returns the item count."""
     matches = all_matches()
     reset_stale_new_match(matches)
     events = _new_events(collect_events(reports, matches))
     if not events:
         return 0
+    items = _digest_items(events)
     notifier = notifier or build_notifier()
-    notifier.send(f"Property Watcher: {len(events)} update(s)", [e.item for e in events])
+    notifier.send(f"Property Watcher: {len(items)} update(s)", items)
+    # Every flag's key is recorded, grouped or not, so nothing re-alerts on the next run.
     Notification.objects.bulk_create(
         [Notification(kind=e.kind, key=e.key) for e in events]
     )
-    return len(events)
+    return len(items)
