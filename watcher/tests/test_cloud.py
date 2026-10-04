@@ -20,6 +20,7 @@ from watcher.cloud.state import (
     CloudStateBusy,
     CloudStateError,
     StateLease,
+    _integrity_check,
     publish_snapshot,
     restore_snapshot,
     seed,
@@ -461,6 +462,28 @@ def test_shared_state_seed_restore_and_publish_keeps_previous(sb, cloud, tmp_pat
         restored = restore_snapshot(cloud, lease, destination=destination)
     assert restored["id"] == second["id"]
     assert _read_state(destination) == "after hosted cycle"
+
+
+def test_integrity_check_closes_sqlite_connection(monkeypatch, tmp_path):
+    class Cursor:
+        def fetchone(self):
+            return ("ok",)
+
+    class Connection:
+        closed = False
+
+        def execute(self, _query):
+            return Cursor()
+
+        def close(self):
+            self.closed = True
+
+    connection = Connection()
+    monkeypatch.setattr("watcher.cloud.state.sqlite3.connect", lambda *args, **kwargs: connection)
+
+    _integrity_check(tmp_path / "restored.sqlite3")
+
+    assert connection.closed
 
 
 def _write_next_state(path, value):
