@@ -1002,3 +1002,53 @@ def test_the_migration_refuses_to_orphan_rows_when_no_owner_account_exists():
         with cloudstack.LocalSupabase(users={"nobody@example.com": "pw"}, serve_web=False,
                                       before_migration={"20261005000000_per_user_ownership.sql": seed}):
             pass
+
+
+# -- 10 live searches per person (Issue #158) ----------------------------------------------------------
+
+def test_a_person_cannot_hold_more_than_ten_live_searches_but_the_laptop_may(sb, cloud, match_world):
+    sb.psql(f"insert into viewers values ('{ANA}'), ('{VIEWER}') on conflict do nothing;")
+    with _as(sb, ANA) as a:
+        for i in range(10):
+            assert a.post("/search_criteria", json={"name": f"s{i}"}).status_code == 201
+        over = a.post("/search_criteria", json={"name": "one too many"})
+        assert over.status_code in (400, 409) and "search limit reached" in over.text
+    # Someone else is not affected by Ana's rows ...
+    with _as(sb, VIEWER) as v:
+        assert v.post("/search_criteria", json={"name": "owner's"}).status_code == 201
+    # ... and the laptop (service_role) is exempt: the owner's local searches are not capped by the cloud.
+    rows = [{"id": 1000 + i, "user_id": cloudstack.user_id_for(VIEWER), "name": f"local {i}"} for i in range(12)]
+    cloud.upsert("search_criteria", rows)
+    assert sb.psql(f"select count(*) from search_criteria where user_id = '{cloudstack.user_id_for(VIEWER)}'") == "13"
+
+
+def test_deleting_a_search_frees_a_slot_and_undeleting_past_the_cap_is_refused(sb, match_world):
+    sb.psql(f"insert into viewers values ('{ANA}') on conflict do nothing;")
+    with _as(sb, ANA) as a:
+        ids = []
+        for i in range(10):
+            made = a.post("/search_criteria", json={"name": f"s{i}"}, headers={"Prefer": "return=representation"})
+            ids.append(made.json()[0]["id"])
+        assert a.patch("/search_criteria", params={"id": f"eq.{ids[0]}"}, json={"deleted": True}).status_code in (200, 204)
+        assert a.post("/search_criteria", json={"name": "fits now"}).status_code == 201
+        back = a.patch("/search_criteria", params={"id": f"eq.{ids[0]}"}, json={"deleted": False})
+        assert back.status_code in (400, 409) and "search limit reached" in back.text
+
+
+def test_the_laptop_reads_everyone_elses_searches_after_two_people_edit_at_once(sb, cloud, match_world):
+    from watcher.cloud.sync import other_users_searches
+    sb.psql(f"insert into viewers values ('{ANA}') on conflict do nothing;")
+    push(cloud)
+    with _as(sb, ANA) as a, _as(sb, VIEWER) as v:
+        a.post("/search_criteria", json={"name": "Ana in Belgrano", "neighborhoods": ["Belgrano"]})
+        v.post("/search_criteria", json={"name": "Owner's phone search", "neighborhoods": ["Coghlan"]})
+        gone = a.post("/search_criteria", json={"name": "Ana drops this"}, headers={"Prefer": "return=representation"})
+        a.patch("/search_criteria", params={"id": f"eq.{gone.json()[0]['id']}"}, json={"deleted": True})
+    found = other_users_searches(cloud)
+    assert [c.name for c in found[cloudstack.user_id_for(ANA)]] == ["Ana in Belgrano"]
+    assert cloudstack.user_id_for(VIEWER) not in found
+    assert sb.psql("select count(*) from search_criteria where deleted") == "0"       # Ana's soft delete was purged
+    sync(cloud)                                                    # the owner's phone search still reaches the laptop
+    assert SearchCriteria.objects.filter(name="Owner's phone search").exists()
+    assert not SearchCriteria.objects.filter(name="Ana in Belgrano").exists()
+
