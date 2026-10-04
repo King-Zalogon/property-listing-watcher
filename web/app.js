@@ -1,6 +1,7 @@
 // Property Watcher web viewer: hash-routed single page over the cloud copy.
 //   #/                 matches (filters in the hash query: show, sort, search, hide_seen)
 //   #/listing/<id>     one listing: price history, triage, note
+//   #/all              every active listing, matching or not (filter: no neighborhood)
 //   #/searches         the search criteria (filters): edit, add, delete; the laptop applies them
 //   #/sites            site health + recent runs + the Run now button
 //   #/requests         ask the laptop to start watching a new site
@@ -47,6 +48,7 @@ async function route() {
   });
   try {
     if (path.startsWith("/listing/")) await renderListing(path.split("/")[2]);
+    else if (path === "/all") await renderAll(params);
     else if (path === "/searches") await renderSearches();
     else if (path === "/sites") await renderSites();
     else if (path === "/requests") await renderRequests();
@@ -314,6 +316,83 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
       el("label", { class: "seen-toggle" }, seen, "Seen"), dismissBtn,
       source ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, "Source ↗") : null));
   return card;
+}
+
+// ---- all listings -------------------------------------------------------------------
+
+const NO_HOOD = "__none__";
+const ALL_PAGE = 200;
+const hasHood = (r) => Boolean((r.neighborhood || "").trim());
+
+async function renderAll(params) {
+  const [rows, fresh] = await Promise.all([api.allListings(), freshnessLine()]);
+  const hood = params.get("hood") || "";
+  const site = params.get("site") || "";
+  const match = ["yes", "no"].includes(params.get("match")) ? params.get("match") : "";
+  const sort = SORTS[params.get("sort")] ? params.get("sort") : "newest";
+  const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : SORTS[sort][2];
+  const limit = Math.max(ALL_PAGE, Number(params.get("limit")) || ALL_PAGE);
+
+  const counts = new Map();
+  for (const r of rows) if (hasHood(r)) counts.set(r.neighborhood.trim(), (counts.get(r.neighborhood.trim()) || 0) + 1);
+  const noHood = rows.filter((r) => !hasHood(r)).length;
+  const sites = new Map(rows.map((r) => [String(r.site_id), r.site ? r.site.name : String(r.site_id)]));
+
+  let visible = rows.filter((r) => {
+    if (hood === NO_HOOD ? hasHood(r) : hood && (r.neighborhood || "").trim().toLowerCase() !== hood.toLowerCase()) return false;
+    if (site && String(r.site_id) !== site) return false;
+    if (match === "yes" && !r.is_match) return false;
+    if (match === "no" && r.is_match) return false;
+    return true;
+  });
+  visible = sortRows(visible, sort, dir);
+
+  const update = (k, v) => {
+    const p = new URLSearchParams(params);
+    p.delete("limit");
+    if (v === null || v === "") p.delete(k); else p.set(k, v);
+    setParams(p);
+  };
+  const select = (label, key, value, options) => el("label", { class: "inline-field" }, label,
+    el("select", { onchange: (e) => update(key, e.target.value) },
+      options.map(([v, text]) => el("option", { value: v, selected: v === value }, text))));
+  const filters = el("div", { class: "filter-bar" },
+    select("Neighborhood", "hood", hood, [["", "Any"], [NO_HOOD, `(no neighborhood) · ${noHood}`],
+      ...[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([n, c]) => [n, `${n} · ${c}`])]),
+    select("Site", "site", site, [["", "Any"], ...[...sites].sort(([, a], [, b]) => a.localeCompare(b))]),
+    select("Matches a search", "match", match, [["", "Any"], ["yes", "Yes"], ["no", "No"]]),
+    select("Sort", "sort", sort, Object.entries(SORTS).map(([k, [label]]) => [k, label])),
+    select("Direction", "dir", dir, [["asc", "Ascending"], ["desc", "Descending"]]));
+
+  const shown = visible.slice(0, limit);
+  const body = shown.map((r) => el("tr", {},
+    el("td", { "data-label": "Neighborhood" }, hasHood(r) ? r.neighborhood : el("span", { class: "badge badge-muted",
+      title: "No neighborhood in the listing data, so it cannot match a neighborhood filter." }, "none")),
+    el("td", { "data-label": "Property" }, r.property_type || "—", r.status === "reserved"
+      ? el("span", { class: "badge badge-reserved" }, "RESERVED") : null),
+    el("td", { "data-label": "Address" }, el("a", { href: `#/listing/${r.id}` }, r.address_block || "(no address)")),
+    el("td", { class: "num", "data-label": "Price" }, r.usd_price ? money("USD", r.usd_price) : "—"),
+    el("td", { class: "num", "data-label": "Cost/m²" }, r.cost_per_m2 ? `USD ${num(r.cost_per_m2)}/m²` : "—"),
+    el("td", { class: "num", "data-label": "m²" }, r.m2 ? dec(r.m2) : "—"),
+    el("td", { class: "num", "data-label": "Rooms" }, r.rooms ?? "—"),
+    el("td", { "data-label": "Site" }, r.site ? r.site.name : ""),
+    el("td", { "data-label": "First seen" }, ago(r.first_seen)),
+    el("td", { "data-label": "Matches" }, r.is_match ? "yes" : el("span", { class: "muted" }, "no"))));
+  const table = el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "all-table" },
+    el("thead", {}, el("tr", {}, ["Neighborhood", "Property", "Address", "Price (USD)", "Cost/m²", "m²", "Rooms", "Site",
+      "First seen", "Matches"].map((h, i) => el("th", { class: [3, 4, 5, 6].includes(i) ? "num" : "" }, h)))),
+    el("tbody", {}, body)));
+  const more = visible.length > shown.length
+    ? el("button", { class: "btn", type: "button", onclick: () => {
+      const p = new URLSearchParams(params); p.set("limit", String(limit + ALL_PAGE)); setParams(p); } },
+    `Show more (${visible.length - shown.length} left)`) : null;
+
+  mount(main, el("h1", {}, "All listings"),
+    el("p", { class: "sub" }, `${rows.length} active listing(s), whether or not they match a search. A listing with no neighborhood can never match a neighborhood filter: pick "(no neighborhood)" to review those.`),
+    fresh, rows.length ? filters : null,
+    visible.length ? el("p", { class: "muted kind" }, `Showing ${shown.length} of ${visible.length}.`) : null,
+    visible.length ? table : el("p", { class: "empty" }, rows.length ? "No listings with these filters." : "No active listings yet."),
+    more);
 }
 
 // ---- listing ----------------------------------------------------------------------
@@ -711,7 +790,7 @@ function searchCard(search) {
   const [rmaxField, rmax] = number("rooms_max", "Rooms max", search.rooms_max);
   const [hoodField, hoods] = text("neighborhoods", "Neighborhoods (comma-separated, e.g. Villa Urquiza, Belgrano)",
     listText(search.neighborhoods), { wide: true });
-  const [typeField, types] = text("property_types", "Property types (comma-separated; blank for any)",
+  const [typeField, types] = text("property_types", "Property types (comma-separated; blank for any; a minus excludes, e.g. -Local, -Fondo de comercio)",
     listText(search.property_types), { wide: true });
   const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
   const fail = (message) => { error.textContent = message; error.hidden = false; save.disabled = false; };

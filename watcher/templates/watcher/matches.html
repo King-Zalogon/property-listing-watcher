@@ -38,7 +38,7 @@
                   title="Keep the site paused and ignore this config">Dismiss</button>
         </form>
       {% endwith %}{% else %}
-        The next run looks for a replacement config automatically. Details: the
+        The site is retried on its own every 6 h and the next run also looks for a replacement config. Details: the
         <a href="/admin/watcher/sitehealth/">site health admin</a> or <code>python manage.py status</code>.
       {% endif %}
     </div>

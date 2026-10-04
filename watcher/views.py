@@ -28,7 +28,7 @@ from .models import (
     SiteRun,
     WatchRun,
 )
-from .services import manual_sync, run_log
+from .services import all_listings, manual_sync, run_log
 from .services.config_repair import apply_proposal, dismiss_proposal
 from .services.manual_run import is_running, run_now
 from .services.matching import (
@@ -139,6 +139,45 @@ def matches_view(request):
         "since": since, "new_since": len(new_ids), "drops_since": len(drop_ids),
         "changed_only": changed_only, "new_ids": new_ids, "drop_ids": drop_ids,
         "filtered": show != "open" or hide_seen or search is not None or changed_only,
+        **_freshness_context()})
+
+
+@login_required
+def all_listings_view(request):
+    """Every active/reserved listing, matching a search or not (Issue #137), so listings with no
+    neighborhood (which can never match a neighborhood filter) can still be reviewed."""
+    rows = all_listings.all_rows()
+    hoods, missing = all_listings.neighborhood_options(rows)
+    neighborhood = request.GET.get("hood", "")
+    try:
+        site = int(request.GET.get("site", ""))
+    except ValueError:
+        site = None
+    matching = request.GET.get("match", "")
+    matching = matching if matching in ("yes", "no") else ""
+    sort = request.GET.get("sort", "newest")
+    sort = sort if sort in all_listings.SORTS else "newest"
+    direction = request.GET.get("dir")
+    direction = direction if direction in ("asc", "desc") else all_listings.SORTS[sort][2]
+    filtered = all_listings.filter_rows(rows, neighborhood, site, matching)
+    filtered = all_listings.sort_rows(filtered, sort, direction)
+    try:
+        page = max(1, int(request.GET.get("page", "1")))
+    except ValueError:
+        page = 1
+    size = all_listings.PAGE_SIZE
+    page = min(page, max(1, -(-len(filtered) // size)))
+    keep = {k: v for k, v in (("hood", neighborhood), ("site", site), ("match", matching),
+                              ("sort", sort), ("dir", direction)) if v not in ("", None)}
+    return render(request, "watcher/all_listings.html", {
+        "active": "all", "rows": filtered[(page - 1) * size:page * size], "total": len(rows),
+        "count": len(filtered), "first": (page - 1) * size + 1, "last": min(page * size, len(filtered)),
+        "hoods": hoods, "no_hood_count": missing, "no_hood": all_listings.NO_NEIGHBORHOOD,
+        "hood": neighborhood, "sites": Site.objects.order_by("name"), "site": site,
+        "matching": matching, "sort": sort, "dir": direction,
+        "sorts": [(k, label) for k, (label, *_) in all_listings.SORTS.items()],
+        "prev_url": ("?" + urlencode({**keep, "page": page - 1})) if page > 1 else None,
+        "next_url": ("?" + urlencode({**keep, "page": page + 1})) if page * size < len(filtered) else None,
         **_freshness_context()})
 
 
