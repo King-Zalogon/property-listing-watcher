@@ -302,31 +302,23 @@ python manage.py heartbeat        # honors PW_HEARTBEAT; add --force to send reg
 
 ## 8. Automatic scraping (Windows Task Scheduler)
 
-> **If you run this on more than one machine (desktop + laptop): only ONE
-> machine should have this Task Scheduler job active at a time.** Each
-> machine has its own independent `db.sqlite3` (git-ignored, never synced) —
-> they are separate databases, not a shared one. If both machines' schedulers
-> are enabled simultaneously, `run_watch` fires from both at overlapping
-> times: it hits the same sites redundantly (wasting rate-limit budget for no
-> benefit, since SQLite doesn't support concurrent writers from different
-> machines safely even if the DB file were ever shared — which it should not
-> be). Pick one machine as "the scheduled one"; the other is for development,
-> or for a manually-triggered **Run now** (Sites page, section 3a) — that's
-> safe from either machine since it's an on-demand, human-initiated action,
-> not a standing schedule. Making matches visible across both machines (e.g. a
-> shared DB backend) is a future architecture question, not something this
-> project does today.
+> Shared-state cycles restore and save one private checkpoint in Supabase, so
+> the laptop and GitHub Actions do not use divergent crawler databases. A
+> renewable lease prevents overlapping cycles. Choose one routine schedule
+> (laptop Task Scheduler or GitHub Actions) to avoid redundant crawls; the
+> other runner can still be used on demand. Initialize the checkpoint and set
+> up the hosted environment as described in `docs/SETUP_CLOUD.md`.
 
-So scrapes run on their own a few times a day:
+So scrapes can run on the laptop schedule or the hosted GitHub Actions schedule:
 
 1. Open **Task Scheduler → Create Task**.
 2. **General**: name it "Property Watcher".
 3. **Triggers**: Daily, repeat every 8 hours (gentle; there's no urgency).
 4. **Actions**: Start a program → point it at **`scheduled_run.bat`** in the
    project folder (it activates the env and logs to `run_watch.log`). It runs
-   `manage.py cycle`: pull web-viewer triage, process "Add a site" requests,
-   crawl, push results to the web viewer (cloud steps are skipped until you
-   set it up, see `docs/SETUP_CLOUD.md`).
+   `manage.py cycle --shared-state`: restore the private checkpoint, pull
+   web-viewer triage, process "Add a site" requests, crawl, push results, and
+   save the new checkpoint. Seed the checkpoint first; see `docs/SETUP_CLOUD.md`.
 5. **Conditions**: start only if a network connection is available.
 6. Click **Run** once to test, then check `run_watch.log`.
 
@@ -353,7 +345,7 @@ you made on the web, checks requested sites, crawls and publishes the results.
 project folder, run:
 
 ```powershell
-python manage.py cycle --no-crawl --request-limit 20
+python manage.py cycle --shared-state --no-crawl --request-limit 20 --trigger manual
 ```
 
 This pulls viewer decisions, checks up to 20 pending site requests in sequence,
@@ -362,7 +354,8 @@ request still goes through the normal URL safety and robots.txt checks, uses
 one Fetcher for the batch, respects the minimum request delay, and passes the
 existing quality checks. The limit defaults to 5 and cannot exceed 20; repeat
 the command to process the next batch. Cloud credentials must be configured on
-this laptop for the request queue to be available.
+this laptop for the request queue to be available. With shared state enabled,
+keep `--shared-state` on every cycle so local and hosted runs use the same DB.
 
 **Only one crawl at a time.** Every crawl (scheduled `cycle`, **Run now**,
 **Check for new agencies**, **Approve**, or `run_watch` in a terminal) takes a
