@@ -12,17 +12,32 @@ from watcher.cloud.client import CloudError
 from watcher.cloud.sync import SyncReport, criteria_rows, pull_criteria, push
 from watcher.models import Operation, SearchCriteria
 
+OWNER = "00000000-0000-0000-0000-0000000000a1"
+OTHER = "00000000-0000-0000-0000-0000000000b2"
+
+
+@pytest.fixture(autouse=True)
+def owner_settings(settings):
+    settings.WATCHER = {**settings.WATCHER, "OWNER_EMAIL": "owner@example.com", "VIEWER_EMAILS": []}
+
 
 class FakeCloud:
-    """Just enough of CloudClient for the criteria tables (select / upsert / delete)."""
+    """Just enough of CloudClient for the per-person tables (select / upsert / delete / rpc)."""
 
-    def __init__(self):
+    def __init__(self, owner=OWNER):
         self.tables = {"search_criteria": {}}
         self.deleted = []
+        self.owner = owner
+
+    def rpc(self, function, params=None):
+        assert function == "user_id_for_email"
+        return self.owner if params["p_email"] == "owner@example.com" else None
 
     def select(self, table, params=None):
         rows = list(self.tables.get(table, {}).values())
         params = params or {}
+        if params.get("user_id", "").startswith("eq."):
+            rows = [r for r in rows if r.get("user_id") == params["user_id"][3:]]
         if params.get("id") == "gt.0":
             rows = [r for r in rows if r["id"] > 0]
         if "select" in params and params["select"] != "*":
@@ -33,7 +48,8 @@ class FakeCloud:
     def upsert(self, table, rows, on_conflict="id"):
         rows = list(rows)
         for row in rows:
-            self.tables.setdefault(table, {})[row[on_conflict]] = row
+            key = tuple(row[c] for c in on_conflict.split(",")) if "," in on_conflict else row[on_conflict]
+            self.tables.setdefault(table, {})[key] = row
         return len(rows)
 
     def delete(self, table, filters):
@@ -55,7 +71,7 @@ class FakeCloud:
 
 
 def _web_row(rid, **kw):
-    row = {"id": rid, "name": "Web search", "enabled": True, "neighborhoods": ["Villa Urquiza"],
+    row = {"id": rid, "user_id": OWNER, "name": "Web search", "enabled": True, "neighborhoods": ["Villa Urquiza"],
            "operation_type": "sale", "price_currency": "USD", "price_min": 45000, "price_max": 80000,
            "m2_min": 35, "m2_max": None, "property_types": [], "rooms_min": None, "rooms_max": None,
            "deleted": False, "updated_at": timezone.now().isoformat()}
@@ -206,3 +222,49 @@ def test_a_skipped_criteria_push_is_retried_once_the_table_exists(search):
     healthy = FakeCloud()
     report = push(healthy, SyncReport())                  # the watermark did not advance past the failure
     assert search.id in healthy.tables["search_criteria"] and report.pushed["criteria"] == 1
+
+
+# --- per-person rows (Issue #156): the laptop mirrors the owner's and leaves everyone else's alone ---
+
+def test_pushed_rows_carry_the_owners_user_id(search):
+    cloud = FakeCloud()
+    push(cloud, SyncReport())
+    assert cloud.tables["search_criteria"][search.id]["user_id"] == OWNER
+
+
+def test_pull_ignores_other_peoples_searches(search):
+    cloud = FakeCloud()
+    cloud.tables["search_criteria"][-7] = _web_row(-7, user_id=OTHER, name="Someone else's")
+    cloud.tables["search_criteria"][search.id] = _web_row(search.id, user_id=OTHER, name="Hijack",
+                                                          updated_at=(timezone.now() + timedelta(hours=1)).isoformat())
+    report = pull_criteria(cloud)
+    search.refresh_from_db()
+    assert report.imported_criteria == 0 and report.applied_criteria == 0
+    assert search.name == "v1" and not SearchCriteria.objects.filter(name="Someone else's").exists()
+    assert -7 in cloud.tables["search_criteria"]                   # not imported, not deleted
+
+
+def test_push_never_prunes_other_peoples_rows(search):
+    cloud = FakeCloud()
+    cloud.tables["search_criteria"][555] = _web_row(555, user_id=OTHER)
+    push(cloud, SyncReport())
+    assert 555 in cloud.tables["search_criteria"]
+
+
+def test_an_unresolved_owner_skips_triage_and_criteria_and_retries_later(search):
+    cloud = FakeCloud(owner=None)
+    report = SyncReport()
+    pull_criteria(cloud, report)
+    push(cloud, report)
+    assert any("owner not resolved" in w for w in report.warnings)
+    assert "triage" not in report.pushed and "criteria" not in report.pushed
+    fixed = FakeCloud()
+    again = push(fixed, SyncReport())                        # nothing was marked as pushed
+    assert again.pushed["criteria"] == 1 and "triage" in again.pushed
+
+
+def test_the_owner_defaults_to_the_first_viewer(search, settings):
+    settings.WATCHER = {**settings.WATCHER, "OWNER_EMAIL": "", "VIEWER_EMAILS": ["owner@example.com"]}
+    cloud = FakeCloud()
+    push(cloud, SyncReport())
+    assert cloud.tables["search_criteria"][search.id]["user_id"] == OWNER

@@ -38,6 +38,14 @@
   the `property-listing-watcher` user/group grants. A standalone Supabase
   project keeps the `public.viewers` e-mail allowlist synced from
   `PW_VIEWER_EMAILS`.
+- **Per-person data** (Issue #156): the filters (`search_criteria`), the seen/dismissed/notes
+  (`triage`) and `user_state` belong to a person (`user_id = auth.uid()`); RLS lets each person read
+  and edit only their own rows, and the owner column cannot be chosen or changed from the web. The
+  catalog (sites, listings, price points, runs) stays shared. The laptop mirrors the **owner's** rows
+  (`PW_OWNER_EMAIL`, default the first viewer, resolved with the service-only `user_id_for_email`
+  function); if the owner has no account yet, triage and filters are skipped with a warning and
+  retried. The migration gives existing rows to the portal owner (else the earliest viewer with an
+  account) and refuses to run if rows exist and no owner can be found.
 - **Triage** syncs both ways; the side that changed most recently wins. Sync
   always pulls before pushing.
 - **Run now** (`run_requests`, Issue #125): the web inserts a pending request (one open

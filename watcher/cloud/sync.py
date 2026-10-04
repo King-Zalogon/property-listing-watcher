@@ -9,6 +9,10 @@ Triage conflicts resolve by timestamp: each side stamps its own changes
 (``Listing.triage_updated_at`` locally, ``triage.updated_at`` in the cloud,
 set by a trigger for viewer writes), and a sync keeps the newer one.
 Always pull before pushing so a web-side change isn't overwritten.
+
+Filters and triage belong to a person (Issue #156): the laptop mirrors the owner's rows
+(``PW_OWNER_EMAIL``, resolved to an auth user id through ``user_id_for_email``) and writes their
+``user_id`` explicitly; other people's rows are left alone.
 """
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -154,11 +158,38 @@ def run_rows():
                           for sr in run.site_runs.all()])
 
 
-def triage_rows(since):
+def owner_id(client, report=None):
+    """auth user id of the owner (``PW_OWNER_EMAIL``, else the first viewer), or None with a warning:
+    then the per-person tables (triage, criteria) are skipped and retried on the next sync."""
+    cached = getattr(client, "_owner_id", None)
+    if cached:
+        return cached
+    email = (settings.WATCHER.get("OWNER_EMAIL") or "").strip() or next(
+        (e for e in settings.WATCHER.get("VIEWER_EMAILS", []) if e), "")
+    problem = ""
+    if not email:
+        problem = "set PW_OWNER_EMAIL (or PW_VIEWER_EMAILS)"
+    else:
+        try:
+            uid = client.rpc("user_id_for_email", {"p_email": email})
+        except CloudError as exc:
+            uid, problem = None, f"user_id_for_email failed ({exc})"
+        else:
+            if not uid:
+                problem = f"no account for {email} in Supabase Auth"
+    if problem:
+        if report is not None:
+            report.warnings.append(f"owner not resolved, triage and criteria skipped: {problem}")
+        return None
+    client._owner_id = uid
+    return uid
+
+
+def triage_rows(since, owner):
     qs = Listing.objects.exclude(triage_updated_at=None)
     if since:
         qs = qs.filter(triage_updated_at__gt=since)
-    return [_row(listing_id=li.id, seen=li.seen, dismissed_at=li.dismissed_at, note=li.note,
+    return [_row(listing_id=li.id, user_id=owner, seen=li.seen, dismissed_at=li.dismissed_at, note=li.note,
                  updated_at=li.triage_updated_at) for li in qs]
 
 
@@ -167,7 +198,7 @@ def _pair(low, high):
     return (low, None) if low is not None and high is not None and high < low else (low, high)
 
 
-def criteria_rows(since=None):
+def criteria_rows(since=None, owner=None):
     qs = SearchCriteria.objects.order_by("id")
     if since:
         qs = qs.filter(updated_at__gt=since)
@@ -175,7 +206,7 @@ def criteria_rows(since=None):
         price_min, price_max = _pair(c.price_min, c.price_max)
         m2_min, m2_max = _pair(c.m2_min, c.m2_max)
         rooms_min, rooms_max = _pair(c.rooms_min, c.rooms_max)
-        yield _row(id=c.id, name=(c.name or "My search")[:120], enabled=c.enabled,
+        yield _row(id=c.id, user_id=owner, name=(c.name or "My search")[:120], enabled=c.enabled,
                    neighborhoods=[str(n) for n in (c.neighborhoods or [])][:50],
                    operation_type=c.operation_type, price_currency=c.price_currency,
                    price_min=price_min, price_max=price_max, m2_min=m2_min, m2_max=m2_max,
@@ -183,10 +214,11 @@ def criteria_rows(since=None):
                    rooms_min=rooms_min, rooms_max=rooms_max, deleted=False, updated_at=c.updated_at)
 
 
-def _prune_criteria(client):
-    """Drop cloud rows of searches that no longer exist locally (deleted on the laptop)."""
+def _prune_criteria(client, owner):
+    """Drop the owner's cloud rows of searches that no longer exist locally (deleted on the laptop)."""
     local = set(SearchCriteria.objects.values_list("id", flat=True))
-    cloud = [r["id"] for r in client.select("search_criteria", {"select": "id", "id": "gt.0"})]
+    cloud = [r["id"] for r in client.select(
+        "search_criteria", {"select": "id", "id": "gt.0", "user_id": f"eq.{owner}"})]
     gone = [i for i in cloud if i not in local]
     if gone:
         client.delete("search_criteria", {"id": "in.(" + ",".join(str(i) for i in gone) + ")"})
@@ -205,12 +237,16 @@ def push(client, report=None):
     report.pushed["price_points"] = client.upsert(
         "price_points", price_point_rows(_get("prices_pushed_at")), on_conflict="listing_id,at")
     report.pushed["runs"] = client.upsert("runs", list(run_rows()))
-    report.pushed["triage"] = client.upsert(
-        "triage", triage_rows(_get("triage_pushed_at")), on_conflict="listing_id")
-    criteria_ok = True
+    owner = owner_id(client, report)
+    if owner:
+        report.pushed["triage"] = client.upsert(
+            "triage", triage_rows(_get("triage_pushed_at"), owner), on_conflict="listing_id,user_id")
+    criteria_ok = owner is not None
     try:
-        report.pushed["criteria"] = client.upsert("search_criteria", criteria_rows(_get("criteria_pushed_at")))
-        _prune_criteria(client)
+        if owner:
+            report.pushed["criteria"] = client.upsert(
+                "search_criteria", criteria_rows(_get("criteria_pushed_at"), owner))
+            _prune_criteria(client, owner)
     except CloudError as exc:
         # Most likely the cloud has not had supabase/migrations/20261004000000_search_criteria.sql
         # applied yet. Everything else must still sync, and the criteria are retried next time.
@@ -221,7 +257,8 @@ def push(client, report=None):
     client.upsert("sync_meta", [_row(key="last_push_at", value=started.isoformat(),
                                      updated_at=started)], on_conflict="key")
     _set("prices_pushed_at", started)
-    _set("triage_pushed_at", started)
+    if owner:
+        _set("triage_pushed_at", started)
     if criteria_ok:
         _set("criteria_pushed_at", started)
     return report
@@ -232,8 +269,12 @@ def push(client, report=None):
 def pull_triage(client, report=None):
     """Apply web-side triage that is newer than the local state."""
     report = report or SyncReport()
+    owner = owner_id(client, report)
+    if not owner:
+        return report
     since = _get("triage_pulled_at")
-    params = {"select": "listing_id,seen,dismissed_at,note,updated_at", "order": "updated_at.asc"}
+    params = {"select": "listing_id,seen,dismissed_at,note,updated_at", "order": "updated_at.asc",
+              "user_id": f"eq.{owner}"}
     if since:
         params["updated_at"] = f"gt.{since.isoformat()}"
     rows = client.select("triage", params)
@@ -289,8 +330,12 @@ def pull_criteria(client, report=None):
     created on the web (negative id) is imported once under a real local id and its cloud row is
     removed (the next push publishes it under that id); a web delete removes the local search."""
     report = report or SyncReport()
+    owner = owner_id(client, report)
+    if not owner:
+        return report
     try:
-        rows = client.select("search_criteria", {"select": "*", "order": "updated_at.asc"})
+        rows = client.select("search_criteria", {"select": "*", "order": "updated_at.asc",
+                                                 "user_id": f"eq.{owner}"})
     except CloudError as exc:   # table not there yet: skip, the rest of the sync still runs
         report.warnings.append(f"search criteria not pulled ({exc})")
         return report

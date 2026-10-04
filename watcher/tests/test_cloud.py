@@ -36,8 +36,9 @@ pytestmark = pytest.mark.skipif(not _ok, reason=f"local Supabase emulator unavai
 
 VIEWER = "viewer@example.com"
 STRANGER = "stranger@example.com"
+ANA = "ana@example.com"
 TABLES = ("viewers, sites, listings, price_points, triage, runs, site_requests, sync_meta, "
-          "search_criteria, run_requests")
+          "search_criteria, run_requests, user_state")
 PORTAL_OWNER = "portal-owner@example.com"
 PORTAL_DIRECT = "portal-direct@example.com"
 PORTAL_GROUP = "portal-group@example.com"
@@ -82,7 +83,7 @@ create policy portal_apps_read on public.applications
 
 @pytest.fixture(scope="module")
 def stack():
-    with cloudstack.LocalSupabase(users={VIEWER: "pw", STRANGER: "pw"}, serve_web=False) as sb:
+    with cloudstack.LocalSupabase(users={VIEWER: "pw", STRANGER: "pw", ANA: "pw"}, serve_web=False) as sb:
         yield sb
 
 
@@ -888,3 +889,116 @@ def test_only_one_of_two_pollers_claims_a_request(sb, cloud):
     with CloudClient(url=sb.url, service_key=sb.service_key) as other:
         assert run_requests.claim(cloud) == 1
         assert run_requests.claim(other) is None
+
+
+# -- per-person data (Issue #156) -------------------------------------------------------------------
+
+def _two_people_with_data(sb, cloud, match_world):
+    """The owner's rows come from the laptop's sync; Ana writes hers from the web."""
+    sb.psql(f"insert into viewers values ('{ANA}') on conflict do nothing;")
+    push(cloud)
+    with _as(sb, ANA) as a:
+        assert a.post("/triage", json={"listing_id": match_world.id, "note": "ana's note"}).status_code == 201
+        made = a.post("/search_criteria", json={"name": "Ana's search"}, headers={"Prefer": "return=representation"})
+        assert made.status_code == 201 and made.json()[0]["id"] < 0
+        assert a.post("/user_state", json={"prefs": {"digest": True}}).status_code == 201
+    with _as(sb, VIEWER) as v:
+        assert v.post("/triage", json={"listing_id": match_world.id, "note": "owner's note"}).status_code == 201
+        assert v.post("/user_state", json={"prefs": {"digest": False}}).status_code == 201
+
+
+def test_triage_criteria_and_state_are_private_to_each_person(sb, cloud, match_world):
+    from .cloud_helpers import assert_rows_isolated
+    _two_people_with_data(sb, cloud, match_world)
+    for table in ("triage", "search_criteria", "user_state"):
+        assert_rows_isolated(sb, table, [VIEWER, ANA])
+    with _as(sb, ANA) as a:                                # Ana sees the shared catalog, not the owner's notes
+        [row] = a.get("/listings", params={"select": "id,triage(note)"}).json()
+        assert [t["note"] for t in row["triage"]] == ["ana's note"]
+    with _as(sb, STRANGER) as s:
+        for table in ("triage", "search_criteria", "user_state"):
+            assert s.get(f"/{table}").json() == []
+
+
+def test_one_person_cannot_change_delete_or_forge_anothers_rows(sb, cloud, match_world):
+    from .cloud_helpers import assert_cannot_touch
+    _two_people_with_data(sb, cloud, match_world)
+    for attacker, victim in ((ANA, VIEWER), (VIEWER, ANA)):
+        assert_cannot_touch(sb, "triage", attacker, victim, {"listing_id": match_world.id, "note": "hacked"})
+        assert_cannot_touch(sb, "search_criteria", attacker, victim, {"name": "hacked"})
+        assert_cannot_touch(sb, "user_state", attacker, victim, {"prefs": {"hacked": True}})
+
+
+def test_the_owner_column_cannot_be_chosen_or_moved_from_the_web(sb, cloud, match_world):
+    _two_people_with_data(sb, cloud, match_world)
+    ana_id = cloudstack.user_id_for(ANA)
+    with _as(sb, ANA) as a:
+        mine = a.post("/search_criteria", json={"name": "mine"},
+                      headers={"Prefer": "return=representation"}).json()[0]
+        assert mine["user_id"] == ana_id                    # filled in from the session, not from the request
+        moved = a.patch("/search_criteria", params={"id": f"eq.{mine['id']}"},
+                        json={"user_id": cloudstack.user_id_for(VIEWER)})
+        assert moved.status_code in (400, 401, 403)         # no column privilege on user_id
+        assert a.post("/triage", json={"listing_id": match_world.id, "user_id": cloudstack.user_id_for(VIEWER),
+                                       "note": "x"}).status_code in (400, 401, 403)
+
+
+def test_triage_upsert_is_per_person_and_the_laptop_pull_reads_only_the_owners(sb, cloud, match_world):
+    _two_people_with_data(sb, cloud, match_world)
+    with _as(sb, VIEWER) as v:                              # the owner marks it seen on the phone
+        resp = v.post("/triage", params={"on_conflict": "listing_id,user_id"},
+                      json={"listing_id": match_world.id, "seen": True, "note": "owner's"},
+                      headers={"Prefer": "resolution=merge-duplicates"})
+        assert resp.status_code in (200, 201, 204)
+    pull_triage(cloud)
+    match_world.refresh_from_db()
+    assert match_world.seen is True and match_world.note == "owner's"   # never "ana's note"
+
+
+def test_the_laptop_resolves_the_owner_by_email_and_only_the_service_role_may_ask(sb, cloud):
+    assert cloud.rpc("user_id_for_email", {"p_email": VIEWER.upper()}) == cloudstack.user_id_for(VIEWER)
+    assert cloud.rpc("user_id_for_email", {"p_email": "nobody@example.com"}) is None
+    with _as(sb, VIEWER) as v:
+        assert v.post("/rpc/user_id_for_email", json={"p_email": VIEWER}).status_code in (401, 403)
+
+
+def test_a_sync_with_two_people_leaves_anas_filters_alone(sb, cloud, match_world):
+    _two_people_with_data(sb, cloud, match_world)
+    report = sync(cloud)
+    assert report.imported_criteria == 0 and report.applied_criteria == 0   # Ana's web search is not the owner's
+    assert not SearchCriteria.objects.filter(name="Ana's search").exists()
+    with _as(sb, ANA) as a:
+        assert [r["name"] for r in a.get("/search_criteria", params={"select": "name"}).json()] == ["Ana's search"]
+
+
+# -- the migration backfills existing rows to the owner -----------------------------------------------
+
+BACKFILL_SEED = """
+insert into public.viewers values ('{owner}'), ('{other}');
+insert into public.sites (id, name) values (1, 'Hakim');
+insert into public.listings (id, site_id, publication_id) values (7, 1, '7');
+insert into public.triage (listing_id, seen, note) values (7, true, 'old note');
+insert into public.search_criteria (id, name) values (11, 'old search');
+insert into public.site_requests (url, source) values
+  ('https://web.example.com/', 'web'), ('https://roster.example.com/', 'roster');
+"""
+
+
+def test_the_migration_gives_existing_rows_to_the_owner():
+    owner, other = "first@example.com", "second@example.com"
+    seed = BACKFILL_SEED.format(owner=owner, other=other)
+    with cloudstack.LocalSupabase(users={owner: "pw", other: "pw"}, serve_web=False,
+                                  before_migration={"20261005000000_per_user_ownership.sql": seed}) as stack:
+        uid = cloudstack.user_id_for(owner)
+        assert stack.psql("select user_id from triage") == uid
+        assert stack.psql("select user_id from search_criteria") == uid
+        assert stack.psql("select coalesce(requested_by::text, '-') from site_requests order by id") == uid + "\n-"
+
+
+def test_the_migration_refuses_to_orphan_rows_when_no_owner_account_exists():
+    seed = ("insert into public.sites (id, name) values (1, 'Hakim');"
+            "insert into public.search_criteria (id, name) values (11, 'old search');")
+    with pytest.raises(RuntimeError, match="no owner account was found"):
+        with cloudstack.LocalSupabase(users={"nobody@example.com": "pw"}, serve_web=False,
+                                      before_migration={"20261005000000_per_user_ownership.sql": seed}):
+            pass
