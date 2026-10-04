@@ -35,7 +35,7 @@ def test_demo_data_covers_every_page_state():
     assert Site.objects.filter(enabled=False).exists()
     assert DuplicateFlag.objects.filter(status="pending").count() == 1
     assert RosterCandidate.objects.filter(status="needs_review").count() == 2
-    assert Listing.objects.count() == 9
+    assert Listing.objects.count() == 10
 
 
 def test_write_report_lists_findings(tmp_path):
