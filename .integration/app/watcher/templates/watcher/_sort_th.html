@@ -1,2 +1,0 @@
-{% comment %}Sortable <th> for the Matches table (Issue #45). Args: h (one entry of sort_headers), label,
-cls (optional th class), help (optional tooltip for the label).{% endcomment %}<th{% if cls %} class="{{ cls }}"{% endif %} aria-sort="{{ h.aria_sort }}"><a class="sort-link{% if h.active %} on{% endif %}" href="{{ h.url }}" title="{{ h.title }}">{% if help %}<span class="help" title="{{ help }}">{{ label }}</span>{% else %}{{ label }}{% endif %}<span class="sort-ind" aria-hidden="true">{{ h.arrow|default:"↕" }}</span></a></th>
