@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Property Watcher</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%A0%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <script src="theme.js"></script>
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar" hidden>
+    <a class="brand" href="#/">🏠 Property Watcher</a>
+    <nav aria-label="Main">
+      <a href="#/" data-nav="matches">Matches</a>
+      <a href="#/all" data-nav="all">All listings</a>
+      <a href="#/searches" data-nav="searches">Searches</a>
+      <a href="#/sites" data-nav="sites">Sites &amp; runs</a>
+      <a href="#/requests" data-nav="requests">Add a site</a>
+    </nav>
+    <div class="topbar-end">
+      <button class="icon-btn" type="button" id="theme-toggle" aria-label="Toggle light / dark theme" title="Light / dark">🌓</button>
+      <a class="btn btn-small" href="https://zalonline.vercel.app/">Back to Zalonline</a>
+      <button class="btn btn-small" type="button" id="sign-out">Sign out</button>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <p class="muted loading">Loading…</p>
+  </main>
+  <footer class="app-footer">Private viewer · data is a copy synced from the laptop · source links point to the original listings.</footer>
+</body>
+</html>

@@ -1,0 +1,235 @@
+"""Run one site end to end: crawl -> upsert Listing -> append Observation ->
+detect price changes -> apply delisting (if enumeration complete) -> breakage.
+"""
+from dataclasses import dataclass, field
+
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+
+from ..fetch.fetcher import SiteClient, build_fetcher
+from ..models import (
+    Currency,
+    Listing,
+    ListingStatus,
+    Observation,
+    SiteHealth,
+)
+from ..normalize import address_block_key, compute_cost_per_m2
+from ..platforms.registry import resolve_adapter
+from . import site_quality
+from .changes import apply_delisting, detect_price_change
+
+
+@dataclass
+class RunReport:
+    site: object
+    pages_fetched: int = 0
+    seen: int = 0
+    new_listings: list = field(default_factory=list)
+    reactivated: list = field(default_factory=list)
+    reopened: list = field(default_factory=list)  # reserved -> active this run
+    restored: list = field(default_factory=list)  # dismissed, but the price dropped
+    price_changes: list = field(default_factory=list)
+    delisted: list = field(default_factory=list)
+    complete: bool = False
+    anomaly: bool = False
+    error: str = ""  # set by run_watch when the crawl raised (operational alert)
+    note: str = ""
+
+
+def build_adapter(site, client):
+    adapter = resolve_adapter(site, client)
+    if adapter is None:
+        raise NotImplementedError(
+            f"No adapter for platform '{site.platform}' and no SiteConfig present"
+        )
+    return adapter
+
+
+def _status_for(availability):
+    """Map a card's availability badge to a Listing status.
+
+    Only Pixel exposes a badge: Vendido -> delisted, Reservado -> reserved.
+    Tokko/RealHomes cards carry no badge (availability == "available"), so those
+    listings only ever change status via the N-miss absence rule, never here.
+    """
+    if availability == "sold":
+        return ListingStatus.DELISTED
+    if availability == "reserved":
+        return ListingStatus.RESERVED
+    return ListingStatus.ACTIVE
+
+
+def _upsert_listing(site, pl):
+    """Create/update the Listing; returns (listing, created, prev_status)."""
+    now = timezone.now()
+    target = _status_for(pl.availability)
+    source_agency = pl.source_agency or site.name  # default to the site owner
+    listing, created = Listing.objects.get_or_create(
+        site=site,
+        publication_id=pl.publication_id,
+        defaults={
+            "canonical_url": pl.canonical_url,
+            "operation_type": pl.operation_type,
+            "property_type": pl.property_type,
+            "neighborhood": pl.neighborhood,
+            "address_block": pl.address_block,
+            "address_block_key": address_block_key(pl.address_block),
+            "source_agency": source_agency,
+            "status": target,
+            "first_seen": now,
+            "last_seen": now,
+        },
+    )
+    if created:
+        return listing, True, None
+
+    prev_status = listing.status
+    listing.canonical_url = pl.canonical_url or listing.canonical_url
+    listing.operation_type = pl.operation_type or listing.operation_type
+    listing.property_type = pl.property_type or listing.property_type
+    listing.neighborhood = pl.neighborhood or listing.neighborhood
+    listing.address_block = pl.address_block or listing.address_block
+    listing.address_block_key = address_block_key(listing.address_block)
+    listing.source_agency = pl.source_agency or listing.source_agency or site.name
+    listing.last_seen = now
+    # Badge-driven status change (both directions). Returning to active from
+    # reserved/delisted clears the absence counter.
+    if target != listing.status:
+        if target == ListingStatus.ACTIVE and prev_status in (
+            ListingStatus.RESERVED, ListingStatus.DELISTED
+        ):
+            listing.consecutive_misses = 0
+        listing.status = target
+    listing.save()
+    return listing, False, prev_status
+
+
+def _create_observation(listing, pl, fx):
+    obs = Observation(
+        listing=listing,
+        native_price=pl.native_price,
+        native_currency=pl.native_currency,
+        covered_m2=pl.covered_m2,
+        total_m2=pl.total_m2,
+        surface_kind=pl.surface_kind,
+        rooms=pl.rooms,
+    )
+    if pl.native_currency == Currency.ARS and pl.native_price is not None and fx:
+        obs.usd_equivalent = fx.to_usd(pl.native_price)
+        obs.fx_rate = fx.rate
+        obs.fx_rate_source = fx.source
+        obs.fx_rate_date = fx.as_of
+        obs.converted = True
+
+    # cost_per_m2 (Prompt #10b): usd_equivalent for ARS-converted listings,
+    # native price if already USD; divided by whichever surface match_m2
+    # reflects. usd_price/match_m2 are pure properties of the fields set
+    # above, so this needs no extra DB round-trip.
+    obs.cost_per_m2 = compute_cost_per_m2(obs.usd_price, obs.match_m2)
+    obs.save()
+
+    listing.latest_price = pl.native_price
+    listing.latest_currency = pl.native_currency or ""
+    listing.save(update_fields=["latest_price", "latest_currency"])
+    return obs
+
+
+def ingest_site(site, fetcher=None, fx=None, client=None):
+    """Ingest one site. Pass ``client`` (anything with ``.get(url)``) to bypass
+    the real robots-aware fetcher — used by offline tests."""
+    report = RunReport(site=site)
+    health, _ = SiteHealth.objects.get_or_create(site=site)
+    health.last_run_at = timezone.now()
+
+    owns_fetcher = client is None and fetcher is None
+    if client is None:
+        fetcher = fetcher or build_fetcher()
+        client = SiteClient(fetcher, site)
+    try:
+        adapter = build_adapter(site, client)
+        result = adapter.crawl()
+    finally:
+        if owns_fetcher:
+            fetcher.close()
+
+    report.pages_fetched = result.pages_fetched
+    report.complete = result.complete
+    report.note = result.note
+
+    # Breakage: pause + alert, write nothing (kickstart §6).
+    if result.anomaly:
+        report.anomaly = True
+        health.parse_anomaly = True
+        health.expected_fields_present = False
+        health.paused = True
+        health.note = result.note
+        health.save()
+        return report
+
+    on_probation = health.probation_runs_left > 0
+    if on_probation:
+        # An auto-enabled site is re-checked against the quality gates before anything it
+        # reads is written; a failure is a breakage (pause + alert), like a parse anomaly.
+        quality = site_quality.assess([pl for pl in result.listings if pl.has_core_fields()],
+                                      site.base_url, min_listings=1)
+        if not quality.ok:
+            report.anomaly = True
+            health.parse_anomaly = True
+            health.expected_fields_present = False
+            health.paused = True
+            health.note = "probation check failed: " + "; ".join(quality.failures)
+            health.save()
+            return report
+
+    threshold = settings.WATCHER["DELIST_AFTER_MISSES"]
+    seen_ids = set()
+    with transaction.atomic():
+        for pl in result.listings:
+            if not pl.has_core_fields():
+                continue
+            seen_ids.add(pl.publication_id)
+            listing, created, prev_status = _upsert_listing(site, pl)
+            _create_observation(listing, pl, fx)
+            if created:
+                report.new_listings.append(listing)
+                continue
+            if listing.status == ListingStatus.ACTIVE and prev_status == ListingStatus.RESERVED:
+                report.reopened.append(listing)  # an opportunity reopening
+            elif listing.status == ListingStatus.ACTIVE and prev_status == ListingStatus.DELISTED:
+                report.reactivated.append(listing)
+            change = detect_price_change(listing)
+            if change:
+                report.price_changes.append(change)
+                # A re-priced listing is worth a fresh look: clear the user's
+                # "seen" flag (Prompt #20). Only on a genuine detected price
+                # change, never on an unchanged re-scrape.
+                if listing.seen:
+                    listing.seen = False
+                    listing.triage_updated_at = timezone.now()
+                    listing.save(update_fields=["seen", "triage_updated_at"])
+                if listing.dismissed_at and change.direction == "down":
+                    listing.dismissed_at = None
+                    listing.triage_updated_at = timezone.now()
+                    listing.save(update_fields=["dismissed_at", "triage_updated_at"])
+                    report.restored.append(listing)
+
+        report.seen = len(seen_ids)
+
+        # Delisting only on a fully successful enumeration (M1 Change #5).
+        if result.complete:
+            report.delisted = apply_delisting(site, seen_ids, threshold)
+        else:
+            report.note = (report.note + " | " if report.note else "") + (
+                "incomplete enumeration: delisting skipped"
+            )
+
+    health.parse_anomaly = False
+    health.expected_fields_present = True
+    if result.complete:
+        health.last_success_at = timezone.now()
+    if on_probation:
+        health.probation_runs_left -= 1
+    health.save()
+    return report

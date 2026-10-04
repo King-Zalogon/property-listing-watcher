@@ -1,0 +1,490 @@
+"""Config-driven adapter for non-platform (or preset) sites.
+
+Reads a deterministic ``SiteConfig.spec`` (enumeration strategy + per-field
+extraction rules) and yields the shared ``ParsedListing``. No model is ever
+invoked at runtime — the spec is authored once (preset / induction / LLM) and
+human-reviewed. Two runtime modes: ``selectors`` (CSS) and ``structured`` (a JSON document
+embedded in the page: ``json.selector`` + ``json.path``, fields read with ``source: "json"``).
+"""
+import copy
+import json
+import re
+from decimal import Decimal, InvalidOperation
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+
+from selectolax.lexbor import LexborHTMLParser as HTMLParser
+
+from ..normalize import (
+    normalize_neighborhood,
+    normalize_operation,
+    parse_m2,
+    parse_price,
+)
+from .base import Adapter, CrawlResult, ParsedListing
+
+_MAX_PAGES = 50
+_MIN_PAGE_BYTES = 5000
+_GENERIC_CITIES = {"capital-federal", "buenos-aires", "gran-buenos-aires", "caba"}
+_INTL_NUM_RE = re.compile(r"[\d,.]+")
+
+
+# --- field transforms (text -> typed value) ---------------------------------
+
+def _t_price_amount(text):
+    return parse_price(text)[0]
+
+
+def _t_currency(text):
+    return parse_price(text)[1]
+
+
+def _t_price_amount_intl(text):
+    """Like ``price_amount``, but ',' is the thousands separator (e.g. 'U$S
+    132,000'), the international convention some sites use instead of the AR
+    '.'-thousands one ``parse_price`` assumes. Never guess between the two —
+    each site's card format is confirmed by inspection, not sniffed at runtime.
+    """
+    if not text:
+        return None
+    m = _INTL_NUM_RE.search(text)
+    if not m:
+        return None
+    try:
+        return Decimal(m.group(0).replace(",", ""))
+    except InvalidOperation:
+        return None
+
+
+def _t_first_int(text):
+    m = re.search(r"\d+", text or "")
+    return int(m.group(0)) if m else None
+
+
+def _t_operation(text):
+    for word in re.split(r"[\s\-]+", text or ""):
+        op = normalize_operation(word)
+        if op:
+            return op
+    return ""
+
+
+def _t_type_after_dash(text):
+    if not text:
+        return ""
+    if "-" in text:
+        text = text.split("-", 1)[1]
+    return text.strip(" -").strip()
+
+
+def _t_deslug(text):
+    return (text or "").replace("-", " ").replace("_", " ").strip().title()
+
+
+def _t_currency_word(text):
+    """Like ``currency``, but also recognizes a spelled-out 'ARS' (no $ sign)."""
+    low = (text or "").lower()
+    if "usd" in low or "u$s" in low:
+        return "USD"
+    if "ars" in low:
+        return "ARS"
+    return _t_currency(text)
+
+
+def _t_neighborhood_from_classes(class_str):
+    cities = re.findall(r"property-city-([a-z0-9\-]+)", class_str or "")
+    candidates = [c for c in cities if c not in _GENERIC_CITIES] or cities
+    if not candidates:
+        return ""
+    return normalize_neighborhood(_t_deslug(candidates[0]))
+
+
+def _t_deslug_neighborhood(text):
+    return normalize_neighborhood(_t_deslug(text))
+
+
+def _t_realhomes_address(text):
+    """'3100, Ladines, Villa Pueyrredón, ...' -> 'Ladines 3100' (street + number).
+
+    Degrades gracefully on malformed input rather than mangling it:
+      * '3100, Ladines, ...'   -> 'Ladines 3100'
+      * 'Echeverría, V. Urq.'  -> 'Echeverría'      (no number -> street only)
+      * 'S/N, Echeverría, ...'  -> 'Echeverría'      (no usable number)
+      * ''                      -> ''
+    """
+    parts = [p.strip() for p in (text or "").split(",") if p.strip()]
+    if not parts:
+        return ""
+    first = parts[0]
+    m = re.match(r"\d+", first)
+    if m:
+        street = parts[1] if len(parts) >= 2 else ""
+        return f"{street} {m.group(0)}".strip()
+    if first.lower() in ("s/n", "sn", "s.n.") or first.lower().startswith("sin n"):
+        return parts[1] if len(parts) >= 2 else ""
+    return first  # no number -> street name only (never concatenated/mangled)
+
+
+def _t_positive_int(text):
+    """First integer, but 0 means "not filled in" (some CMSs send rooms: 0), so None."""
+    return _t_first_int(text) or None
+
+
+_TRANSFORMS = {
+    "positive_int": _t_positive_int,
+    "price_amount": _t_price_amount,
+    "price_amount_intl": _t_price_amount_intl,
+    "currency": _t_currency,
+    "currency_word": _t_currency_word,
+    "m2": parse_m2,
+    "first_int": _t_first_int,
+    "operation": _t_operation,
+    "type_after_dash": _t_type_after_dash,
+    "deslug": _t_deslug,
+    "deslug_neighborhood": _t_deslug_neighborhood,
+    "neighborhood_from_classes": _t_neighborhood_from_classes,
+    "realhomes_address": _t_realhomes_address,
+    "strip": lambda t: (t or "").strip(),
+    "neighborhood": normalize_neighborhood,
+}
+
+
+def _select(card, selector, nth):
+    """Nth match of ``selector`` within ``card`` (0-indexed; default 0 == css_first)."""
+    nodes = card.css(selector)
+    return nodes[nth] if 0 <= nth < len(nodes) else None
+
+
+def _json_value(item, key):
+    """``item[key]`` where ``key`` may be dotted ("meta.price"); None when absent."""
+    for part in key.split("."):
+        if not isinstance(item, dict) or part not in item:
+            return None
+        item = item[part]
+    return item
+
+
+_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
+
+
+def _fill_template(template, item):
+    """"/{realEstate.slug}-{code}" -> "/antar-208". Any missing value makes the whole result empty
+    (a half-built URL or address is worse than none)."""
+    values = [_json_value(item, key) for key in _PLACEHOLDER.findall(template)]
+    if any(v is None or v == "" for v in values):
+        return ""
+    return _PLACEHOLDER.sub(lambda m: str(_json_value(item, m.group(1))), template)
+
+
+def _set_path(data, path, value):
+    """data["options"]["page"] = value for path "options.page" (creating dicts on the way)."""
+    *parents, last = path.split(".")
+    for part in parents:
+        data = data.setdefault(part, {})
+    data[last] = value
+
+
+def _extract(card, fs, base_url):
+    """Resolve one field spec against a card element (or, for embedded JSON, a dict)."""
+    source = fs.get("source")
+    if source == "const":
+        return fs.get("value")
+    raw = ""
+    if source == "json":
+        value = _json_value(card, fs["key"])
+        raw = "" if value is None else str(value)
+    elif source == "json_template":
+        raw = _fill_template(fs["template"], card)
+    elif source == "card_attr":
+        raw = card.attributes.get(fs["attr"]) or ""
+    elif source == "card_text":
+        # For fields distinguishable only by regex over the whole card's text
+        # (e.g. two visually-identical badges only one CSS class covers).
+        raw = card.text(separator=" ", strip=True)
+    elif source == "selector_text":
+        node = _select(card, fs["selector"], fs.get("nth", 0))
+        raw = node.text(separator=" ", strip=True) if node else ""
+    elif source == "selector_text_match":
+        # Several same-selector elements per card (e.g. "Ambientes: 3",
+        # "Superficie: 63 m²"): take the first whose text matches `match`.
+        pattern = re.compile(fs["match"], re.I)
+        for node in card.css(fs["selector"]):
+            text = node.text(separator=" ", strip=True)
+            if pattern.search(text):
+                raw = text
+                break
+    elif source == "selector_attr":
+        node = _select(card, fs["selector"], fs.get("nth", 0))
+        raw = (node.attributes.get(fs["attr"]) if node else "") or ""
+    if "regex" in fs:
+        m = re.search(fs["regex"], raw)
+        raw = m.group(1) if m else ""
+    transform = fs.get("transform")
+    value = _TRANSFORMS[transform](raw) if transform else raw
+    if fs.get("absolute_url") and value:
+        value = urljoin(base_url, value)
+    return value
+
+
+class GenericConfigAdapter(Adapter):
+    def __init__(self, site, client, spec=None):
+        super().__init__(site, client)
+        if spec is None:
+            cfg = getattr(site, "config", None)
+            spec = getattr(cfg, "spec", None) or {}
+        self.spec = spec
+        self.platform = site.platform
+
+    def _json_items(self, html):
+        """Listing dicts from a JSON <script> embedded in the page (Inertia ``data-page``,
+        ``__NEXT_DATA__``, ...): ``json.selector`` finds the script, ``json.path`` the array."""
+        cfg = self.spec.get("json", {})
+        node = HTMLParser(html or "").css_first(cfg.get("selector", "script[type='application/json']"))
+        if node is None:
+            return []
+        try:
+            data = json.loads(node.text())
+        except ValueError:
+            return []
+        for part in cfg.get("path", "").split("."):
+            if part:
+                data = data.get(part) if isinstance(data, dict) else None
+        return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
+
+    def parse_cards(self, html):
+        fields = self.spec.get("fields", {})
+        skip = [s.lower() for s in self.spec.get("skip_types", [])]
+        out = []
+        if self.spec.get("source_type") == "structured" and self.spec.get("json"):
+            cards = self._json_items(html)
+        else:
+            cards = HTMLParser(html or "").css(self.spec.get("card_selector", ""))
+        for card in cards:
+            pl = self._build(card, fields)
+            if pl is None:
+                continue
+            if skip and any(s in (pl.property_type or "").lower() for s in skip):
+                continue  # developments / excluded types
+            out.append(pl)
+        return out
+
+    def _build(self, card, fields):
+        def field(name):
+            return _extract(card, fields[name], self.site.base_url) if name in fields else None
+
+        pub = field("publication_id")
+        if not pub:
+            return None
+        surface = field("surface_m2")
+        kind = field("surface_kind") or "unknown"
+        covered = surface if kind == "covered" else None
+        total = surface if kind == "total" else None
+        operation = field("operation") or self.spec.get("enumeration", {}).get("operation", "")
+        return ParsedListing(
+            publication_id=str(pub),
+            canonical_url=field("canonical_url") or "",
+            operation_type=operation,
+            property_type=field("property_type") or "",
+            neighborhood=field("neighborhood") or "",
+            address_block=field("address_block") or "",
+            native_price=field("price"),
+            native_currency=field("currency") or "",
+            covered_m2=covered,
+            total_m2=total,
+            surface_kind=kind,
+            rooms=field("rooms"),
+        )
+
+    def _page_url(self, idx, pagination, page):
+        url = urljoin(self.site.base_url, idx)
+        if page == 1 or pagination.get("type") == "none":
+            return url
+        ptype = pagination.get("type")
+        if ptype == "page_path":
+            # The page segment goes before any query string: /x/?f=1 -> /x/page/2/?f=1
+            path, sep, query = idx.partition("?")
+            pattern = pagination.get("pattern", "page/{n}/")
+            paged = path.rstrip("/") + "/" + pattern.format(n=page) + (sep + query if query else "")
+            return urljoin(self.site.base_url, paged)
+        if ptype == "query":
+            param = pagination.get("param", "page")
+            # "first" is the value of page 1 (0 for sites that count pages from 0).
+            value = str(pagination.get("first", 1) + page - 1)
+            parts = urlsplit(url)
+            pairs = parse_qsl(parts.query, keep_blank_values=True)
+            if any(k == param for k, _ in pairs):
+                pairs = [(k, value if k == param else v) for k, v in pairs]  # replace in place
+            else:
+                pairs.append((param, value))
+            return urlunsplit(parts._replace(query=urlencode(pairs)))
+        return url
+
+    def _crawl_api(self):
+        """Enumerate a JSON search API with a read-only POST per page (Issue #93). Complete only when
+        the unique ids collected match the API's own total (or its last page was reached)."""
+        api = self.spec["api"]
+        if api.get("read_only") is not True:
+            raise ValueError("an api spec must declare read_only: true (search queries that change nothing)")
+        fields = self.spec.get("fields", {})
+        url = urljoin(self.site.base_url, api["url"])
+        result = CrawlResult()
+        seen, total, last, page = set(), None, None, 1
+        while page <= _MAX_PAGES:
+            body = copy.deepcopy(api.get("body", {}))
+            _set_path(body, api["page_path"], page)
+            resp = self.client.post_json(url, body)
+            result.pages_fetched += 1
+            if resp.status_code != 200:
+                result.note = f"{api['url']} page {page} -> HTTP {resp.status_code}"
+                return result
+            try:
+                data = json.loads(resp.text)
+            except ValueError:
+                result.anomaly = page == 1
+                result.note = f"{api['url']} page {page}: the answer is not JSON"
+                return result
+            items = _json_value(data, api["items_path"])
+            if not isinstance(items, list):
+                result.anomaly = page == 1
+                result.note = f"{api['url']} page {page}: no '{api['items_path']}' list in the answer"
+                return result
+            if api.get("total_path"):
+                total = _json_value(data, api["total_path"])
+            if api.get("last_page_path"):
+                last = _json_value(data, api["last_page_path"])
+            new = 0
+            for item in items:
+                pl = self._build(item, fields) if isinstance(item, dict) else None
+                if pl is not None and pl.publication_id not in seen:
+                    seen.add(pl.publication_id)
+                    result.listings.append(pl)
+                    new += 1
+            if not items or (last is not None and page >= int(last)):
+                break
+            if not new:
+                break  # the API ignored the page number: nothing new
+            page += 1
+        if total is not None:
+            result.complete = len(seen) >= int(total)
+            if not result.complete:
+                result.note = f"collected {len(seen)} of the {total} listings the API reports"
+        else:
+            result.complete = (not items) or (last is not None and page >= int(last))
+        return result
+
+    def crawl(self):
+        if self.spec.get("api"):
+            return self._crawl_api()
+        result = CrawlResult()
+        seen = set()
+
+        def add(cards):
+            new = 0
+            for c in cards:
+                if c.publication_id not in seen:
+                    seen.add(c.publication_id)
+                    result.listings.append(c)
+                    new += 1
+            return new
+
+        enum = self.spec.get("enumeration", {})
+        pagination = enum.get("pagination", {"type": "none"})
+        empty_indexes = 0
+        holes = []
+        for idx in enum.get("index_urls", []):
+            page = 1
+            while page <= _MAX_PAGES:
+                url = self._page_url(idx, pagination, page)
+                resp = self.client.get(url)
+                result.pages_fetched += 1
+                if resp.status_code != 200:
+                    if page == 1:
+                        result.note = f"{idx} page 1 -> HTTP {resp.status_code}"
+                        return result
+                    break  # pagination exhausted
+                cards = self.parse_cards(resp.text)
+                substantial = len(resp.text) > _MIN_PAGE_BYTES
+                if not cards and substantial:
+                    # A real page with no cards: a transient glitch, a hole in the site's
+                    # pagination, or the true end. Retry once before believing it.
+                    retry = self.client.get(url)
+                    result.pages_fetched += 1
+                    cards = self.parse_cards(retry.text) if retry.status_code == 200 else []
+                if not cards:
+                    if page == 1 and substantial:
+                        if enum.get("allow_empty_indexes"):
+                            empty_indexes += 1  # a category with no listings (checked below)
+                            break
+                        result.anomaly = True
+                        result.note = f"{idx}: HTTP 200 + substantial body but no cards"
+                        return result
+                    if page > 1 and substantial and pagination.get("type") != "none":
+                        # Still empty: look one page ahead. Cards there mean this page is a hole
+                        # (the site failed to render it), not the end of the catalog.
+                        probe = self.client.get(self._page_url(idx, pagination, page + 1))
+                        result.pages_fetched += 1
+                        ahead = self.parse_cards(probe.text) if probe.status_code == 200 else []
+                        if ahead:
+                            holes.append(f"{idx} page {page}")
+                            if not add(ahead):
+                                break
+                            page += 2
+                            continue
+                    break  # empty page -> end of this index
+                if not add(cards) and page > 1:
+                    break  # the site ignored the page parameter: nothing new
+                if pagination.get("type") == "none":
+                    break
+                page += 1
+        if empty_indexes and not result.listings:
+            # Empty categories are fine on a multi-category site, but if *every* page came back
+            # empty the template changed: still a breakage, never a clean (delisting) crawl.
+            result.anomaly = True
+            result.note = "every index page returned a substantial body with no cards"
+            return result
+        if holes:
+            # Listings on the empty page(s) were never seen: not a complete enumeration, so
+            # nothing may be delisted from this crawl.
+            result.note = ("empty page(s) between non-empty ones, listings on them unseen: "
+                           + "; ".join(holes))
+        result.complete = not holes
+
+        # Detail enrichment: only where a card lacks a needed minimal field, and
+        # only on a complete enumeration (no *unnecessary* detail fetches).
+        detail = self.spec.get("detail_fetch") or {}
+        if detail.get("enabled") and result.complete and not result.anomaly:
+            self._enrich(result.listings, detail)
+        return result
+
+    def _enrich(self, listings, detail):
+        targets = detail.get("only_if_missing", [])
+        fields = detail.get("fields", {})
+        for pl in listings:
+            if targets and all(self._has_field(pl, t) for t in targets):
+                continue  # nothing missing -> don't fetch
+            if not pl.canonical_url:
+                continue
+            resp = self.client.get(pl.canonical_url)
+            if resp.status_code != 200:
+                continue
+            body = HTMLParser(resp.text).body
+            if body is None:
+                continue
+            for fname, fs in fields.items():
+                value = _extract(body, fs, self.site.base_url)
+                if value:
+                    self._apply_detail_field(pl, fname, value)
+
+    @staticmethod
+    def _has_field(pl, name):
+        return getattr(pl, name, None) not in (None, "")
+
+    @staticmethod
+    def _apply_detail_field(pl, name, value):
+        if name == "address_block" and not pl.address_block:
+            pl.address_block = value
+        elif name == "covered_m2" and pl.covered_m2 is None:
+            pl.covered_m2 = value
+            if pl.surface_kind in ("", "unknown", "total"):
+                pl.surface_kind = "covered"
+        elif name == "total_m2" and pl.total_m2 is None:
+            pl.total_m2 = value

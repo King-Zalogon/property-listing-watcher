@@ -1,0 +1,23 @@
+{% load l10n %}{# SVG coordinates must be plain floats: es-ar would render 208,0. #}
+{% localize off %}
+<svg class="chart-{{ size }}" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img"
+     aria-label="Price over time, from {{ points.0.at|date:'d/m/Y' }} to {{ listing.last_seen|date:'d/m/Y' }}. Values are listed in the table below.">
+  {% for t in chart.y_ticks %}
+    <line class="grid" x1="{{ chart.plot.left }}" x2="{{ chart.plot.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/>
+    <text class="axis" x="{{ chart.plot.left|add:'-8' }}" y="{{ t.y }}" text-anchor="end" dominant-baseline="middle">{% localize on %}{{ t.value|floatformat:"0g" }}{% endlocalize %}</text>
+  {% endfor %}
+  {% for t in chart.x_ticks %}
+    <text class="axis" x="{{ t.x }}" y="{{ chart.height|add:'-8' }}" text-anchor="{% if forloop.first %}start{% elif forloop.last %}end{% else %}middle{% endif %}">{{ t.label|date:"d/m/y" }}</text>
+  {% endfor %}
+  <path class="area" d="{{ chart.area_path }}"/>
+  <path class="line" d="{{ chart.line_path }}"/>
+  <line class="crosshair" x1="0" x2="0" y1="{{ chart.plot.top }}" y2="{{ chart.plot.bottom }}"/>
+  {% for m in chart.markers %}
+    <circle class="marker" cx="{{ m.x }}" cy="{{ m.y }}" r="4" tabindex="0"
+            data-date="{{ m.point.at|date:'d/m/Y' }}"
+            data-price="{% localize on %}{{ m.point.currency }} {{ m.point.price|floatformat:'0g' }}{% endlocalize %}"
+            data-delta="{% if m.point.delta_pct is not None %}{% localize on %}{{ m.point.delta_pct|floatformat:1 }}%{% endlocalize %}{% endif %}"
+            aria-label="{{ m.point.at|date:'d/m/Y' }}: {% localize on %}{{ m.point.currency }} {{ m.point.price|floatformat:'0g' }}{% endlocalize %}"/>
+  {% endfor %}
+</svg>
+{% endlocalize %}
