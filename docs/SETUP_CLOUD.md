@@ -87,17 +87,41 @@ The service key stays on the laptop and is never added to Vercel. In shared
 mode, the portal app grant controls viewer access; `PW_VIEWER_EMAILS` is only
 used for a standalone project.
 
-Then:
+Then install and run the watcher from the repository root. This PowerShell
+path uses standard Python 3.11 and does not require Conda; every command calls
+the same virtual-environment interpreter explicitly:
 
 ```powershell
-conda activate property-watcher
-pip install -r requirements.lock
-python manage.py migrate
-python manage.py cloud_check      # says exactly what's missing, if anything
-python manage.py cycle            # first push; open the Vercel URL and sign in
+py -3.11 -m venv .venv
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
 ```
 
-Task Scheduler already runs `scheduled_run.bat`, which now runs the whole
-`cycle` (pull web triage → process "Add a site" requests → crawl → push).
-Twice a day is plenty; run `python manage.py cycle` any time for an on-demand
-refresh.
+Fill in the three `PW_*` values above in `.env`, save it, and install the locked
+dependencies:
+
+```powershell
+$python = ".\.venv\Scripts\python.exe"
+& $python -c "import sys; print(sys.executable)"  # should end in .venv\Scripts\python.exe
+& $python -m pip install -r requirements.lock
+& $python manage.py migrate
+& $python manage.py cloud_check
+& $python manage.py cycle            # first push; open the Vercel URL and sign in
+```
+
+If you use Conda already, you can keep that environment; install with
+`python -m pip install -r requirements.lock` after activating it, then run the
+same management commands with that environment's `python`.
+
+If `cloud_check` reports missing `PW_SUPABASE_URL` or
+`PW_SUPABASE_SERVICE_KEY`, re-open `.env` and add the values from the laptop
+section above. Until both are configured, `cycle` still runs the local crawl
+but skips the cloud push. Keep the service key only in this local `.env` file.
+
+Task Scheduler already runs `scheduled_run.bat` for the Conda environment; it
+runs the whole `cycle` (pull web triage → process "Add a site" requests → crawl
+→ push). If you use `.venv`, set the scheduled task's **Program/script** to
+`.venv\Scripts\python.exe`, **Arguments** to `manage.py cycle --trigger scheduled`,
+and **Start in** to the repository root. Twice a day is plenty; for an on-demand
+refresh, run `& $python manage.py cycle` in the PowerShell session where
+`$python` is set as above.
