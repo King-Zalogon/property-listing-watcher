@@ -1,0 +1,74 @@
+{% extends "watcher/base.html" %}
+{% block title %}Sites · Property Watcher{% endblock %}
+{% block content %}
+  <h1>Sites</h1>
+  <p class="sub">Watched agency sites and their health. Toggle a site on/off here.</p>
+  <p class="sub help" title="Scheduled runs happen automatically via Task Scheduler (scheduled_run.bat). These buttons are for on-demand manual checks only.">
+    Scheduled runs happen automatically via Task Scheduler. Use the buttons below to check manually.
+  </p>
+  {% include "watcher/_freshness.html" %}
+
+  {% if run_in_progress %}
+    <div class="banner bad">A run is already in progress — please wait for it to finish before starting another.</div>
+  {% endif %}
+
+  <div class="form-block-space">
+    <form method="post" action="{% url 'watcher:run_site' %}" class="inline-form">
+      {% csrf_token %}
+      <button class="btn btn-primary" type="submit" title="Run every enabled site now" {% if run_in_progress %}disabled{% endif %}>▶ Run all</button>
+    </form>
+    <form method="post" action="{% url 'watcher:sync_agencies' %}" class="inline-form ml-space-2">
+      {% csrf_token %}
+      <button class="btn" type="submit" title="Fetch the public agency roster and triage any new candidates (dry-run, robots-respected, rate-limited)" {% if sync_in_progress %}disabled{% endif %}>🕵️ Check for new agencies</button>
+    </form>
+    {% if pending_candidates %}
+      <a class="btn" href="{% url 'watcher:candidates' %}" title="Roster candidates awaiting your review">{{ pending_candidates }} candidate(s) to review →</a>
+    {% endif %}
+  </div>
+
+  <div class="table-wrap">
+    <table class="stack">
+      <thead>
+        <tr>
+          <th>Site</th><th>Platform</th><th>Enabled</th>
+          <th><span class="help" title="Paused after a parse anomaly: the page loaded but no listings could be read.">Paused</span></th>
+          <th>Last run</th><th>Last success</th>
+          <th class="num">Active</th><th class="num">Reserved</th><th class="num">Delisted</th><th><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+          <tr>
+            <td class="stack-head" data-label="">{{ r.site.name }}</td>
+            <td data-label="Platform">{{ r.site.platform }}</td>
+            <td data-label="Enabled">{% if r.site.enabled %}<span class="badge badge-new">on</span>{% else %}<span class="muted">off</span>{% endif %}</td>
+            <td data-label="Paused">{% if r.health.paused %}<span class="badge badge-up">paused</span>{% else %}—{% endif %}</td>
+            <td class="muted" data-label="Last run">{{ r.health.last_run_at|date:"d/m H:i"|default:"never" }}</td>
+            <td class="muted" data-label="Last success">{{ r.health.last_success_at|date:"d/m H:i"|default:"never" }}</td>
+            <td class="num" data-label="Active">{{ r.active }}</td><td class="num" data-label="Reserved">{{ r.reserved }}</td><td class="num" data-label="Delisted">{{ r.delisted }}</td>
+            <td class="actions nowrap" data-label="">
+              <form method="post" class="inline-form">
+                {% csrf_token %}
+                <input type="hidden" name="site_id" value="{{ r.site.pk }}">
+                {% if r.site.enabled %}
+                  <button class="btn btn-danger" type="submit" title="Stop crawling this site">Disable</button>
+                {% else %}
+                  <button class="btn btn-ok" type="submit" title="Resume crawling this site">Enable</button>
+                {% endif %}
+              </form>
+              <form method="post" action="{% url 'watcher:run_site' %}" class="inline-form">
+                {% csrf_token %}
+                <input type="hidden" name="site_id" value="{{ r.site.pk }}">
+                <button class="btn" type="submit" title="Run this site now" {% if run_in_progress %}disabled{% endif %}>Run now</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="sub mt-space-4">
+    Add a new site from a terminal: <code>python manage.py add_site &lt;url&gt; --save</code>,
+    then enable it here. (In-app add-site is on the roadmap.)
+  </p>
+{% endblock %}

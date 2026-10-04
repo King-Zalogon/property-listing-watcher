@@ -1,0 +1,257 @@
+"""A site paused by a parse anomaly gets a replacement config proposed
+(services/config_repair); the user applies or dismisses it."""
+from datetime import timedelta
+from io import StringIO
+
+import pytest
+from django.core.management import call_command
+from django.utils import timezone
+
+from watcher.management.commands import run_watch as rw
+from watcher.models import (
+    ConfigProposal,
+    Listing,
+    ListingStatus,
+    Operation,
+    Platform,
+    Site,
+    SiteConfig,
+    SiteHealth,
+)
+from watcher.onboarding import synth
+from watcher.services import config_repair
+from watcher.services.ingest import build_adapter
+
+from .conftest import FakeResponse, fixture
+
+pytestmark = pytest.mark.django_db
+BASE = "https://nueva.com.ar"
+
+
+class _Fetcher:
+    user_agent = "PropertyWatcher-test"
+
+    def __init__(self, pages):
+        self.pages, self.calls = pages, []
+
+    def get(self, url, headers=None, check_robots=True):
+        self.calls.append(url)
+        body = self.pages.get(url.rstrip("/"))
+        return FakeResponse(body) if body is not None else FakeResponse("", status_code=404)
+
+    def close(self):
+        pass
+
+
+def _live_ids():
+    spec, score = synth.synthesize(fixture("mandia_sale_p1.html"), base_url=BASE)
+    return [pl.publication_id for pl in score.listings]
+
+
+def _paused_site(known_ids=(), platform=Platform.TOKKO):
+    site = Site.objects.create(name="Nueva", base_url=BASE, platform=platform)
+    SiteHealth.objects.create(site=site, paused=True, parse_anomaly=True, note="0 cards parsed")
+    for pid in known_ids:
+        Listing.objects.create(site=site, publication_id=pid, canonical_url=f"{BASE}/p/{pid}",
+                               operation_type=Operation.SALE, first_seen=timezone.now())
+    return site
+
+
+@pytest.fixture
+def live():
+    return _Fetcher({BASE: fixture("mandia_sale_p1.html")})
+
+
+def test_proposal_keeps_the_known_listings(live):
+    site = _paused_site(_live_ids()[:6])
+    proposal, msg = config_repair.propose_repair(site, live)
+    assert proposal is not None, msg
+    assert (proposal.listings, proposal.with_price, proposal.known, proposal.found_again) == (9, 8, 6, 6)
+    assert proposal.status == ConfigProposal.Status.PENDING
+    assert SiteHealth.objects.get(site=site).paused          # nothing applied yet
+
+
+def test_no_proposal_when_listing_ids_would_change(live):
+    site = _paused_site(["111", "222", "333"])
+    proposal, msg = config_repair.propose_repair(site, live)
+    assert proposal is None and "only 0 of the 3" in msg
+    assert SiteHealth.objects.get(site=site).repair_checked_at is not None
+
+
+def test_no_proposal_for_a_page_without_listings():
+    site = _paused_site()
+    proposal, msg = config_repair.propose_repair(site, _Fetcher({BASE: "<html><p>Contacto</p></html>"}))
+    assert proposal is None and "no listing cards" in msg
+
+
+def test_apply_switches_to_the_config_and_resumes(live):
+    site = _paused_site(_live_ids())
+    proposal, _ = config_repair.propose_repair(site, live)
+    config_repair.apply_proposal(proposal)
+    site.refresh_from_db()
+    health = SiteHealth.objects.get(site=site)
+    assert site.platform == Platform.OTHER and not health.paused and not health.parse_anomaly
+    assert site.config.selector_origin == SiteConfig.Origin.INDUCED
+    assert "replaced the tokko adapter" in site.config.notes
+    assert type(build_adapter(site, None)).__name__ == "GenericConfigAdapter"
+    assert Listing.objects.filter(site=site, status=ListingStatus.ACTIVE).count() == 9
+
+
+def test_when_repair_is_attempted():
+    site = _paused_site()
+    now = timezone.now()
+    assert config_repair.needs_repair(site, now)
+    SiteHealth.objects.filter(site=site).update(repair_checked_at=now - timedelta(days=1))
+    assert not config_repair.needs_repair(site, now)                     # tried recently
+    SiteHealth.objects.filter(site=site).update(repair_checked_at=now - timedelta(days=4))
+    assert config_repair.needs_repair(site, now)
+    p = ConfigProposal.objects.create(site=site, spec={}, listings=1, with_price=1, known=0, found_again=0)
+    assert not config_repair.needs_repair(site, now)                     # one is waiting
+    config_repair.dismiss_proposal(p)
+    assert not config_repair.needs_repair(site, now)                     # just dismissed
+    SiteHealth.objects.filter(site=site).update(paused=False)
+    ConfigProposal.objects.all().delete()
+    assert not config_repair.needs_repair(site, now)                     # healthy
+
+
+def test_run_watch_proposes_with_the_shared_fetcher(live, monkeypatch):
+    site = _paused_site(_live_ids())
+    monkeypatch.setattr(rw, "build_fetcher", lambda: live)
+    call_command("run_watch", "--no-fx", "--no-alerts")
+    assert site.config_proposals.count() == 1
+    call_command("run_watch", "--no-fx", "--no-alerts")                 # already pending: no refetch
+    assert site.config_proposals.count() == 1
+    assert live.calls.count(BASE) == 1
+
+
+def test_a_failing_repair_never_fails_the_run(monkeypatch):
+    _paused_site()
+
+    class Broken:
+        def get(self, *a, **k):
+            raise ConnectionError("offline")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(rw, "build_fetcher", Broken)
+    call_command("run_watch", "--no-fx", "--no-alerts")                 # no exception
+
+
+def test_banner_offers_apply_and_dismiss(client, django_user_model, live):
+    django_user_model.objects.create_user("u", password="p")
+    client.login(username="u", password="p")
+    site = _paused_site(_live_ids())
+    proposal, _ = config_repair.propose_repair(site, live)
+    body = client.get("/").content
+    assert b"A replacement scraper config was generated" in body and b"Apply and resume" in body
+    resp = client.post("/sites/repair/", {"proposal_id": proposal.pk, "action": "apply"})
+    assert resp.status_code == 302
+    assert not SiteHealth.objects.get(site=site).paused
+    assert b"is <span" not in client.get("/").content                  # banner gone
+    # A decided proposal can't be applied twice.
+    assert client.post("/sites/repair/", {"proposal_id": proposal.pk, "action": "apply"}).status_code == 404
+
+
+# --- Issue #131: stale sites are repaired too; a safe proposal is applied without a click -----------
+
+MANDIA = "https://mandiapropiedades.com"   # the fixture's own host: a proposal's links must stay on the site
+
+
+def _stale_site(known_ids=(), platform=Platform.TOKKO, days=3, base=BASE):
+    site = Site.objects.create(name="Vieja", base_url=base, platform=platform)
+    SiteHealth.objects.create(site=site, last_run_at=timezone.now(), last_success_at=timezone.now() - timedelta(days=days))
+    for pid in known_ids:
+        Listing.objects.create(site=site, publication_id=pid, canonical_url=f"{base}/p/{pid}",
+                               operation_type=Operation.SALE, first_seen=timezone.now())
+    return site
+
+
+@pytest.fixture
+def live_on_its_own_host():
+    return _Fetcher({MANDIA: fixture("mandia_sale_p1.html")})
+
+
+def _paused_on_mandia(known_ids=()):
+    site = Site.objects.create(name="Nueva", base_url=MANDIA, platform=Platform.TOKKO)
+    SiteHealth.objects.create(site=site, paused=True, parse_anomaly=True, note="0 cards parsed")
+    for pid in known_ids:
+        Listing.objects.create(site=site, publication_id=pid, canonical_url=f"{MANDIA}/p/{pid}",
+                               operation_type=Operation.SALE, first_seen=timezone.now())
+    return site
+
+
+def test_a_stale_site_needs_repair_even_though_it_is_not_paused():
+    site = _stale_site()
+    assert config_repair.needs_repair(site)
+
+
+def test_a_healthy_a_brand_new_or_disabled_site_is_left_alone():
+    assert not config_repair.needs_repair(_stale_site(days=0))               # succeeded just now
+    new = Site.objects.create(name="Nueva2", base_url="https://n2.example", platform=Platform.TOKKO)
+    SiteHealth.objects.create(site=new)                                     # never ran: not stale
+    assert not config_repair.needs_repair(new)
+    off = _stale_site()
+    Site.objects.filter(pk=off.pk).update(enabled=False)
+    off.refresh_from_db()
+    assert not config_repair.needs_repair(off)
+
+
+def _proposal(**kw):
+    from watcher.services import site_quality
+    p = ConfigProposal(spec={}, listings=9, with_price=9, known=10, found_again=9, complete=True)
+    for k, v in kw.items():
+        setattr(p, k, v)
+    p.quality = site_quality.QualityReport()
+    return p
+
+
+def test_safe_to_auto_apply_rules():
+    from watcher.services import site_quality
+    assert config_repair.safe_to_auto_apply(_proposal())                                   # 9 of 10, complete, ok
+    assert config_repair.safe_to_auto_apply(_proposal(known=0, found_again=0))             # nothing stored to lose
+    assert not config_repair.safe_to_auto_apply(_proposal(found_again=7))                  # 70% < 80%
+    assert not config_repair.safe_to_auto_apply(_proposal(complete=False))
+    bad = _proposal()
+    bad.quality = site_quality.QualityReport(failures=["only 20% of listings have a believable price"])
+    assert not config_repair.safe_to_auto_apply(bad)
+    unchecked = ConfigProposal(spec={}, listings=9, with_price=9, known=0, found_again=0, complete=True)
+    assert not config_repair.safe_to_auto_apply(unchecked)                                 # never assessed
+
+
+def test_run_watch_applies_a_safe_proposal_and_the_site_resumes_on_probation(live_on_its_own_host, monkeypatch):
+    site = _paused_on_mandia(_live_ids())
+    monkeypatch.setattr(rw, "build_fetcher", lambda: live_on_its_own_host)
+    out = StringIO()
+    call_command("run_watch", "--no-fx", "--no-alerts", stdout=out)
+    site.refresh_from_db()
+    health = SiteHealth.objects.get(site=site)
+    proposal = site.config_proposals.get()
+    assert proposal.status == ConfigProposal.Status.APPLIED and "(automatic)" in out.getvalue()
+    assert site.platform == Platform.OTHER and not health.paused
+    assert health.probation_runs_left >= 2                  # 3 after applying, one run already counted
+
+
+def test_a_proposal_that_finds_too_few_known_listings_still_waits_for_the_owner(live_on_its_own_host, monkeypatch):
+    site = _paused_on_mandia(_live_ids()[:6] + ["x1", "x2", "x3", "x4"])    # 6 of 10 found again: >= 50%, < 80%
+    monkeypatch.setattr(rw, "build_fetcher", lambda: live_on_its_own_host)
+    call_command("run_watch", "--no-fx", "--no-alerts")
+    proposal = site.config_proposals.get()
+    assert proposal.status == ConfigProposal.Status.PENDING
+    assert SiteHealth.objects.get(site=site).paused
+
+
+def test_run_watch_repairs_a_stale_site_that_was_never_paused(live_on_its_own_host, monkeypatch):
+    site = _stale_site(_live_ids(), base=MANDIA)
+    monkeypatch.setattr(rw, "build_fetcher", lambda: live_on_its_own_host)  # its Tokko /Venta is a 404 here
+    call_command("run_watch", "--no-fx", "--no-alerts")
+    site.refresh_from_db()
+    assert site.config_proposals.get().status == ConfigProposal.Status.APPLIED
+    assert site.platform == Platform.OTHER and site.config.selector_origin == SiteConfig.Origin.INDUCED
+
+
+def test_a_proposal_whose_links_leave_the_site_waits_for_the_owner(live, monkeypatch):
+    site = _paused_site(_live_ids())                                         # site is nueva.com.ar, links go to mandia
+    monkeypatch.setattr(rw, "build_fetcher", lambda: live)
+    call_command("run_watch", "--no-fx", "--no-alerts")
+    assert site.config_proposals.get().status == ConfigProposal.Status.PENDING

@@ -1,0 +1,169 @@
+"""One full laptop cycle -- the Task Scheduler target (scheduled_run.bat).
+
+    python manage.py cycle                     # everything
+    python manage.py cycle --no-crawl          # just sync + site requests
+    python manage.py cycle --no-cloud          # just the crawl (= run_watch)
+
+Steps, each isolated so one failure doesn't stop the rest:
+  1. pull   web triage (seen / dismissed / notes) from the cloud copy
+  2. sites  process "add a site" requests from the web viewer (live dry-runs)
+  3. crawl  run_watch over every enabled site (records a WatchRun)
+  4. push   results to the cloud copy the web viewer reads
+Cloud steps are skipped (not failed) when PW_SUPABASE_* aren't configured.
+Exits non-zero if any step failed, so Task Scheduler shows the run as failed.
+"""
+import time
+
+from django.conf import settings
+from django.core.management import call_command
+from django.core.management.base import BaseCommand, CommandError
+
+from watcher.cloud.client import CloudClient, CloudError, is_configured
+from watcher.cloud.site_requests import MAX_PER_CYCLE, MAX_REQUEST_LIMIT, process_site_requests
+from watcher.cloud.state import StateLease, publish_snapshot, restore_snapshot
+from watcher.cloud.sync import SyncReport, pull, push
+from watcher.models import WatchRun
+from watcher.services import crawl_lock, preflight
+
+
+class Command(BaseCommand):
+    help = "Pull web triage, process site requests, crawl, push results (one scheduled cycle)."
+
+    def add_arguments(self, parser):
+        parser.add_argument("--no-crawl", action="store_true", help="Skip run_watch.")
+        parser.add_argument("--no-cloud", action="store_true", help="Skip every cloud step.")
+        parser.add_argument("--no-requests", action="store_true", help="Skip site requests.")
+        parser.add_argument(
+            "--shared-state", action="store_true",
+            help="Restore and checkpoint the private Supabase crawler database around this cycle.",
+        )
+        parser.add_argument(
+            "--request-limit",
+            type=int,
+            default=MAX_PER_CYCLE,
+            help=(f"Maximum pending site requests to check this cycle (1-{MAX_REQUEST_LIMIT}; "
+                  f"default: {MAX_PER_CYCLE})."),
+        )
+        parser.add_argument("--trigger", choices=WatchRun.Trigger.values, default=WatchRun.Trigger.CLI)
+
+    def handle(self, *args, **opts):
+        request_limit = opts["request_limit"]
+        if not 1 <= request_limit <= MAX_REQUEST_LIMIT:
+            raise CommandError(f"--request-limit must be between 1 and {MAX_REQUEST_LIMIT}.")
+        if opts["shared_state"]:
+            if opts["no_cloud"]:
+                raise CommandError("--shared-state requires Supabase cloud sync; remove --no-cloud.")
+            self._handle_shared_state(opts)
+            return
+        preflight.require_migrated()
+        self._run_cycle(opts)
+
+    def _run_cycle(self, opts):
+        cloud = not opts["no_cloud"] and is_configured()
+        if not opts["no_cloud"] and not cloud:
+            self.stdout.write(self.style.WARNING(
+                "Cloud not configured (PW_SUPABASE_URL / PW_SUPABASE_SERVICE_KEY): crawl only."))
+        failures = []
+        client = CloudClient() if cloud else None
+        try:
+            if cloud:
+                self._step("pull", failures, lambda: pull(client, SyncReport()).line())
+            self._crawl_steps(opts, cloud, client, failures)
+            if cloud:
+                self._step("push", failures, lambda: push(client).line())
+        finally:
+            if client:
+                client.close()
+        if failures:
+            raise CommandError(f"cycle finished with failed step(s): {', '.join(failures)}")
+        self.stdout.write(self.style.SUCCESS("cycle complete."))
+
+    def _handle_shared_state(self, opts):
+        """Run against the shared checkpoint without ever starting empty.
+
+        Lock ordering is local crawl lock, then the Supabase lease. This keeps
+        local commands from replacing the SQLite file while they are crawling,
+        and the remote lease serializes laptop and Actions copies.
+        """
+        from django.conf import settings
+        from django.core.management import call_command
+
+        scheduled = opts["trigger"] == WatchRun.Trigger.SCHEDULED
+        cycle_error = None
+        try:
+            with crawl_lock.hold(
+                "shared-state cycle",
+                wait=crawl_lock.SCHEDULED_WAIT_SECONDS if scheduled else 0,
+            ):
+                with CloudClient() as client, StateLease(client) as lease:
+                    old_check = settings.WATCHER.get("STATE_LEASE_CHECK")
+                    settings.WATCHER["STATE_LEASE_CHECK"] = lease.assert_owned
+                    try:
+                        manifest = restore_snapshot(client, lease)
+                        # The runner's checkout database is empty. Restore the
+                        # real state first, then apply migrations to that data.
+                        call_command("migrate", interactive=False, verbosity=0)
+                        preflight.require_migrated()
+                        try:
+                            self._run_cycle(opts)
+                        except Exception as exc:
+                            # Persist the run record and any safely completed
+                            # request work even when a cycle step reports an
+                            # error; then surface that error to Task Scheduler / Actions.
+                            cycle_error = exc
+                        lease.renew_now()
+                        state = publish_snapshot(
+                            client, lease, settings.DATABASES["default"]["NAME"],
+                            expected_snapshot=manifest["id"],
+                        )
+                        self.stdout.write(self.style.SUCCESS(
+                            f"shared crawler state checkpointed ({state['compressed_bytes']} compressed bytes)."
+                        ))
+                    finally:
+                        if old_check is None:
+                            settings.WATCHER.pop("STATE_LEASE_CHECK", None)
+                        else:
+                            settings.WATCHER["STATE_LEASE_CHECK"] = old_check
+        except CloudError as exc:
+            raise CommandError(str(exc)) from exc
+        except crawl_lock.CrawlBusy as exc:
+            raise CommandError(str(exc)) from exc
+        if cycle_error:
+            raise cycle_error
+
+    def _crawl_steps(self, opts, cloud, client, failures):
+        """Site requests + crawl make live requests, so they run under the
+        cross-process crawl lock (Issue #58). If a manual crawl is still running
+        after the wait, skip them (the next scheduled cycle catches up); pull
+        and push touch only the cloud copy and always run."""
+        wants_requests = cloud and not opts["no_requests"]
+        if opts["no_crawl"] and not wants_requests:
+            return
+        try:
+            scheduled = opts["trigger"] == WatchRun.Trigger.SCHEDULED
+            with crawl_lock.hold("cycle", wait=crawl_lock.SCHEDULED_WAIT_SECONDS if scheduled else 0):
+                if wants_requests:
+                    report = self._step("sites", failures, lambda: process_site_requests(
+                        client, limit=opts["request_limit"]))
+                    if report and report.processed and not opts["no_crawl"]:
+                        # Keep the >=5s politeness gap between the requests' last
+                        # fetch and the crawl's first (they use separate fetchers).
+                        time.sleep(settings.WATCHER["REQUEST_DELAY_SECONDS"])
+                if not opts["no_crawl"]:
+                    self._step("crawl", failures, lambda: call_command(
+                        "run_watch", "--trigger", opts["trigger"],
+                        stdout=self.stdout, stderr=self.stderr))
+        except crawl_lock.CrawlBusy as exc:
+            self.stdout.write(self.style.WARNING(f"{exc} Skipping site requests and crawl this cycle."))
+
+    def _step(self, name, failures, fn):
+        self.stdout.write(f"== {name}")
+        try:
+            result = fn()
+        except Exception as exc:  # isolate steps
+            failures.append(name)
+            self.stdout.write(self.style.ERROR(f"   {name} failed: {type(exc).__name__}: {exc}"))
+            return None
+        if result is not None:
+            self.stdout.write(f"   {result.line() if hasattr(result, 'line') else result}")
+        return result
