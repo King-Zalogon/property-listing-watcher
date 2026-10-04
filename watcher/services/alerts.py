@@ -1,4 +1,4 @@
-"""Turn this run's results into private alerts — once per event.
+"""Turn this run's results into ONE private notification per run (counts only), once per event.
 
 Triggers (only for criteria-matching listings):
   - new match (a matching listing not yet alerted)
@@ -119,36 +119,44 @@ def _new_events(events):
     return new
 
 
-# More new duplicate flags than this in one run are announced as a single summary item: a first crawl
-# of a big site can raise hundreds, and a flood buries the matches (Issue #129).
-DUPLICATE_DIGEST_AT = 5
+_PARTS = (  # kind -> (singular, plural) in the one-line summary
+    ("new_match", "new match", "new matches"),
+    ("price_drop", "price drop", "price drops"),
+    ("reopened", "reopened listing", "reopened listings"),
+    ("duplicate", "possible duplicate to review", "possible duplicates to review"),
+)
 
 
-def _digest_items(events):
-    """The items to send: every event individually, except that a flood of new duplicate flags
-    becomes one summary line linking to the Duplicates page."""
-    dups = [e for e in events if e.kind == "duplicate"]
-    if len(dups) <= DUPLICATE_DIGEST_AT:
-        return [e.item for e in events]
-    summary = AlertItem(
-        kind="duplicate", title=f"{len(dups)} possible duplicates to review",
-        detail="Listings that look like the same property on different sites.", url="",
-        app_url=_app_url("duplicates"))
-    return [e.item for e in events if e.kind != "duplicate"] + [summary]
+def summarize(events):
+    """One line with the counts of what this run found: "311 new matches, 2 price drops"."""
+    counts = {}
+    for e in events:
+        counts[e.kind] = counts.get(e.kind, 0) + 1
+    return ", ".join(f"{counts[k]} {one if counts[k] == 1 else many}" for k, one, many in _PARTS if k in counts)
+
+
+def _summary_item(events):
+    """The only item a run sends (Issue #144): the counts and one link. A run that found a flood of
+    matches must not become a flood of notifications, so listings are never itemised here."""
+    only_duplicates = all(e.kind == "duplicate" for e in events)
+    return AlertItem(
+        kind="summary", title=summarize(events), detail="Open the app to review.", url="",
+        app_url=_app_url("duplicates" if only_duplicates else "matches"))
 
 
 def run_alerts(reports, notifier=None):
-    """Send one notification for all not-yet-alerted events; record them. Returns the item count."""
+    """Send ONE notification for this run's not-yet-alerted events, with the counts only; record
+    every event. Returns the number of events (0 = nothing was sent)."""
     matches = all_matches()
     reset_stale_new_match(matches)
     events = _new_events(collect_events(reports, matches))
     if not events:
         return 0
-    items = _digest_items(events)
+    item = _summary_item(events)
     notifier = notifier or build_notifier()
-    notifier.send(f"Property Watcher: {len(items)} update(s)", items)
-    # Every flag's key is recorded, grouped or not, so nothing re-alerts on the next run.
+    notifier.send(f"Property Watcher: {item.title}", [item])
+    # Every event's key is recorded, so nothing re-alerts on the next run.
     Notification.objects.bulk_create(
         [Notification(kind=e.kind, key=e.key) for e in events]
     )
-    return len(items)
+    return len(events)
