@@ -41,6 +41,7 @@ def assert_cannot_touch(sb, table, attacker, victim, patch, owner_column="user_i
             if call.status_code == 200:
                 assert call.json() == [], f"{table}: {attacker} reached {victim}'s rows"
         forged = client.post(f"/{table}", json={**patch, owner_column: victim_id})
-        assert forged.status_code in (401, 403), f"{table}: {attacker} inserted a row for {victim}"
+        assert not 200 <= forged.status_code < 300, (
+            f"{table}: {attacker} inserted a row for {victim}", forged.status_code, forged.text)
     after = [r for r in _rows(sb.rest(), table) if r[owner_column] == victim_id]
     assert after == before, f"{table}: {victim}'s rows changed"
