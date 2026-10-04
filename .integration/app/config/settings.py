@@ -1,0 +1,136 @@
+"""Django settings for the Property Listing Watcher (single-user, local-only)."""
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _load_dotenv(path):
+    """Minimal .env loader (no dependency): KEY=VALUE lines into os.environ.
+
+    Local secrets (e.g. Gmail app password) live here and are never committed.
+    """
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_dotenv(BASE_DIR / ".env")
+
+# Local single-user tool: this key is not a secret in any meaningful sense.
+SECRET_KEY = "dev-local-only-not-a-secret-change-if-you-must"
+DEBUG = True
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "watcher",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.debug",
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = "config.wsgi.application"
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        # PW_DB_PATH lets tooling (e.g. screenshot_ui) point at a throwaway DB
+        # so demo data never touches the real one.
+        "NAME": os.environ.get("PW_DB_PATH") or BASE_DIR / "db.sqlite3",
+    }
+}
+
+AUTH_PASSWORD_VALIDATORS = []
+
+LANGUAGE_CODE = "es-ar"
+TIME_ZONE = "America/Argentina/Buenos_Aires"
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = "static/"
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Control-panel pages reuse the admin login (single-user, local).
+LOGIN_URL = "/admin/login/"
+
+# ---------------------------------------------------------------------------
+# Watcher policy (guardrails live here so they are easy to audit / tune)
+# ---------------------------------------------------------------------------
+WATCHER = {
+    # Honest, contactable User-Agent (kickstart §3.2).
+    "USER_AGENT": "PropertyWatcher/0.1 (personal use; zalogonking@gmail.com)",
+    # Politeness: minimum seconds between requests to the same site.
+    "REQUEST_DELAY_SECONDS": 5.0,
+    "REQUEST_TIMEOUT_SECONDS": 30.0,
+    "MAX_RETRIES": 3,
+    # Consecutive fully-successful runs a listing must be missing before
+    # it is marked delisted (kickstart §5; never on a single miss).
+    "DELIST_AFTER_MISSES": 3,
+    # Free FX source for ARS->USD (blue / MEP, NOT official).
+    "FX_URL_BLUE": "https://dolarapi.com/v1/dolares/blue",
+    "FX_URL_MEP": "https://dolarapi.com/v1/dolares/bolsa",
+    "FX_RATE_KIND": "blue",  # "blue" or "mep"
+    # Private alerting (self-notification only; never public).
+    "NOTIFIER": os.environ.get("PW_NOTIFIER", "toast"),  # toast | email | none
+    "SMTP_HOST": os.environ.get("PW_SMTP_HOST", "smtp.gmail.com"),
+    "SMTP_PORT": int(os.environ.get("PW_SMTP_PORT", "465")),
+    "SMTP_USER": os.environ.get("PW_SMTP_USER", ""),
+    "SMTP_PASSWORD": os.environ.get("PW_SMTP_PASSWORD", ""),
+    "ALERT_TO": os.environ.get("PW_ALERT_TO", "zalogonking@gmail.com"),
+    # Cloud copy for the web viewer (Supabase). The service_role key bypasses
+    # row-level security: it stays in .env on this laptop only.
+    "SUPABASE_URL": os.environ.get("PW_SUPABASE_URL", "").rstrip("/"),
+    "SUPABASE_SERVICE_KEY": os.environ.get("PW_SUPABASE_SERVICE_KEY", ""),
+    # E-mails allowed to read the cloud copy (comma-separated); synced to
+    # public.viewers, which every row-level-security policy checks.
+    "VIEWER_EMAILS": [e.strip().lower() for e in os.environ.get("PW_VIEWER_EMAILS", "").split(",")
+                      if e.strip()],
+    # Base URL of the local UI, for "open in the app" links in alerts.
+    "APP_URL": os.environ.get("PW_APP_URL", "http://127.0.0.1:8000").rstrip("/"),
+    # Operational/health alerting thresholds.
+    "STALE_HOURS": int(os.environ.get("PW_STALE_HOURS", "24")),  # no success in N hours
+    "FX_STALE_DAYS": int(os.environ.get("PW_FX_STALE_DAYS", "3")),  # cached rate too old
+    "HEARTBEAT_ENABLED": os.environ.get("PW_HEARTBEAT", "0") in ("1", "true", "True"),
+    # Observation retention (prune_observations): keep at least N per listing AND
+    # anything newer than the window; never the latest is removed regardless.
+    "RETAIN_OBSERVATIONS_MIN": int(os.environ.get("PW_RETAIN_MIN", "10")),
+    "RETAIN_OBSERVATIONS_DAYS": int(os.environ.get("PW_RETAIN_DAYS", "550")),  # ~18 months
+    # Run history (WatchRun/SiteRun) kept this long by prune_observations.
+    "RETAIN_RUNS_DAYS": int(os.environ.get("PW_RETAIN_RUNS_DAYS", "180")),
+}

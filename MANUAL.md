@@ -407,7 +407,10 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
 
 - **A site shows `paused=True`** — its layout probably changed and the scraper
   couldn't parse it (breakage detection paused it so it won't record garbage).
-  The matches page also shows a red banner. The next run tries to generate a
+  The matches page also shows a red banner. Often it was a one-off bad response:
+  every run retries a paused site on its own once 6 h have passed (on probation, so
+  nothing is written unless it passes the quality checks), and it resumes by itself
+  if the site parses again. The next run also tries to generate a
   replacement scraper config from the live site; if it finds most of the
   listings you already have, the banner shows what it found with **Apply and
   resume** / **Dismiss** (nothing changes until you choose). Otherwise check the

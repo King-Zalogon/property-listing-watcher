@@ -1,0 +1,22 @@
+# Tooling config only (the app is run via manage.py, not installed as a package).
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["watcher/migrations"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = [
+    "E741",  # `l` for a listing is used deliberately in short comprehensions
+]
+
+[tool.ruff.lint.per-file-ignores]
+"config/settings.py" = ["E501"]  # long help strings in the WATCHER dict
+"watcher/tests/*" = ["E501", "E702"]  # fixture HTML and compact arrange lines
+"watcher/devtools/screenshots.py" = ["E501"]  # embedded audit JavaScript
+"watcher/onboarding/llm.py" = ["E501"]  # LLM prompt template
+"watcher/platforms/tokko.py" = ["E501"]  # selector reference table in the docstring
+
+[tool.ruff.lint.isort]
+known-first-party = ["watcher", "config"]
