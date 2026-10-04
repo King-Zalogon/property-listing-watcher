@@ -273,6 +273,10 @@ something actionable happens — never for "nothing changed":
 - a **reserved → active** reopening (an opportunity coming back),
 - a pending **duplicate** to review.
 
+A run sends **one** notification, however much it found, and it only gives the counts
+(e.g. "311 new matches, 2 price drops") with a button to open the app: the listings
+are on the Matches page, not in the pop-up.
+
 Each event alerts **once** (a second, different price drop alerts again; the same
 one doesn't). Normal quiet operation = nothing matched, which is expected when
 stock sits above your band.
