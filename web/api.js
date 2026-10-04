@@ -151,6 +151,17 @@ export const api = {
   deleteSearch: (id) => rest(`/search_criteria?id=eq.${encodeURIComponent(id)}`, {
     method: "PATCH", body: { deleted: true }, prefer: "return=minimal",
   }),
+  // "Run now": the laptop's poller picks the request up (one open request at a time, enforced by the cloud).
+  lastRunRequest: async () => {
+    const rows = await rest("/run_requests?order=requested_at.desc&limit=1");
+    return rows[0] || null;
+  },
+  laptopLastSeen: async () => {
+    const rows = await rest("/sync_meta?key=eq.last_poll_at&select=value");
+    return rows[0] ? rows[0].value : null;
+  },
+  requestRun: () => rest("/run_requests", { method: "POST", body: { status: "pending" }, prefer: "return=representation" }),
+  cancelRunRequest: (id) => rest(`/run_requests?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" }),
   requests: () => rest("/site_requests?order=requested_at.desc&limit=50"),
   allSiteRequestUrls: async () => {
     const urls = [];
