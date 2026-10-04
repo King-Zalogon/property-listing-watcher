@@ -14,12 +14,15 @@ disabled site that has history was disabled on purpose.
 Politeness is the crawl's: robots.txt, the shared >=5 s gap, one crawl at a time (crawl lock).
 """
 from django.core.management.base import BaseCommand
+from django.db import transaction
 
 from watcher.fetch.fetcher import SiteClient, build_fetcher
 from watcher.management.commands.add_site import Command as AddSiteCommand
 from watcher.models import Platform, Site, SiteHealth
+from watcher.platforms.registry import platform_for_spec, resolve_adapter, resolve_onboarding_spec
 from watcher.services import crawl_lock, preflight, site_quality
 from watcher.services.ingest import build_adapter
+from watcher.services.site_config import store_site_config
 
 
 class Command(BaseCommand):
@@ -49,12 +52,12 @@ class Command(BaseCommand):
                 self.stdout.write(f"[{i}/{len(sites)}] {site.name} ...")
                 self.stdout.flush()
                 try:
-                    verdict = self._check(site, fetcher, gates)
+                    verdict, spec, origin = self._check(site, fetcher, gates)
                 except KeyboardInterrupt:
                     self.stdout.write(self.style.WARNING(f"\nInterrupted after {i - 1} of {len(sites)} site(s)."))
                     break
                 if verdict is None:
-                    enabled += 0 if dry_run else self._enable(site)
+                    enabled += 0 if dry_run else self._enable(site, spec, origin)
                     self.stdout.write(self.style.SUCCESS(
                         "    -> passes the gates" + (" (dry run: not enabled)" if dry_run else ": enabled")))
                 else:
@@ -64,22 +67,36 @@ class Command(BaseCommand):
         self.stdout.write(f"\n{enabled} site(s) enabled.")
 
     def _check(self, site, fetcher, gates):
-        """None when the site passes every gate, else the reason it does not."""
+        """Return (failure, spec, origin); a passing legacy spec is saved on enable."""
+        spec = origin = None
         try:
-            result = build_adapter(site, SiteClient(fetcher, site)).crawl()
+            client = SiteClient(fetcher, site)
+            config = getattr(site, "config", None)
+            if config is not None:
+                spec, origin = config.spec, config.selector_origin
+            else:
+                spec, origin = resolve_onboarding_spec(site, site.platform)
+            if spec is not None:
+                site.platform = platform_for_spec(site.platform, origin)
+                adapter = resolve_adapter(site, client, spec=spec)
+            else:
+                adapter = build_adapter(site, client)
+            result = adapter.crawl()
         except Exception as exc:
-            return f"crawl failed ({type(exc).__name__}: {exc})"[:200]
+            return f"crawl failed ({type(exc).__name__}: {exc})"[:200], spec, origin
         if result.anomaly:
-            return f"parse anomaly: {result.note}"
+            return f"parse anomaly: {result.note}", spec, origin
         failures = gates._gate_failures(site.platform, result, site.base_url)
-        return "; ".join(failures) if failures else None
+        return ("; ".join(failures) if failures else None), spec, origin
 
     @staticmethod
-    def _enable(site):
+    @transaction.atomic
+    def _enable(site, spec=None, origin=None):
         site.enabled = True
-        site.save(update_fields=["enabled"])
+        site.save(update_fields=["enabled", "platform"])
+        store_site_config(site, spec, origin)
         health, _ = SiteHealth.objects.get_or_create(site=site)
-        if site.platform == Platform.OTHER or hasattr(site, "config"):
+        if site.platform == Platform.OTHER or spec is not None or hasattr(site, "config"):
             health.probation_runs_left = site_quality.PROBATION_RUNS
             health.save(update_fields=["probation_runs_left"])
         return 1

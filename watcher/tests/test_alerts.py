@@ -8,6 +8,7 @@ from watcher.models import (
     Currency,
     Listing,
     ListingStatus,
+    Notification,
     Observation,
     Operation,
     SearchCriteria,
@@ -57,7 +58,7 @@ def test_new_match_alerts_exactly_once(world):
     n = Recording()
     assert run_alerts([], notifier=n) == 1
     assert len(n.sends) == 1 and len(n.sends[0][1]) == 1
-    assert n.sends[0][1][0].kind == "new_match"
+    assert n.sends[0][0] == "Property Watcher: 1 new match"
     # second run: nothing new
     n2 = Recording()
     assert run_alerts([], notifier=n2) == 0
@@ -75,7 +76,7 @@ def test_price_drop_alerts_once(world):
     report.price_changes = [detect_price_change(listing)]
     n = Recording()
     assert run_alerts([report], notifier=n) == 1
-    assert n.sends[0][1][0].kind == "price_drop"
+    assert n.sends[0][0] == "Property Watcher: 1 price drop"
     # idempotent: same drop again -> nothing
     assert run_alerts([report], notifier=Recording()) == 0
 
@@ -87,7 +88,7 @@ def test_reopened_alerts_once(world):
     report.reopened = [listing]
     n = Recording()
     assert run_alerts([report], notifier=n) == 1
-    assert n.sends[0][1][0].kind == "reopened"
+    assert n.sends[0][0] == "Property Watcher: 1 reopened listing"
 
 
 def test_two_distinct_price_drops_alert_twice(world):
@@ -125,7 +126,7 @@ def test_listing_rematch_realerts(world):
     )
     n = Recording()
     assert run_alerts([], notifier=n) == 1
-    assert n.sends[0][1][0].kind == "new_match"
+    assert n.sends[0][0] == "Property Watcher: 1 new match"
 
 
 def test_non_matching_listing_does_not_alert(world):
@@ -160,15 +161,29 @@ def test_email_notifier_uses_smtp(monkeypatch, world):
     assert captured["host"] == settings.WATCHER["SMTP_HOST"]
 
 
-def test_match_alert_links_app_page_and_groups_price(world, monkeypatch):
+def test_a_run_sends_one_notification_with_counts_only_and_a_link_to_matches(world, monkeypatch):
     monkeypatch.setitem(settings.WATCHER, "APP_URL", "http://127.0.0.1:8000")
-    listing = _match(world, "1", price=78500)
+    for i in range(1, 312):
+        _match(world, str(i), price=78500)
     n = Recording()
-    run_alerts([], notifier=n)
-    item = n.sends[0][1][0]
-    assert "USD 78.500" in item.title
-    assert item.url == "https://h/1"
-    assert item.app_url == f"http://127.0.0.1:8000/listing/{listing.pk}/"
+    assert run_alerts([], notifier=n) == 311
+    [(subject, items)] = n.sends                      # exactly one notification, however many matches
+    assert subject == "Property Watcher: 311 new matches"
+    [item] = items                                    # one item: no per-listing lines, prices or addresses
+    assert (item.kind, item.url) == ("summary", "")
+    assert item.app_url == "http://127.0.0.1:8000/"
+    assert "USD" not in item.title and "Giribone" not in item.detail
+    assert Notification.objects.filter(kind="new_match").count() == 311   # all recorded: no repeat next run
+    again = Recording()
+    assert run_alerts([], notifier=again) == 0 and again.sends == []
+
+
+def test_the_summary_counts_every_kind_in_one_line(world):
+    from watcher.services.alerts import _Event, summarize
+    events = ([_Event("new_match", str(i), None) for i in range(3)] + [_Event("price_drop", "a", None)]
+              + [_Event("reopened", "b", None)] + [_Event("duplicate", str(i), None) for i in range(2)])
+    assert summarize(events) == ("3 new matches, 1 price drop, 1 reopened listing, "
+                                 "2 possible duplicates to review")
 
 
 def test_dismissed_listing_does_not_alert_new_match(world):
@@ -186,9 +201,9 @@ def test_duplicate_alert_names_address_and_sites(world):
     DuplicateFlag.objects.create(listing_a=a, listing_b=b, match_reason="same block")
     n = Recording()
     run_alerts([], notifier=n)
-    [item] = [i for i in n.sends[0][1] if i.kind == "duplicate"]
-    assert item.title == "DUPLICATE to review: Giribone 2300 (Hakim ~ Mandia)"
-    assert item.app_url.endswith("/duplicates/")
+    [(subject, [item])] = n.sends
+    assert subject == "Property Watcher: 1 possible duplicate to review"
+    assert item.app_url.endswith("/duplicates/")      # only duplicates: the link goes to that page
 
 
 def test_email_body_includes_source_and_app_links(monkeypatch):

@@ -37,6 +37,13 @@ Read-only means:
 - The crawl's politeness rules still apply: check robots.txt, send the honest
   User-Agent (`WATCHER["USER_AGENT"]`), keep ≥5s between requests, and fetch only
   the handful of pages the task needs. No bulk crawling from a dev session.
+- One owner-approved exception (Issue #93, 2026-10-04): a **read-only JSON search `POST`**,
+  the very query a site's own page sends to its own backend, is allowed for sites whose
+  spec declares `api.read_only: true` (the api mode of `GenericConfigAdapter`). It goes through
+  `SiteClient.post_json`, which enforces robots.txt, the >=5s gap and the honest User-Agent,
+  and only the crawler uses it. Everything else that sends data (forms, logins, writes) stays
+  forbidden, and a dev session never POSTs to a new site on its own initiative: that needs the
+  owner's OK first (one test POST per site, then the spec).
 - Saved pages go to `watcher/tests/fixtures/`, with session tokens (CSRF values,
   cookies) redacted.
 - Writes stay forbidden. Never touch the real `db.sqlite3`, the real Supabase project

@@ -4,6 +4,7 @@ USD is the comparison currency. ARS listings are compared on their converted
 USD value (computed + stored at ingest), and flagged approximate. The v1 45k
 floor is honored via ``price_min`` (kickstart §5).
 """
+import re
 from dataclasses import dataclass, field
 from statistics import median
 
@@ -51,6 +52,36 @@ class Match:
     vs_area_pct: float | None = None  # cost/m² vs the area median (negative = cheaper)
 
 
+def _fold(text):
+    """Case- and accent-insensitive form: "Fondo de Comercio" == "fondo de comercio", "PH" == "ph"."""
+    return _fold_accents(str(text or "")).casefold().strip()
+
+
+def split_type_filter(entries):
+    """["Departamento", "-Local"] -> (["departamento"], ["local"]). A leading "-" excludes; a bare "-" is ignored."""
+    wanted, excluded = [], []
+    for entry in entries or []:
+        text = str(entry).strip()
+        if text.startswith("-"):
+            text = text[1:].strip()
+            if text:
+                excluded.append(_fold(text))
+        elif text:
+            wanted.append(_fold(text))
+    return wanted, excluded
+
+
+def property_type_allowed(entries, property_type):
+    """Search property types (Issue #143). Plain entries are an allow-list matched on the whole type;
+    "-word" entries exclude any type containing that word or phrase as whole words ("-local" drops
+    "Local" and "Local comercial", not "Localidad"). Only exclusions = every type except those."""
+    wanted, excluded = split_type_filter(entries)
+    folded = _fold(property_type)
+    if any(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", folded) for word in excluded):
+        return False
+    return not wanted or folded in wanted
+
+
 def exclusion_reason(criteria, listing, obs):
     """Return the first rule a listing fails, or None if it matches.
 
@@ -62,10 +93,8 @@ def exclusion_reason(criteria, listing, obs):
     if criteria.neighborhoods and listing.neighborhood not in criteria.neighborhoods:
         return "neighborhood"
 
-    if criteria.property_types:
-        wanted = {t.lower() for t in criteria.property_types}
-        if listing.property_type.lower() not in wanted:
-            return "property_type"
+    if criteria.property_types and not property_type_allowed(criteria.property_types, listing.property_type):
+        return "property_type"
 
     # Price (compared in USD). Missing/zero price -> not a match for v1.
     if criteria.price_min is not None or criteria.price_max is not None:

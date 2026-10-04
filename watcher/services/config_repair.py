@@ -13,6 +13,7 @@ of the stored listings) is applied automatically and the site resumes on probati
 any other waits for the user, who applies or dismisses it from the Matches page banner.
 """
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import transaction
@@ -22,8 +23,10 @@ from ..fetch.fetcher import SiteClient
 from ..models import ConfigProposal, ListingStatus, Platform, SiteConfig, SiteHealth
 from ..onboarding.synth import synthesize_site
 from ..platforms.generic import GenericConfigAdapter
+from ..platforms.site_specs import spec_for_host
 from . import site_quality
 from .health_alerts import is_stale
+from .site_config import store_site_config
 
 # A paused site whose repair found nothing is looked at again after this long.
 RETRY_AFTER = timedelta(days=3)
@@ -54,16 +57,30 @@ def needs_repair(site, now=None):
     return health.repair_checked_at is None or health.repair_checked_at < now - RETRY_AFTER
 
 
+def _reviewed_spec(site):
+    """The hand-reviewed spec registered for this site's host (platforms/site_specs), unless the site
+    already runs exactly that one (then it is not a repair)."""
+    spec = spec_for_host(urlsplit(site.base_url or "").hostname)
+    if spec is None:
+        return None
+    config = SiteConfig.objects.filter(site=site).first()
+    return None if config is not None and config.spec == spec else spec
+
+
 def propose_repair(site, fetcher):
     """Look for a working config; returns (ConfigProposal | None, message)."""
     SiteHealth.objects.filter(site=site).update(repair_checked_at=timezone.now())
     client = SiteClient(fetcher, site)
-    resp = client.get(site.base_url)
-    if resp.status_code != 200:
-        return None, f"homepage returned HTTP {resp.status_code}"
-    spec, _score, page_url = synthesize_site(client, site.base_url, resp.text)
-    if spec is None:
-        return None, "no listing cards recognisable on the homepage or its catalog pages"
+    reviewed = _reviewed_spec(site)
+    if reviewed is not None:
+        spec, page_url = reviewed, ""
+    else:
+        resp = client.get(site.base_url)
+        if resp.status_code != 200:
+            return None, f"homepage returned HTTP {resp.status_code}"
+        spec, _score, page_url = synthesize_site(client, site.base_url, resp.text)
+        if spec is None:
+            return None, "no listing cards recognisable on the homepage or its catalog pages"
     result = GenericConfigAdapter(site, client, spec=spec).crawl()
     if result.anomaly or not result.listings:
         return None, f"generated config did not survive a crawl ({result.note or 'no listings'})"
@@ -71,14 +88,16 @@ def propose_repair(site, fetcher):
                 .values_list("publication_id", flat=True))
     found = {pl.publication_id for pl in result.listings}
     again = len(known & found)
-    if known and again < MIN_FOUND_AGAIN * len(known):
+    if known and again < MIN_FOUND_AGAIN * len(known) and reviewed is None:
         return None, (f"generated config finds only {again} of the {len(known)} listings already "
                       "stored (listing IDs would change); not proposed")
     proposal = ConfigProposal.objects.create(
         site=site, spec=spec, listings=len(result.listings),
         with_price=sum(1 for pl in result.listings if pl.native_price is not None),
         known=len(known), found_again=again, complete=result.complete, page_url=page_url or "")
-    # Not stored: what the objective gates said about the crawl behind this proposal.
+    # Not stored: what the objective gates said about the crawl behind this proposal, and whether the
+    # spec is the hand-reviewed one registered for this host (its ids may differ from the stored ones).
+    proposal.reviewed = reviewed is not None
     proposal.quality = site_quality.assess(
         [pl for pl in result.listings if pl.has_core_fields()], site.base_url)
     return proposal, (f"replacement config proposed: {proposal.listings} listings, "
@@ -91,6 +110,8 @@ def safe_to_auto_apply(proposal):
     quality = getattr(proposal, "quality", None)
     if quality is None or not quality.ok or not proposal.complete:
         return False
+    if getattr(proposal, "reviewed", False):
+        return True   # a person reviewed this spec for this host (e.g. the site changed platform: new ids)
     return proposal.known == 0 or proposal.found_again >= AUTO_APPLY_FOUND_AGAIN * proposal.known
 
 
@@ -101,12 +122,9 @@ def apply_proposal(proposal):
         cfg = SiteConfig.objects.filter(site=site).first() or SiteConfig(site=site)
         previous = f"{site.platform} adapter" if site.platform in _CODE_ADAPTERS and not cfg.pk \
             else f"{cfg.selector_origin} config"
-        cfg.spec = proposal.spec
-        cfg.source_type = SiteConfig.SourceType.SELECTORS
-        cfg.selector_origin = SiteConfig.Origin.INDUCED
-        cfg.notes = (cfg.notes + "\n" if cfg.notes else "") + \
+        notes = (cfg.notes + "\n" if cfg.notes else "") + \
             f"{now:%Y-%m-%d}: replaced the {previous} after a parse anomaly (generated config)."
-        cfg.save()
+        store_site_config(site, proposal.spec, SiteConfig.Origin.INDUCED, notes=notes)
         if site.platform in _CODE_ADAPTERS:
             site.platform = Platform.OTHER   # build_adapter now uses the SiteConfig
             site.save(update_fields=["platform"])

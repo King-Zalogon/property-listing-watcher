@@ -94,7 +94,20 @@ the area; **▲** = pricier. It appears only when at least 5 comparable listings
 exist; hover it for the median and sample size. Sort by **Cheapest vs area** to
 bring the best relative deals to the top.
 
-**Control panel & theme:** the sidebar has **Matches · Criteria · Duplicates ·
+**All listings:** Matches only shows listings that satisfy one of your searches. **All listings**
+(sidebar; `#/all` on the web) shows every active listing, matching or not, with its neighborhood,
+price, cost/m², site and a *Matches* column. Filter by neighborhood, site or *Matches a search*.
+Some sites publish no neighborhood (Antar, Bercovich, Daniel Cohen): those can never match a
+neighborhood filter, so choose **(no neighborhood)** in the Neighborhood filter to review them
+by hand.
+
+**Trying the integration version:** `run_integration.cmd` (kept out of git, so it survives branch switches;
+if it is missing, ask for it again) unpacks `origin/integration` into `.integration/app` and runs it on
+http://127.0.0.1:8000/ with its own database copy `db.integration.sqlite3` (made from your real one on first run;
+`run_integration.cmd fresh` re-copies it, `run_integration.cmd real` uses the real database and applies migrations to it).
+Stop the normal launcher first (same port).
+
+**Control panel & theme:** the sidebar has **Matches · All listings · Criteria · Duplicates ·
 Sites · Runs · Candidates · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
 default; your choice is remembered). Every page, including Matches, asks you to
 log in (the superuser from setup) the first time. The UI is responsive (narrow
@@ -143,6 +156,11 @@ starts on **probation**: its first 3 runs are re-checked before anything is save
 failure pauses it and you get the usual health alert), and alerts for its matches are
 held until probation ends. A site that fails stays out and the reasons are printed.
 Sites saved disabled by an older version: `python manage.py activate_sites`.
+
+When onboarding uses a platform preset, a reviewed per-site seed, or a
+synthesized config, the selected spec and its origin are saved with the Site
+in the local database. Later crawls use that saved `SiteConfig`; the
+hand-authored per-host entries are onboarding seeds, not the runtime config.
 
 **Manual steps** (if you want to look first):
 
@@ -231,7 +249,7 @@ changed (e.g. "Price max: 80000 → 90000"). Fields, in plain language:
 | **Price currency** | Comparison currency (USD). ARS listings are auto-converted. |
 | **Price min / max** | USD bounds. The 45 000 floor also drops `$1`/placeholder listings. Leave max blank for "no upper limit". |
 | **m2 min / max** | Floor-area bounds in m². |
-| **Property types** | Empty = any; otherwise a list like `["Departamento","PH"]`. |
+| **Property types** | Empty = any; otherwise a list like `Departamento, PH`. A minus in front **excludes** a word: `-Local, -Fondo de comercio` keeps every type except those (whole words, any case or accent: `-local` also drops "Local comercial", not "Localidad"). You can mix both: `Departamento, -Local`. |
 | **Rooms min / max** | Optional room-count bounds. |
 
 Changes take effect on the next page load / next `run_watch` — no restart needed.
@@ -273,6 +291,10 @@ something actionable happens — never for "nothing changed":
 - a **reserved → active** reopening (an opportunity coming back),
 - a pending **duplicate** to review.
 
+A run sends **one** notification, however much it found, and it only gives the counts
+(e.g. "311 new matches, 2 price drops") with a button to open the app: the listings
+are on the Matches page, not in the pop-up.
+
 Each event alerts **once** (a second, different price drop alerts again; the same
 one doesn't). Normal quiet operation = nothing matched, which is expected when
 stock sits above your band.
@@ -302,31 +324,23 @@ python manage.py heartbeat        # honors PW_HEARTBEAT; add --force to send reg
 
 ## 8. Automatic scraping (Windows Task Scheduler)
 
-> **If you run this on more than one machine (desktop + laptop): only ONE
-> machine should have this Task Scheduler job active at a time.** Each
-> machine has its own independent `db.sqlite3` (git-ignored, never synced) —
-> they are separate databases, not a shared one. If both machines' schedulers
-> are enabled simultaneously, `run_watch` fires from both at overlapping
-> times: it hits the same sites redundantly (wasting rate-limit budget for no
-> benefit, since SQLite doesn't support concurrent writers from different
-> machines safely even if the DB file were ever shared — which it should not
-> be). Pick one machine as "the scheduled one"; the other is for development,
-> or for a manually-triggered **Run now** (Sites page, section 3a) — that's
-> safe from either machine since it's an on-demand, human-initiated action,
-> not a standing schedule. Making matches visible across both machines (e.g. a
-> shared DB backend) is a future architecture question, not something this
-> project does today.
+> Shared-state cycles restore and save one private checkpoint in Supabase, so
+> the laptop and GitHub Actions do not use divergent crawler databases. A
+> renewable lease prevents overlapping cycles. Choose one routine schedule
+> (laptop Task Scheduler or GitHub Actions) to avoid redundant crawls; the
+> other runner can still be used on demand. Initialize the checkpoint and set
+> up the hosted environment as described in `docs/SETUP_CLOUD.md`.
 
-So scrapes run on their own a few times a day:
+So scrapes can run on the laptop schedule or the hosted GitHub Actions schedule:
 
 1. Open **Task Scheduler → Create Task**.
 2. **General**: name it "Property Watcher".
 3. **Triggers**: Daily, repeat every 8 hours (gentle; there's no urgency).
 4. **Actions**: Start a program → point it at **`scheduled_run.bat`** in the
    project folder (it activates the env and logs to `run_watch.log`). It runs
-   `manage.py cycle`: pull web-viewer triage, process "Add a site" requests,
-   crawl, push results to the web viewer (cloud steps are skipped until you
-   set it up, see `docs/SETUP_CLOUD.md`).
+   `manage.py cycle --shared-state`: restore the private checkpoint, pull
+   web-viewer triage, process "Add a site" requests, crawl, push results, and
+   save the new checkpoint. Seed the checkpoint first; see `docs/SETUP_CLOUD.md`.
 5. **Conditions**: start only if a network connection is available.
 6. Click **Run** once to test, then check `run_watch.log`.
 
@@ -353,7 +367,7 @@ you made on the web, checks requested sites, crawls and publishes the results.
 project folder, run:
 
 ```powershell
-python manage.py cycle --no-crawl --request-limit 20
+python manage.py cycle --shared-state --no-crawl --request-limit 20 --trigger manual
 ```
 
 This pulls viewer decisions, checks up to 20 pending site requests in sequence,
@@ -362,7 +376,8 @@ request still goes through the normal URL safety and robots.txt checks, uses
 one Fetcher for the batch, respects the minimum request delay, and passes the
 existing quality checks. The limit defaults to 5 and cannot exceed 20; repeat
 the command to process the next batch. Cloud credentials must be configured on
-this laptop for the request queue to be available.
+this laptop for the request queue to be available. With shared state enabled,
+keep `--shared-state` on every cycle so local and hosted runs use the same DB.
 
 **Only one crawl at a time.** Every crawl (scheduled `cycle`, **Run now**,
 **Check for new agencies**, **Approve**, or `run_watch` in a terminal) takes a
@@ -392,7 +407,10 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
 
 - **A site shows `paused=True`** — its layout probably changed and the scraper
   couldn't parse it (breakage detection paused it so it won't record garbage).
-  The matches page also shows a red banner. The next run tries to generate a
+  The matches page also shows a red banner. Often it was a one-off bad response:
+  every run retries a paused site on its own once 6 h have passed (on probation, so
+  nothing is written unless it passes the quality checks), and it resumes by itself
+  if the site parses again. The next run also tries to generate a
   replacement scraper config from the live site; if it finds most of the
   listings you already have, the banner shows what it found with **Apply and
   resume** / **Dismiss** (nothing changes until you choose). Otherwise check the

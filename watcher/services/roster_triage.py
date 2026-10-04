@@ -29,9 +29,9 @@ from dataclasses import dataclass, field
 from django.utils import timezone
 
 from ..fetch.fetcher import RobotsDisallowed, build_fetcher
-from ..models import Platform, RosterCandidate, Site
+from ..models import Platform, RosterCandidate, Site, SiteConfig
 from ..platforms.detector import detect_platform
-from ..platforms.presets import preset_for
+from ..platforms.registry import platform_for_spec, resolve_onboarding_spec
 from .agency_list import db_site_urls, fetch_public_list, normalize_url
 
 # Neighbourhoods any current/likely SearchCriteria targets (Prompt #23 rule).
@@ -111,7 +111,8 @@ class TriageOutcome:
     listing_count: object = None
     complete: object = None
     sample_neighborhoods: list = field(default_factory=list)
-    spec: object = None               # preset spec (for persistence on approve)
+    spec: object = None               # selected spec (for persistence on approve)
+    spec_origin: object = None
     site_config_override: object = None
 
 
@@ -135,9 +136,10 @@ def triage_url(url, fetcher, cmd=None):
         return out("rejected", reason=f"HTTP {resp.status_code} — site blocks automated access")
 
     html = resp.text or ""
-    platform = detect_platform(html)
+    detected_platform = detect_platform(html)
+    spec, spec_origin = resolve_onboarding_spec(site, detected_platform)
+    platform = platform_for_spec(detected_platform, spec_origin)
     site.platform = platform
-    spec = preset_for(platform)
     adapter, override = cmd._build_adapter(site, client, platform, spec, html)
 
     if adapter is None and platform not in (Platform.PIXEL, Platform.XINTEL):
@@ -176,12 +178,14 @@ def triage_url(url, fetcher, cmd=None):
     failures = cmd._gate_failures(platform, result, site.base_url)
     if failures:
         return out("needs_review", platform=platform, listing_count=enum, complete=result.complete,
-                   sample_neighborhoods=nbs, spec=spec, site_config_override=override,
+                   sample_neighborhoods=nbs, spec=spec, spec_origin=spec_origin,
+                   site_config_override=override,
                    reason="supported + enumerates but an auto-approve gate failed: " + "; ".join(failures))
 
     targets = sorted({nb for nb in nbs if any(t in _fold(nb) for t in TARGET_NB)})
     return out("approved", platform=platform, listing_count=enum, complete=result.complete,
-               sample_neighborhoods=nbs, spec=spec, site_config_override=override,
+               sample_neighborhoods=nbs, spec=spec, spec_origin=spec_origin,
+               site_config_override=override,
                reason=f"{enum} listings, complete; target neighbourhoods in sample: {targets or 'none (gates-only)'}")
 
 
@@ -210,10 +214,10 @@ def _try_synthesize(site, client, html, out, cmd=None):
     failures = (cmd or _make_cmd())._gate_failures(site.platform, result, site.base_url)
     if failures:
         return out("needs_review", platform=site.platform, listing_count=n, complete=result.complete,
-                   sample_neighborhoods=nbs, spec=spec,
+                   sample_neighborhoods=nbs, spec=spec, spec_origin=SiteConfig.Origin.INDUCED,
                    reason=f"{summary}; not enabled, quality gates failed: " + "; ".join(failures))
     return out("approved", platform=site.platform, listing_count=n, complete=result.complete,
-               sample_neighborhoods=nbs, spec=spec,
+               sample_neighborhoods=nbs, spec=spec, spec_origin=SiteConfig.Origin.INDUCED,
                reason=f"{summary}; passed the quality gates, enabled on probation")
 
 
@@ -236,7 +240,7 @@ def _persist_candidate(o):
 def _onboard(o, cmd):
     """Persist an approved candidate as an enabled Site (reuses add_site._persist)."""
     site = Site(name=o.name, base_url=o.base_url, platform=o.platform)
-    cmd._persist(site, o.spec, o.site_config_override, enabled=True)
+    cmd._persist(site, o.spec, o.site_config_override, enabled=True, origin=o.spec_origin)
     return site
 
 
