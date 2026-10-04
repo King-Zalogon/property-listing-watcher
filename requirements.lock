@@ -38,7 +38,7 @@ pytest-django==4.14.0
     # via -r requirements.txt
 pyyaml==6.0.3
     # via -r requirements.txt
-selectolax==0.4.12
+selectolax==1.0.0
     # via -r requirements.txt
 sqlparse==0.6.0
     # via django

@@ -11,7 +11,7 @@ agency (captured as ``source_agency`` where shown; defaults to the site owner).
 import re
 from urllib.parse import urljoin
 
-from selectolax.parser import HTMLParser
+from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from ..models import Platform
 from ..normalize import (
