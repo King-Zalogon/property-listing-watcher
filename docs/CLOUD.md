@@ -1,24 +1,37 @@
 # Cloud viewer architecture
 
 ```
- laptop (Windows, Task Scheduler 1-2x/day or on demand)        cloud
- ┌───────────────────────────────────────────────┐   push   ┌──────────────────────┐   read   ┌──────────────┐
- │ Django: crawl, onboard new sites, match, dedup │ ───────▶ │ Supabase Postgres    │ ◀─────── │ web viewer   │
- │ local UI at 127.0.0.1:8000                     │ ◀─────── │ (RLS: viewers only)  │ ───────▶ │ (Vercel)     │
- └───────────────────────────────────────────────┘  pull:   └──────────────────────┘  triage, └──────────────┘
-                                                    triage,                            site requests
-                                                    site requests
+ laptop (Windows)                     cloud
+ ┌─────────────────────────────┐      ┌──────────────────────────────────┐    ┌──────────────┐
+ │ SQLite + shared-state cycle │ ◀──▶ │ Supabase Postgres                │ ◀── │ web viewer   │
+ │ local UI / Task Scheduler   │      │ viewer copy + private DB state   │    │ (Vercel)     │
+ └─────────────────────────────┘      └──────────────────────────────────┘    └──────────────┘
+                                                    ▲
+                                                    │ restore / cycle / checkpoint
+                                      ┌────────────────────────────┐
+                                      │ GitHub Actions (opt-in)    │
+                                      │ scheduled or manual        │
+                                      └────────────────────────────┘
 ```
 
-- **The laptop is the source of truth** for everything it crawls. It pushes a
-  read copy (sites, listings with match data, price change points, runs) with
-  the Supabase **service_role** key, which never leaves the laptop's `.env`.
+- **Shared-state cycles** use the latest compressed SQLite checkpoint as the
+  canonical crawler state. The laptop or hosted runner restores it, runs the
+  existing cycle, then publishes a new version. A shared Supabase lease
+  serializes the two machines; a run cannot start from an empty database.
+- The viewer-facing copy (sites, listings with match data, price change points,
+  runs) remains separate from the private full-state checkpoint. The latter is
+  stored as versioned chunks in `crawler_state_*` tables, protected by
+  service-role-only grants and RLS. The current and previous checkpoint are
+  retained; SQLite data is not placed in a GitHub artifact, repository branch,
+  or client bundle.
+- The Supabase **service_role** key stays in the laptop's `.env` and the
+  GitHub Actions `hosted-cycle` environment. It is never added to Vercel.
 - **The web viewer** signs in with Supabase Auth and can only read, plus write
   its own triage (seen / dismissed / note), edit the search criteria (filters)
   and request a new site to watch. Its
   Add a site page can also import new URLs from the public
   `King-Zalogon/crumpled_paper_thrower` `agencies.txt` list into the pending
-  request queue. Importing queues candidates only; the laptop's next cycle
+  request queue. Importing queues candidates only; the next shared-state cycle
   performs the existing polite dry-run and quality checks.
 - **Row-level security** gates every table on the app's access check. When
   installed alongside Zalonline, the viewer uses `can_access_application` and
@@ -56,11 +69,17 @@ the portal's authenticated table grants after the legacy standalone migration
 and enables central app grants when the portal schema exists. Sync:
 `watcher/cloud/` (`python manage.py cloud_sync`).
 
+The hosted runner is opt-in. Seed its initial checkpoint from the existing
+laptop database with `python manage.py cloud_state seed`; local scheduled runs
+must then use `cycle --shared-state` too. The checkpoint tables are inaccessible
+to authenticated viewers and are not part of the web sync API.
+
 ## Web viewer (`web/`)
 
 A static, dependency-free single page (HTML + ES modules, no build step, no
 CDN) that talks to Supabase's `/auth/v1` and `/rest/v1` APIs with `fetch`:
-sign in, Matches (open/dismissed, search, sort, hide seen), a listing page
+sign in, Matches (open/dismissed, search, sort, hide seen), All listings (every active
+listing, with a neighborhood / site / matches filter, including "no neighborhood"), a listing page
 with the price-history chart and notes, Searches (the filters), Sites & runs, and
 "Add a site".
 Deployed on Vercel (`vercel.json`): the build step `web/build-config.mjs`

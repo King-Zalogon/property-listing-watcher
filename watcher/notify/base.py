@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 @dataclass
 class AlertItem:
-    kind: str     # new_match | price_drop | reopened | duplicate
+    kind: str     # summary (one per run) | new_match | price_drop | reopened | duplicate
     title: str    # one-line headline
     detail: str   # block / m2 / site / agency
     url: str      # source link (attribution preserved)

@@ -122,9 +122,21 @@ export async function rest(path, { method = "GET", body, prefer } = {}) {
 
 const LISTING_COLS = "*,site:sites(name,base_url),triage(seen,dismissed_at,note,updated_at)";
 const SITE_REQUEST_PAGE_SIZE = 1000;
+const LISTING_PAGE_SIZE = 1000;
 
 export const api = {
   matches: () => rest(`/listings?select=${LISTING_COLS}&is_match=is.true&status=in.(active,reserved)`),
+  // Every active/reserved listing (Issue #137), paged because PostgREST caps a response.
+  allListings: async () => {
+    const out = [];
+    for (let offset = 0; ; offset += LISTING_PAGE_SIZE) {
+      const rows = await rest(`/listings?select=*,site:sites(name,base_url)&status=in.(active,reserved)`
+        + `&order=id.asc&offset=${offset}&limit=${LISTING_PAGE_SIZE}`);
+      if (!Array.isArray(rows)) throw new ApiError("Could not read the listings", 500);
+      out.push(...rows);
+      if (rows.length < LISTING_PAGE_SIZE) return out;
+    }
+  },
   listing: async (id) => {
     const rows = await rest(`/listings?select=${LISTING_COLS}&id=eq.${encodeURIComponent(id)}`);
     return rows[0] || null;

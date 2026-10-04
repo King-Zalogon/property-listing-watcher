@@ -515,6 +515,62 @@ _LOPEZ_MAGNOLIO["notes"] = (
     "the query). Comma-thousands prices; USD1 = consultar. Mixes Argentina and Brazil listings."
 )
 
+# Agencies on the Argenprop/Adinco site template (Issue #93: antar, bercovich, danielcohen). Their catalog
+# pages are empty shells: the browser asks the site's own backend for the listings with a JSON search,
+#   POST /api/properties {"realEstateId": N, "options": {"page": 1, "conditions": {...}, "order": {...}}}
+# and gets a Laravel page back ({"data": [...], "meta": {"last_page", "total", ...}}). That POST changes
+# nothing on the site (it is the search the page itself sends), so the owner authorised it for these
+# sites (2026-10-04); the spec must say read_only, the endpoint must be allowed by robots.txt, and every
+# politeness rule of a normal crawl applies. The agencies only differ by realEstateId. A listing's own
+# page is /<realEstate.slug>-<code>; neighborhood is not in the data (address is street + number).
+def _adinco(real_estate_id, agency):
+    return {
+        "source_type": "structured",
+        "enumeration": {"mode": "api", "operation": "sale"},
+        "api": {
+            "method": "POST", "url": "/api/properties", "read_only": True,
+            "body": {
+                "realEstateId": real_estate_id,
+                "options": {
+                    "page": 1,
+                    "conditions": {"statusId": "1", "typeId": ",".join(str(n) for n in range(1, 16)),
+                                   "operationId": 1},
+                    "order": {"order": "created-desc"},
+                },
+            },
+            "page_path": "options.page", "items_path": "data",
+            "last_page_path": "meta.last_page", "total_path": "meta.total",
+        },
+        "fields": {
+            "publication_id": {"source": "json", "key": "id"},
+            "canonical_url": {
+                "source": "json_template", "template": "/{realEstate.slug}-{code}", "absolute_url": True,
+            },
+            "property_type": {
+                "source": "json", "key": "type", "regex": r"^(?:Tipo\s+)?(.+)$", "transform": "strip",
+            },
+            "address_block": {
+                "source": "json_template", "template": "{address.street} {address.number}", "transform": "strip",
+            },
+            "neighborhood": {"source": "json", "key": "address.neighborhood", "transform": "neighborhood"},
+            "price": {"source": "json", "key": "price", "transform": "price_amount"},
+            "currency": {"source": "json", "key": "currencyId", "transform": "currency_word"},
+            "surface_m2": {"source": "json", "key": "coveredArea", "transform": "m2"},
+            "surface_kind": {"source": "const", "value": "covered"},
+            "rooms": {"source": "json", "key": "rooms", "transform": "positive_int"},
+        },
+        "notes": (
+            f"{agency}: Argenprop/Adinco template. Listings come from a read-only JSON search "
+            "(POST /api/properties, 10 per page, meta.total checked for completeness). "
+            "No neighborhood in the data, only street + number."
+        ),
+    }
+
+
+_ANTAR = _adinco(12435, "Antar")
+_BERCOVICH = _adinco(7916, "Bercovich")
+_DANIEL_COHEN = _adinco(7442, "Daniel Cohen")
+
 SITE_SPECS = {
     "guimatpropiedades.com.ar": _GUIMAT,
     "vegavende.com": _VEGA_VENDE,
@@ -530,6 +586,9 @@ SITE_SPECS = {
     "inmobiliariavillanueva.com": _VILLANUEVA,
     "ashardjian.com.ar": _ASHARDJIAN,
     "lopezmagnolio.com": _LOPEZ_MAGNOLIO,
+    "antarpropiedades.com.ar": _ANTAR,
+    "bercovichprop.com.ar": _BERCOVICH,
+    "danielcohenprop.com.ar": _DANIEL_COHEN,
 }
 
 

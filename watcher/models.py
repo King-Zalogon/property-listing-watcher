@@ -281,7 +281,7 @@ class SearchCriteria(models.Model):
     )
     m2_min = models.DecimalField(max_digits=9, decimal_places=2, null=True, blank=True)
     m2_max = models.DecimalField(max_digits=9, decimal_places=2, null=True, blank=True)
-    property_types = models.JSONField(default=list, blank=True)  # empty = any
+    property_types = models.JSONField(default=list, blank=True)  # empty = any; "-word" excludes (Issue #143)
     rooms_min = models.PositiveIntegerField(null=True, blank=True)
     rooms_max = models.PositiveIntegerField(null=True, blank=True)
 

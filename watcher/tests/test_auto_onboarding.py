@@ -164,7 +164,7 @@ def test_alerts_for_a_probation_site_are_held_then_released(db):
     health.save()
     released = _Recording()
     assert run_alerts([], notifier=released) == 1                      # probation over: the match alerts once
-    assert released.sends[0][0].kind == "new_match"
+    assert [i.title for i in released.sends[0]] == ["1 new match"]
 
 
 # --- activate_sites ---------------------------------------------------------------------------------
@@ -194,9 +194,10 @@ def _activate(monkeypatch, routes, **opts):
     return out.getvalue()
 
 
-def _pending(host="guimatpropiedades.com.ar"):
-    site = Site.objects.create(name="Guimat", base_url=f"https://{host}", platform=Platform.OTHER, enabled=False)
-    SiteConfig.objects.create(site=site, spec=spec_for_host(host), selector_origin=SiteConfig.Origin.MANUAL)
+def _pending(host="guimatpropiedades.com.ar", *, with_config=True, platform=Platform.OTHER):
+    site = Site.objects.create(name="Guimat", base_url=f"https://{host}", platform=platform, enabled=False)
+    if with_config:
+        SiteConfig.objects.create(site=site, spec=spec_for_host(host), selector_origin=SiteConfig.Origin.MANUAL)
     SiteHealth.objects.create(site=site)
     return site
 
@@ -214,6 +215,34 @@ def test_activate_sites_enables_a_passing_site_on_probation(monkeypatch):
     site.refresh_from_db()
     assert site.enabled and site.health.probation_runs_left == 3
     assert "enabled" in out and "1 site(s) enabled" in out
+
+
+@pytest.mark.django_db
+def test_activate_sites_persists_a_seed_spec_for_a_legacy_site(monkeypatch):
+    site = _pending(with_config=False, platform=Platform.TOKKO)
+    monkeypatch.setattr("watcher.services.site_quality.MIN_LISTINGS", 2)
+    routes = dict(GUIMAT, **{"https://guimatpropiedades.com.ar/venta?flo%5B%5D=24753": fixture("guimat_venta.html")})
+
+    _activate(monkeypatch, routes)
+
+    site.refresh_from_db()
+    config = SiteConfig.objects.get(site=site)
+    assert site.enabled and site.platform == Platform.OTHER
+    assert config.selector_origin == SiteConfig.Origin.MANUAL
+    assert config.spec == spec_for_host("guimatpropiedades.com.ar")
+
+
+@pytest.mark.django_db
+def test_activate_sites_dry_run_does_not_persist_a_resolved_seed(monkeypatch):
+    site = _pending(with_config=False, platform=Platform.TOKKO)
+    monkeypatch.setattr("watcher.services.site_quality.MIN_LISTINGS", 2)
+    routes = dict(GUIMAT, **{"https://guimatpropiedades.com.ar/venta?flo%5B%5D=24753": fixture("guimat_venta.html")})
+
+    _activate(monkeypatch, routes, dry_run=True)
+
+    site.refresh_from_db()
+    assert not site.enabled and site.platform == Platform.TOKKO
+    assert not SiteConfig.objects.filter(site=site).exists()
 
 
 @pytest.mark.django_db
