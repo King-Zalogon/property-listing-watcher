@@ -37,6 +37,16 @@ export function currentEmail() {
   return memorySession && memorySession.email;
 }
 
+// The signed-in person's id (the access token's `sub`), to recognise their own rows. null when unknown.
+export function currentUserId() {
+  try {
+    const part = memorySession.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(part)).sub || null;
+  } catch {
+    return null;
+  }
+}
+
 async function authRequest(path, body) {
   const resp = await fetch(`${CONFIG.supabaseUrl}/auth/v1${path}`, {
     method: "POST",

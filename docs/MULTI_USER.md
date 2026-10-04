@@ -74,6 +74,15 @@ the migration must be safe when that user does not exist yet). Per-user rows ref
 | Secret exposure | `service_role` only on the laptop and in the GitHub `hosted-cycle` environment; secret scanning + push protection; `SECRET_KEY` from the environment |
 | Privilege escalation to admin | `is_admin()` from the portal grants, enforced in RLS; admin actions logged |
 
+## Accepted risks
+
+- **DNS rebinding in the crawler guard** (`fetch/netguard.py`): the host is resolved when the URL (and each
+  redirect hop) is checked and again when the HTTP client connects. A hostile DNS server could answer
+  differently the second time. Pinning the connection to the checked address would close the window; it is
+  a larger change and the crawler holds no secrets reachable from a LAN device, so it is accepted for now.
+- **The owner is exempt from submission limits** (`is_pw_owner()`): the agencies.txt import queues hundreds
+  of URLs. #162 replaces this with a real admin role.
+
 ## Security checklist (Issue #167, blocks the first invitation)
 
 - [ ] CI guard for RLS plus the two-user isolation tests; Supabase Security Advisor run once

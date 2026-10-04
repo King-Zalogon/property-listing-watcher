@@ -53,6 +53,13 @@
   from the local searches and everyone else's from their cloud searches (one `merge_matches` per person,
   ~0.3 s for 21 people x 2 000 listings) and writes only the difference. `listings.is_match` / `searches`
   are still pushed (the owner's) until a later migration drops them.
+- **Site submissions** (Issue #161): the crawler never fetches the local network. `fetch/netguard.py` refuses
+  non-http(s) URLs, logins in the URL, ports other than 80/443, local/internal names and any address that
+  is not public (loopback, private, link-local incl. 169.254.169.254, CGNAT, multicast, IPv4-mapped IPv6),
+  and the Fetcher from `build_fetcher()` re-checks every redirect hop. In the database a member may have 5
+  open requests and 20 per day, the same site cannot be open twice (normalised URL), a member withdraws only
+  her own pending requests, and `site_requests` URLs must be plain web addresses. The owner (and the
+  laptop's service_role) is exempt from the limits.
 - **Search cap** (Issue #158): at most 10 live searches per person, enforced by a trigger (the laptop's
   service_role is exempt). Other people's searches live only in the cloud; the sync reads them with
   `other_users_searches` (tolerant parser, skip-with-warning on bad rows, soft-deleted rows purged) for

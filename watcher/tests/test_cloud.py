@@ -1110,3 +1110,80 @@ def test_the_matches_follow_the_searches_after_every_sync(sb, cloud, match_world
     assert sb.psql("select count(*) from user_matches") == "1"        # only the owner's row is left
     assert sync(cloud).pushed["user_matches"] == 0                    # nothing changed: nothing written
 
+
+
+# -- site submissions: limits, dedupe, own withdrawals, plain URLs (Issue #161) -------------------------
+
+def _viewers(sb):
+    sb.psql(f"insert into viewers values ('{VIEWER}'), ('{ANA}') on conflict do nothing;")
+
+
+def _ask(client, url, **extra):
+    return client.post("/site_requests", json={"url": url, **extra})
+
+
+def test_a_member_has_at_most_five_open_requests_and_the_owner_is_exempt(sb):
+    _viewers(sb)
+    with _as(sb, ANA) as a:
+        for i in range(5):
+            assert _ask(a, f"https://agency{i}.example.com/").status_code == 201
+        over = _ask(a, "https://agency5.example.com/")
+        assert over.status_code in (400, 409) and "too many open site requests" in over.text
+    with _as(sb, VIEWER) as v:                                    # the owner: the agencies.txt import queues hundreds
+        for i in range(8):
+            assert _ask(v, f"https://owner{i}.example.com/").status_code == 201
+
+
+def test_a_member_has_at_most_twenty_requests_a_day(sb):
+    _viewers(sb)
+    sb.psql("insert into site_requests (url, status, requested_by) "
+            f"select 'https://done' || g || '.example.com/', 'onboarded', '{cloudstack.user_id_for(ANA)}' "
+            "from generate_series(1, 20) g;")
+    with _as(sb, ANA) as a:
+        over = _ask(a, "https://one-more.example.com/")
+        assert over.status_code in (400, 409) and "daily limit" in over.text
+    with _as(sb, VIEWER) as v:
+        assert _ask(v, "https://one-more.example.com/").status_code == 201
+
+
+def test_the_same_site_cannot_be_open_twice_however_it_is_written(sb):
+    _viewers(sb)
+    with _as(sb, ANA) as a, _as(sb, VIEWER) as v:
+        assert _ask(a, "https://Agency.example.com/").status_code == 201
+        again = _ask(v, "http://www.agency.example.com")
+        assert again.status_code == 409
+        assert "site_requests_one_open_per_url" in again.text
+        sb.psql("update site_requests set status = 'onboarded'")        # the laptop is done with it
+        assert _ask(v, "http://www.agency.example.com").status_code == 201
+
+
+def test_a_member_withdraws_only_her_own_pending_requests_and_the_owner_any(sb):
+    _viewers(sb)
+    with _as(sb, ANA) as a, _as(sb, VIEWER) as v:
+        _ask(v, "https://owners.example.com/")
+        _ask(a, "https://anas.example.com/")
+        a.delete("/site_requests", params={"url": "eq.https://owners.example.com/"})
+        assert sb.psql("select count(*) from site_requests where url = 'https://owners.example.com/'") == "1"
+        a.delete("/site_requests", params={"url": "eq.https://anas.example.com/"})
+        assert sb.psql("select count(*) from site_requests where url = 'https://anas.example.com/'") == "0"
+        _ask(a, "https://anas2.example.com/")
+        v.delete("/site_requests", params={"url": "eq.https://anas2.example.com/"})
+        assert sb.psql("select count(*) from site_requests where url = 'https://anas2.example.com/'") == "0"
+
+
+@pytest.mark.parametrize("url", [
+    "https://agency.example.com:8080/", "http://agency.example.com:22/x", "https://user:pw@agency.example.com/",
+    "https://user@agency.example.com/", "ftp://agency.example.com/",
+])
+def test_only_plain_web_addresses_are_accepted(sb, url):
+    _viewers(sb)
+    with _as(sb, VIEWER) as v:
+        refused = _ask(v, url)
+        assert refused.status_code == 400, refused.text
+
+
+def test_default_ports_and_paths_are_fine(sb):
+    _viewers(sb)
+    with _as(sb, VIEWER) as v:
+        for url in ("https://agency.example.com:443/venta", "http://agency.example.com:80", "https://a.example.com/?q=1"):
+            assert _ask(v, url).status_code == 201, url
