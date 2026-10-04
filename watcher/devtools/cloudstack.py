@@ -252,6 +252,14 @@ class LocalSupabase:
         return sign_jwt({"role": "authenticated", "email": email, "sub": _uuid_for(email),
                          "aud": "authenticated"})
 
+    def rest(self, email=None):
+        """An httpx client for PostgREST, signed in as ``email`` (a web viewer), or as ``service_role``
+        (the laptop) when ``email`` is None. Close it, or use it as a context manager."""
+        import httpx
+        token = self.session_for(email) if email else self.service_key
+        return httpx.Client(base_url=f"{self.url}/rest/v1",
+                            headers={"apikey": self.anon_key, "Authorization": f"Bearer {token}"})
+
     def config_js(self):
         return ("window.PW_CONFIG = " + json.dumps({"supabaseUrl": self.url, "anonKey": self.anon_key})
                 + ";\n")
@@ -260,6 +268,11 @@ class LocalSupabase:
 def _uuid_for(email):
     h = hashlib.md5(email.lower().encode()).hexdigest()
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
+
+
+def user_id_for(email):
+    """The ``auth.uid()`` the emulator gives ``email`` (what per-user rows are keyed on)."""
+    return _uuid_for(email)
 
 
 class _GatewayHandler(BaseHTTPRequestHandler):
@@ -413,6 +426,10 @@ def _email_from_bearer(header):
 
 
 DEMO_VIEWER = ("demo@example.com", "demo-pass")
+# A second person with access (a viewer too), and someone who can sign in but has no access: the
+# multi-user tests need both to prove that people only see their own data.
+DEMO_MEMBER = ("ana@example.com", "ana-pass")
+DEMO_STRANGER = ("stranger@example.com", "pw")
 
 
 class DemoCloud:
@@ -425,7 +442,7 @@ class DemoCloud:
 
     def __init__(self, empty=False, port=None):
         self.empty = empty
-        self.stack = LocalSupabase(users=dict([DEMO_VIEWER]), port=port)
+        self.stack = LocalSupabase(users=dict([DEMO_VIEWER, DEMO_MEMBER, DEMO_STRANGER]), port=port)
         self._tmp = None
 
     def __enter__(self):
@@ -435,7 +452,7 @@ class DemoCloud:
             self._tmp = tempfile.mkdtemp(prefix="pw-webdemo-")
             env = {**os.environ, "PW_DB_PATH": str(Path(self._tmp) / "demo.sqlite3"),
                    "PW_SUPABASE_URL": sb.url, "PW_SUPABASE_SERVICE_KEY": sb.service_key,
-                   "PW_VIEWER_EMAILS": DEMO_VIEWER[0], "PW_NOTIFIER": "none"}
+                   "PW_VIEWER_EMAILS": f"{DEMO_VIEWER[0]},{DEMO_MEMBER[0]}", "PW_NOTIFIER": "none"}
             manage = [sys.executable, str(REPO / "manage.py")]
             def run(*args):
                 subprocess.run(manage + list(args), cwd=REPO, env=env, check=True,
