@@ -202,10 +202,10 @@ def test_stranger_sees_nothing(page):
 def test_a_second_member_signs_in_and_a_stranger_is_still_locked_out(open_as):
     ana = open_as(*cloudstack.DEMO_MEMBER)
     ana.wait_for_selector("article.match")
-    owner = open_as(*cloudstack.DEMO_VIEWER)
-    owner.wait_for_selector("article.match")
-    # triage is still shared (per-user triage is #159), so both see the same open matches
-    assert ana.locator("article.match").count() == owner.locator("article.match").count() > 0
+    # triage is per person (#156): whatever the owner dismissed or marked seen in earlier tests is not
+    # Ana's, so she sees all 8 demo matches, none dismissed
+    assert ana.locator("article.match").count() == 8
+    assert "Dismissed (0)" in ana.locator(".segmented[aria-label=Show]").inner_text()
     stranger = open_as(*cloudstack.DEMO_STRANGER)
     stranger.wait_for_selector("text=No matches yet")
 
