@@ -319,19 +319,26 @@ class GenericConfigAdapter(Adapter):
         return url
 
     def _crawl_api(self):
-        """Enumerate a JSON search API with a read-only POST per page (Issue #93). Complete only when
-        the unique ids collected match the API's own total (or its last page was reached)."""
+        """Enumerate a JSON search API, a page per request (Issue #93 POST, Issue #150 GET). Complete only
+        when the unique ids collected match the API's own total (or its last page was reached)."""
         api = self.spec["api"]
-        if api.get("read_only") is not True:
+        method = api.get("method", "POST").upper()
+        if method not in ("GET", "POST"):
+            raise ValueError(f"an api spec method must be GET or POST, not {method}")
+        if method == "POST" and api.get("read_only") is not True:
             raise ValueError("an api spec must declare read_only: true (search queries that change nothing)")
         fields = self.spec.get("fields", {})
         url = urljoin(self.site.base_url, api["url"])
         result = CrawlResult()
         seen, total, last, page = set(), None, None, 1
         while page <= _MAX_PAGES:
-            body = copy.deepcopy(api.get("body", {}))
-            _set_path(body, api["page_path"], page)
-            resp = self.client.post_json(url, body)
+            if method == "GET":  # a plain GET with the page in the query string: robots-aware like any page
+                query = {**api.get("query", {}), api["page_param"]: page}
+                resp = self.client.get(f"{url}?{urlencode(query)}")
+            else:
+                body = copy.deepcopy(api.get("body", {}))
+                _set_path(body, api["page_path"], page)
+                resp = self.client.post_json(url, body)
             result.pages_fetched += 1
             if resp.status_code != 200:
                 result.note = f"{api['url']} page {page} -> HTTP {resp.status_code}"

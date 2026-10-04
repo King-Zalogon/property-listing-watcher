@@ -571,6 +571,39 @@ _ANTAR = _adinco(12435, "Antar")
 _BERCOVICH = _adinco(7916, "Bercovich")
 _DANIEL_COHEN = _adinco(7442, "Daniel Cohen")
 
+# Campitelli Inmuebles (Issue #150): the site left Tokko; its catalog page is an empty shell that loads
+#   GET /api/proxy.php?operacion=V&page=<n>&per_page=18
+# (Laravel-style page: data[], total, last_page). A plain GET, so no read_only flag is needed; robots.txt
+# answers 404 (no restrictions) and the usual politeness applies. The listing's own page is
+# /ficha.php?ficha=<sucursal><id>. Many rows are garages and lots: the search's property types filter them.
+_CAMPITELLI = {
+    "source_type": "structured",
+    "enumeration": {"mode": "api", "operation": "sale"},
+    "api": {
+        "method": "GET", "url": "/api/proxy.php", "query": {"operacion": "V", "per_page": 18},
+        "page_param": "page", "items_path": "data", "last_page_path": "last_page", "total_path": "total",
+    },
+    "fields": {
+        "publication_id": {"source": "json_template", "template": "{sucursal}{id}"},
+        "canonical_url": {
+            "source": "json_template", "template": "/ficha.php?ficha={sucursal}{id}", "absolute_url": True,
+        },
+        "property_type": {"source": "json", "key": "data.tipologia", "transform": "strip"},
+        "address_block": {"source": "json", "key": "ubicacion.direccion", "transform": "strip"},
+        "neighborhood": {"source": "json", "key": "ubicacion.barrio", "transform": "neighborhood"},
+        "price": {"source": "json", "key": "valores.venta", "transform": "price_amount"},
+        "currency": {"source": "json", "key": "valores.moneda_venta_simbolo", "transform": "currency_word"},
+        "surface_m2": {"source": "json", "key": "superficies.cubierta", "transform": "m2"},
+        "surface_kind": {"source": "const", "value": "covered"},
+        "rooms": {"source": "json", "key": "data.ambientes.ambientes", "transform": "positive_int"},
+    },
+    "notes": (
+        "Campitelli: JSON catalog API (GET /api/proxy.php, 18 per page, total checked for completeness); "
+        "listing page /ficha.php?ficha=<sucursal><id>."
+    ),
+}
+
+
 SITE_SPECS = {
     "guimatpropiedades.com.ar": _GUIMAT,
     "vegavende.com": _VEGA_VENDE,
@@ -587,6 +620,7 @@ SITE_SPECS = {
     "ashardjian.com.ar": _ASHARDJIAN,
     "lopezmagnolio.com": _LOPEZ_MAGNOLIO,
     "antarpropiedades.com.ar": _ANTAR,
+    "campitelliinmuebles.com.ar": _CAMPITELLI,
     "bercovichprop.com.ar": _BERCOVICH,
     "danielcohenprop.com.ar": _DANIEL_COHEN,
 }
