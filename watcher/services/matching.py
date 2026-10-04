@@ -321,21 +321,20 @@ def _attach_area(match, medians):
     match.vs_area_pct = float((match.cost_per_m2 - stat.median) / stat.median * 100)
 
 
-def all_matches():
-    """Matches across every enabled criteria, de-duplicated by listing; each
-    Match lists every search it satisfies (``searches``, with ids in
-    ``search_ids``)."""
+def merge_matches(searches, candidates, search_id=lambda c: c.id):
+    """Matches of ``candidates`` across ``searches`` (any iterable of criteria, saved or not),
+    de-duplicated by listing; each Match lists every search it satisfies (``searches``, with ids from
+    ``search_id`` in ``search_ids``). One person's filters at a time (Issue #160)."""
     by_listing = {}
     out = []
-    candidates = _candidates()  # loaded once, tested against every search
-    for criteria in SearchCriteria.objects.filter(enabled=True).order_by("id"):
+    for criteria in searches:
         for m in matches_for(criteria, candidates):
             existing = by_listing.get(m.listing.id)
             if existing is None:
                 by_listing[m.listing.id] = existing = m
                 out.append(m)
             existing.searches.append(criteria.name)
-            existing.search_ids.append(criteria.id)
+            existing.search_ids.append(search_id(criteria))
     medians = area_medians(candidates)
     for m in out:
         _attach_area(m, medians)
@@ -343,3 +342,11 @@ def all_matches():
     # once multiple enabled criteria are interleaved.
     _sort_by_cost_per_m2(out)
     return out
+
+
+def all_matches():
+    """Matches across every enabled criteria, de-duplicated by listing; each
+    Match lists every search it satisfies (``searches``, with ids in
+    ``search_ids``)."""
+    candidates = _candidates()  # loaded once, tested against every search
+    return merge_matches(SearchCriteria.objects.filter(enabled=True).order_by("id"), candidates)

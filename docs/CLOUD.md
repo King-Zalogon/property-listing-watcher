@@ -46,6 +46,13 @@
   function); if the owner has no account yet, triage and filters are skipped with a warning and
   retried. The migration gives existing rows to the portal owner (else the earliest viewer with an
   account) and refuses to run if rows exist and no owner can be found.
+- **Per-person matches** (Issue #160): `public.user_matches(user_id, listing_id, searches[])` holds which
+  listings match each person's searches; a person reads only their own rows and never writes them. Only
+  membership and the search names depend on the person: the new flag, price change and area comparison are
+  properties of the listing and are pushed for **every** active listing. The sync computes the owner's sets
+  from the local searches and everyone else's from their cloud searches (one `merge_matches` per person,
+  ~0.3 s for 21 people x 2 000 listings) and writes only the difference. `listings.is_match` / `searches`
+  are still pushed (the owner's) until a later migration drops them.
 - **Search cap** (Issue #158): at most 10 live searches per person, enforced by a trigger (the laptop's
   service_role is exempt). Other people's searches live only in the cloud; the sync reads them with
   `other_users_searches` (tolerant parser, skip-with-warning on bad rows, soft-deleted rows purged) for

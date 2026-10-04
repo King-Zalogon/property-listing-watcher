@@ -1052,3 +1052,61 @@ def test_the_laptop_reads_everyone_elses_searches_after_two_people_edit_at_once(
     assert SearchCriteria.objects.filter(name="Owner's phone search").exists()
     assert not SearchCriteria.objects.filter(name="Ana in Belgrano").exists()
 
+
+# -- each person's matches (Issue #160) ------------------------------------------------------------------
+
+def _ana_searches_villa_urquiza(sb, cloud, match_world):
+    sb.psql(f"insert into viewers values ('{ANA}'), ('{VIEWER}') on conflict do nothing;")
+    with _as(sb, ANA) as a:
+        assert a.post("/search_criteria", json={"name": "Ana: VU", "neighborhoods": ["Villa Urquiza"],
+                                                "price_max": 70000}).status_code == 201
+    push(cloud)
+
+
+def test_each_person_reads_only_their_own_matches(sb, cloud, match_world):
+    from .cloud_helpers import assert_rows_isolated
+    _ana_searches_villa_urquiza(sb, cloud, match_world)
+    assert_rows_isolated(sb, "user_matches", [VIEWER, ANA])
+    with _as(sb, ANA) as a:
+        assert [r["searches"] for r in a.get("/user_matches", params={"select": "searches"}).json()] == [["Ana: VU"]]
+    with _as(sb, VIEWER) as v:
+        assert [r["searches"] for r in v.get("/user_matches", params={"select": "searches"}).json()] == [["vu"]]
+    with _as(sb, STRANGER) as s:
+        assert s.get("/user_matches").json() == []
+
+
+def test_matches_cannot_be_written_from_the_web(sb, cloud, match_world):
+    from .cloud_helpers import assert_cannot_touch
+    _ana_searches_villa_urquiza(sb, cloud, match_world)
+    for attacker, victim in ((ANA, VIEWER), (VIEWER, ANA)):
+        assert_cannot_touch(sb, "user_matches", attacker, victim, {"searches": ["hacked"]})
+    with _as(sb, ANA) as a:
+        mine = a.post("/user_matches", json={"listing_id": match_world.id, "searches": ["mine"]})
+        assert mine.status_code in (401, 403)                          # not even for herself
+
+
+def test_the_viewer_query_joins_matches_to_listings_with_only_my_triage(sb, cloud, match_world):
+    _ana_searches_villa_urquiza(sb, cloud, match_world)
+    with _as(sb, ANA) as a:
+        a.post("/triage", json={"listing_id": match_world.id, "note": "ana's note"})
+    with _as(sb, VIEWER) as v:
+        v.post("/triage", json={"listing_id": match_world.id, "note": "owner's note"})
+    with _as(sb, ANA) as a:
+        rows = a.get("/user_matches", params={
+            "select": "listing_id,searches,listing:listings!inner(id,status,is_new,vs_area_pct,triage(note))",
+            "listing.status": "in.(active,reserved)"}).json()
+    [row] = rows
+    assert row["listing"]["id"] == match_world.id and row["searches"] == ["Ana: VU"]
+    assert [t["note"] for t in row["listing"]["triage"]] == ["ana's note"]
+
+
+def test_the_matches_follow_the_searches_after_every_sync(sb, cloud, match_world):
+    _ana_searches_villa_urquiza(sb, cloud, match_world)
+    assert sb.psql("select count(*) from user_matches") == "2"
+    with _as(sb, ANA) as a:                                           # Ana narrows her search to nothing
+        sid = a.get("/search_criteria", params={"select": "id"}).json()[0]["id"]
+        a.patch("/search_criteria", params={"id": f"eq.{sid}"}, json={"price_max": 1000})
+    sync(cloud)
+    assert sb.psql("select count(*) from user_matches") == "1"        # only the owner's row is left
+    assert sync(cloud).pushed["user_matches"] == 0                    # nothing changed: nothing written
+

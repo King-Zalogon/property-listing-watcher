@@ -490,7 +490,12 @@ class DemoCloud:
                         "'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'));"
                         "insert into run_requests (status, result, started_at, finished_at) values "
                         "('done', 'Hakim: 40 listings checked, 2 new, 1 price changes', "
-                        "now() - interval '65 minutes', now() - interval '1 hour');")
+                        "now() - interval '65 minutes', now() - interval '1 hour');"
+                        # The second member has her own search: Coghlan, up to USD 80k. Her matches differ
+                        # from the owner's (Villa Urquiza), the catalog is the same.
+                        "insert into search_criteria (user_id, name, neighborhoods, operation_type, "
+                        "price_currency, price_max) values "
+                        f"('{_uuid_for(DEMO_MEMBER[0])}', 'Ana: Coghlan', '{{Coghlan}}', 'sale', 'USD', 80000);")
             run("cloud_sync", "--push")
         except BaseException:
             self.__exit__(None, None, None)

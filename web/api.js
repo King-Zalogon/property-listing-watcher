@@ -131,9 +131,26 @@ const ownTriage = (rows) => {
   return rows;
 };
 
+// Read every row of a PostgREST collection, a page at a time (a response is capped).
+async function restAll(path, pageSize = 1000) {
+  const out = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const rows = await rest(`${path}&offset=${offset}&limit=${pageSize}`);
+    if (!Array.isArray(rows)) throw new ApiError("Could not read the data", 500);
+    out.push(...rows);
+    if (rows.length < pageSize) return out;
+  }
+}
+
 export const api = {
-  matches: async () => ownTriage(await rest(
-    `/listings?select=${LISTING_COLS}&is_match=is.true&status=in.(active,reserved)`)),
+  // The signed-in person's matches (Issue #160): user_matches joined to the shared listings. The listing
+  // facts (price, new, price change, area comparison) are the same for everyone; the searches are theirs.
+  matches: async () => {
+    const rows = await restAll(`/user_matches?select=listing_id,searches,listing:listings!inner(${LISTING_COLS})`
+      + `&listing.status=in.(active,reserved)&order=listing_id.asc`);
+    const listings = ownTriage(rows.map((r) => r.listing));
+    return rows.map((r, i) => ({ ...listings[i], searches: r.searches || [], is_match: true }));
+  },
   // Every active/reserved listing (Issue #137), paged because PostgREST caps a response.
   allListings: async () => {
     const out = [];
@@ -142,8 +159,12 @@ export const api = {
         + `&order=id.asc&offset=${offset}&limit=${LISTING_PAGE_SIZE}`);
       if (!Array.isArray(rows)) throw new ApiError("Could not read the listings", 500);
       out.push(...rows);
-      if (rows.length < LISTING_PAGE_SIZE) return out;
+      if (rows.length < LISTING_PAGE_SIZE) break;
     }
+    const mine = new Set((await restAll("/user_matches?select=listing_id&order=listing_id.asc"))
+      .map((r) => r.listing_id));
+    for (const row of out) row.is_match = mine.has(row.id);   // "matches MY searches", not the owner's
+    return out;
   },
   listing: async (id) => {
     const rows = ownTriage(await rest(`/listings?select=${LISTING_COLS}&id=eq.${encodeURIComponent(id)}`));

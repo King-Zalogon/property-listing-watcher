@@ -202,9 +202,10 @@ def test_stranger_sees_nothing(page):
 def test_a_second_member_signs_in_and_a_stranger_is_still_locked_out(open_as):
     ana = open_as(*cloudstack.DEMO_MEMBER)
     ana.wait_for_selector("article.match")
-    # triage is per person (#156): whatever the owner dismissed or marked seen in earlier tests is not
-    # Ana's, so she sees all 8 demo matches, none dismissed
-    assert ana.locator("article.match").count() == 8
+    # matches and triage are per person (#156, #160): Ana's one search (Coghlan) matches one listing, and
+    # nothing the owner dismissed or searched for is hers
+    assert ana.locator("article.match").count() == 1
+    assert "Estomba al 2600" in ana.locator("article.match").inner_text()
     assert "Dismissed (0)" in ana.locator(".segmented[aria-label=Show]").inner_text()
     stranger = open_as(*cloudstack.DEMO_STRANGER)
     stranger.wait_for_selector("text=No matches yet")
