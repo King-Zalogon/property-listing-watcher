@@ -37,7 +37,8 @@ class SearchCriteriaForm(forms.Form):
     m2_max = forms.DecimalField(required=False, min_value=0, label="m² max")
     property_types = forms.CharField(
         required=False, label="Property types",
-        help_text="Comma-separated; leave blank for any (e.g. Departamento, PH).",
+        help_text=("Comma-separated; leave blank for any (e.g. Departamento, PH). "
+                   "Put a minus in front to exclude a word (e.g. -Local, -Fondo de comercio)."),
     )
     rooms_min = forms.IntegerField(required=False, min_value=0, label="Rooms min")
     rooms_max = forms.IntegerField(required=False, min_value=0, label="Rooms max")

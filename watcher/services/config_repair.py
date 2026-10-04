@@ -24,6 +24,7 @@ from ..onboarding.synth import synthesize_site
 from ..platforms.generic import GenericConfigAdapter
 from . import site_quality
 from .health_alerts import is_stale
+from .site_config import store_site_config
 
 # A paused site whose repair found nothing is looked at again after this long.
 RETRY_AFTER = timedelta(days=3)
@@ -101,12 +102,9 @@ def apply_proposal(proposal):
         cfg = SiteConfig.objects.filter(site=site).first() or SiteConfig(site=site)
         previous = f"{site.platform} adapter" if site.platform in _CODE_ADAPTERS and not cfg.pk \
             else f"{cfg.selector_origin} config"
-        cfg.spec = proposal.spec
-        cfg.source_type = SiteConfig.SourceType.SELECTORS
-        cfg.selector_origin = SiteConfig.Origin.INDUCED
-        cfg.notes = (cfg.notes + "\n" if cfg.notes else "") + \
+        notes = (cfg.notes + "\n" if cfg.notes else "") + \
             f"{now:%Y-%m-%d}: replaced the {previous} after a parse anomaly (generated config)."
-        cfg.save()
+        store_site_config(site, proposal.spec, SiteConfig.Origin.INDUCED, notes=notes)
         if site.platform in _CODE_ADAPTERS:
             site.platform = Platform.OTHER   # build_adapter now uses the SiteConfig
             site.save(update_fields=["platform"])
