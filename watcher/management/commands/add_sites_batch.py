@@ -29,6 +29,7 @@ from watcher.platforms.presets import preset_for
 from watcher.platforms.registry import resolve_adapter
 from watcher.platforms.site_specs import spec_for_host
 from watcher.services import crawl_lock, preflight, site_quality
+from watcher.services.site_identity import find_existing_site
 
 # Fingerprints of known shared multi-agency data sources. A site matching one
 # of these almost certainly re-publishes listings that other agencies on the
@@ -129,7 +130,7 @@ class Command(BaseCommand):
         hint = (cand.get("platform_hint") or "").strip().lower()
         row = {"name": name, "url": base_url, "platform": "", "status": "", "reason": "", "network_note": ""}
 
-        if Site.objects.filter(base_url__in=(base_url, base_url + "/")).exists():
+        if find_existing_site(base_url) is not None:  # www/apex, scheme and case do not make a new site (#128)
             row["status"] = "skipped"
             row["reason"] = "a Site with this base_url already exists"
             return row
