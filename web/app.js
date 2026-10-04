@@ -835,9 +835,14 @@ function searchCard(search) {
       } }, "Delete")));
 }
 
+const MAX_SEARCHES = 10;  // the database enforces the same cap per person (Issue #158)
+
 async function renderSearches() {
   const searches = await api.searches();
-  const add = el("button", { class: "btn btn-primary", type: "button", onclick: async (e) => {
+  const full = searches.length >= MAX_SEARCHES;
+  const add = el("button", { class: "btn btn-primary", type: "button", disabled: full,
+    title: full ? `You have the maximum of ${MAX_SEARCHES} searches. Delete one to add another.` : null,
+    onclick: async (e) => {
     e.target.disabled = true;
     try {
       // Like the laptop's own panel, a new search starts off so a half-edited one never changes Matches.
@@ -849,10 +854,13 @@ async function renderSearches() {
       e.target.disabled = false;
     }
   } }, "Add a search");
+  const limitNote = full
+    ? el("p", { class: "muted", role: "status" }, `You have the maximum of ${MAX_SEARCHES} searches. Delete one to add another.`)
+    : null;
   mount(main, el("h1", {}, "Searches"),
     el("p", { class: "muted" }, "A listing is a match if it fits any enabled search. Changes are applied by your laptop on its next sync, which also recomputes the matches."),
     searches.length ? searches.map(searchCard) : el("p", { class: "empty" }, "No searches yet. Add one; your laptop picks it up on its next sync."),
-    add);
+    limitNote, add);
 }
 
 route();

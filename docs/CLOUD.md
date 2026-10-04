@@ -46,6 +46,10 @@
   function); if the owner has no account yet, triage and filters are skipped with a warning and
   retried. The migration gives existing rows to the portal owner (else the earliest viewer with an
   account) and refuses to run if rows exist and no owner can be found.
+- **Search cap** (Issue #158): at most 10 live searches per person, enforced by a trigger (the laptop's
+  service_role is exempt). Other people's searches live only in the cloud; the sync reads them with
+  `other_users_searches` (tolerant parser, skip-with-warning on bad rows, soft-deleted rows purged) for
+  per-person matching (#160).
 - **Triage** syncs both ways; the side that changed most recently wins. Sync
   always pulls before pushing.
 - **Run now** (`run_requests`, Issue #125): the web inserts a pending request (one open

@@ -362,6 +362,47 @@ def pull_criteria(client, report=None):
     return report
 
 
+# Live searches a person may have in the cloud (the same number the database enforces).
+MAX_SEARCHES_PER_USER = 10
+
+
+def other_users_searches(client, report=None):
+    """Everyone else's enabled searches, read from the cloud (they live only there; the local SQLite
+    searches are the owner's): ``{user_id: [SearchCriteria, ...]}`` as unsaved instances, each carrying
+    its cloud id in ``.cloud_id``. A row the tolerant parser cannot read, or past the per-person cap, is
+    skipped with a warning (never a crash); soft-deleted rows are removed for good."""
+    report = report or SyncReport()
+    owner = owner_id(client, report)
+    if not owner:
+        return {}
+    try:
+        rows = client.select("search_criteria", {"select": "*", "order": "id.asc", "user_id": f"neq.{owner}"})
+    except CloudError as exc:
+        report.warnings.append(f"other people's searches not read ({exc})")
+        return {}
+    found, purge = {}, []
+    for row in rows:
+        if row.get("deleted"):
+            purge.append(row["id"])
+            continue
+        if not row.get("enabled"):
+            continue
+        mine = found.setdefault(row["user_id"], [])
+        if len(mine) >= MAX_SEARCHES_PER_USER:
+            report.warnings.append(f"search {row['id']} of {row['user_id']} ignored (over {MAX_SEARCHES_PER_USER})")
+            continue
+        try:
+            criteria = SearchCriteria(**_criteria_values(row))
+        except (ValueError, TypeError, ArithmeticError) as exc:
+            report.warnings.append(f"search {row['id']} of {row['user_id']} ignored ({exc})")
+            continue
+        criteria.cloud_id = row["id"]
+        mine.append(criteria)
+    if purge:
+        client.delete("search_criteria", {"id": "in.(" + ",".join(str(i) for i in purge) + ")"})
+    return found
+
+
 def pull(client, report=None):
     """Everything the web wrote: triage, the search criteria, then decisions on repair proposals."""
     report = pull_triage(client, report)

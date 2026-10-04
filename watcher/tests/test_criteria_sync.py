@@ -9,7 +9,14 @@ import pytest
 from django.utils import timezone
 
 from watcher.cloud.client import CloudError
-from watcher.cloud.sync import SyncReport, criteria_rows, pull_criteria, push
+from watcher.cloud.sync import (
+    MAX_SEARCHES_PER_USER,
+    SyncReport,
+    criteria_rows,
+    other_users_searches,
+    pull_criteria,
+    push,
+)
 from watcher.models import Operation, SearchCriteria
 
 OWNER = "00000000-0000-0000-0000-0000000000a1"
@@ -38,6 +45,8 @@ class FakeCloud:
         params = params or {}
         if params.get("user_id", "").startswith("eq."):
             rows = [r for r in rows if r.get("user_id") == params["user_id"][3:]]
+        if params.get("user_id", "").startswith("neq."):
+            rows = [r for r in rows if r.get("user_id") != params["user_id"][4:]]
         if params.get("id") == "gt.0":
             rows = [r for r in rows if r["id"] > 0]
         if "select" in params and params["select"] != "*":
@@ -268,3 +277,55 @@ def test_the_owner_defaults_to_the_first_viewer(search, settings):
     cloud = FakeCloud()
     push(cloud, SyncReport())
     assert cloud.tables["search_criteria"][search.id]["user_id"] == OWNER
+
+
+# --- everyone else's searches live only in the cloud (Issue #158) ----------------------------------------
+
+def test_other_peoples_enabled_searches_are_read_grouped_by_person(search):
+    cloud = FakeCloud()
+    cloud.tables["search_criteria"][search.id] = _web_row(search.id)                       # the owner's: not included
+    cloud.tables["search_criteria"][-1] = _web_row(-1, user_id=OTHER, name="Ana 1", neighborhoods=["Belgrano"])
+    cloud.tables["search_criteria"][-2] = _web_row(-2, user_id=OTHER, name="Ana off", enabled=False)
+    cloud.tables["search_criteria"][-3] = _web_row(-3, user_id="00000000-0000-0000-0000-0000000000c3", name="Beto")
+    found = other_users_searches(cloud)
+    assert sorted(found) == [OTHER, "00000000-0000-0000-0000-0000000000c3"]
+    [ana] = found[OTHER]
+    assert (ana.name, ana.neighborhoods, ana.cloud_id) == ("Ana 1", ["Belgrano"], -1)
+    assert ana.pk is None                                           # never saved into the owner's local table
+    assert SearchCriteria.objects.filter(name="Ana 1").count() == 0
+
+
+def test_a_broken_row_is_skipped_with_a_warning_and_the_rest_still_load(search):
+    cloud = FakeCloud()
+    cloud.tables["search_criteria"][-1] = _web_row(-1, user_id=OTHER, name="fine")
+    cloud.tables["search_criteria"][-2] = _web_row(-2, user_id=OTHER, name="broken", price_min="not a number")
+    report = SyncReport()
+    found = other_users_searches(cloud, report)
+    assert [c.name for c in found[OTHER]] == ["fine"]
+    assert any("search -2" in w for w in report.warnings)
+
+
+def test_a_person_over_the_cap_is_trimmed_not_crashed(search):
+    cloud = FakeCloud()
+    for i in range(1, MAX_SEARCHES_PER_USER + 4):
+        cloud.tables["search_criteria"][-i] = _web_row(-i, user_id=OTHER, name=f"s{i}")
+    report = SyncReport()
+    found = other_users_searches(cloud, report)
+    assert len(found[OTHER]) == MAX_SEARCHES_PER_USER
+    assert len([w for w in report.warnings if "ignored (over" in w]) == 3
+
+
+def test_soft_deleted_searches_of_others_are_purged_and_the_owners_untouched(search):
+    cloud = FakeCloud()
+    cloud.tables["search_criteria"][-1] = _web_row(-1, user_id=OTHER, deleted=True)
+    cloud.tables["search_criteria"][-2] = _web_row(-2, user_id=OTHER)
+    cloud.tables["search_criteria"][search.id] = _web_row(search.id, deleted=True)         # the owner's: pull_criteria's job
+    assert [c.cloud_id for c in other_users_searches(cloud)[OTHER]] == [-2]
+    assert -1 not in cloud.tables["search_criteria"] and search.id in cloud.tables["search_criteria"]
+
+
+def test_without_a_resolved_owner_nothing_is_guessed(search):
+    report = SyncReport()
+    assert other_users_searches(FakeCloud(owner=None), report) == {}
+    assert any("owner not resolved" in w for w in report.warnings)
+
