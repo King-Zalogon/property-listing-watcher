@@ -27,6 +27,12 @@
   `PW_VIEWER_EMAILS`.
 - **Triage** syncs both ways; the side that changed most recently wins. Sync
   always pulls before pushing.
+- **Run now** (`run_requests`, Issue #125): the web inserts a pending request (one open
+  at a time, a partial unique index); the laptop's `poll_run_requests` (Task Scheduler
+  every 5 min, or `--loop`) stamps `sync_meta.last_poll_at`, claims the oldest pending
+  request with a status-filtered PATCH (so two pollers can't both run it), runs one
+  `cycle` and writes the outcome back. A busy crawl lock puts it back to pending; a
+  request left `running` for 3 h is closed as an error.
 - **Search criteria** (`search_criteria`, Issue #110) sync the same way, with
   `SearchCriteria.updated_at` locally and a trigger-set `updated_at` in the cloud.
   Searches created on the web take negative ids from a dedicated sequence (they can

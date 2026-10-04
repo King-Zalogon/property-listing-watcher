@@ -133,5 +133,22 @@ already-enabled sites:
 & $python manage.py cycle --no-crawl --request-limit 20
 ```
 
+**The web "Run now" button** (Sites & runs) needs a second scheduled task, because a
+browser cannot start a process on the laptop: it leaves a request in
+`run_requests` and `poll_run_requests` (every 5 minutes) picks it up and runs one
+cycle. Create it once (Conda setup; for `.venv` point a task at
+`.venv\Scripts\python.exe manage.py poll_run_requests` instead):
+
+```powershell
+$action   = New-ScheduledTaskAction -Execute "$PWD\scheduled_poll.bat" -WorkingDirectory "$PWD"
+$trigger  = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable
+Register-ScheduledTask -TaskName "PropertyWatcher poll" -Action $action -Trigger $trigger -Settings $settings
+& $python manage.py cloud_check      # shows when the poller last checked in
+```
+
+The poller only works while the laptop is on; the button shows when it last checked
+in. Hosted runs without the laptop are tracked separately.
+
 The limit defaults to five and cannot exceed 20; repeat the command to process
 the next batch.
