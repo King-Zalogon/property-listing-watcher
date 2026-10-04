@@ -120,8 +120,10 @@ but skips the cloud push. Keep the service key only in this local `.env` file.
 
 Task Scheduler already runs `scheduled_run.bat` for the Conda environment; it
 runs the whole `cycle` (pull web triage → process "Add a site" requests → crawl
-→ push). If you use `.venv`, set the scheduled task's **Program/script** to
-`.venv\Scripts\python.exe`, **Arguments** to `manage.py cycle --trigger scheduled`,
-and **Start in** to the repository root. Twice a day is plenty; for an on-demand
-refresh, run `& $python manage.py cycle` in the PowerShell session where
-`$python` is set as above.
+→ push). If you use `.venv`, set the scheduled task's **Program/script** to the
+full path to `.venv\Scripts\python.exe` (for example,
+`C:\path\to\property_watcher\.venv\Scripts\python.exe`), **Arguments** to
+`manage.py cycle --trigger scheduled`, and **Start in** to the full repository
+path. Twice a day is plenty; for an on-demand refresh, run
+`& $python manage.py cycle` in the PowerShell session where `$python` is set as
+above.
