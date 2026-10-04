@@ -479,9 +479,10 @@ def test_corrupt_checkpoint_does_not_replace_local_state(sb, cloud, tmp_path):
     chunk = cloud.select("crawler_state_chunks", {
         "select": "payload", "snapshot_id": f"eq.{manifest['id']}", "chunk_index": "eq.0",
     })[0]
+    corrupt_payload = ("A" if not chunk["payload"].startswith("A") else "B") + chunk["payload"][1:]
     cloud.update("crawler_state_chunks", {
         "snapshot_id": f"eq.{manifest['id']}", "chunk_index": "eq.0",
-    }, {"payload": "A" * len(chunk["payload"])})
+    }, {"payload": corrupt_payload})
     with pytest.raises(CloudStateError, match="checksum"):
         with StateLease(cloud) as lease:
             restore_snapshot(cloud, lease, destination=destination)
@@ -530,17 +531,18 @@ def test_shared_cycle_restores_checkpoint_before_processing(configured, tmp_path
         "SearchCriteria.objects.create(name='checkpoint marker')"
     ))
     manage(source, "cloud_state", "seed")
-    first_snapshot = configured.select("crawler_state_meta", {
-        "select": "current_snapshot", "id": "eq.1",
-    })[0]["current_snapshot"]
-    manage(hosted, "cycle", "--shared-state", "--no-crawl", "--trigger", "manual")
+    with CloudClient(url=configured.url, service_key=configured.service_key) as cloud:
+        first_snapshot = cloud.select("crawler_state_meta", {
+            "select": "current_snapshot", "id": "eq.1",
+        })[0]["current_snapshot"]
+        manage(hosted, "cycle", "--shared-state", "--no-crawl", "--trigger", "manual")
 
-    assert configured.psql("select count(*) from search_criteria where name = 'checkpoint marker'") == "1"
-    next_snapshot = configured.select("crawler_state_meta", {
-        "select": "current_snapshot", "id": "eq.1",
-    })[0]["current_snapshot"]
-    assert next_snapshot != first_snapshot
-    assert configured.psql("select count(*) from runs") == "0"
+        assert configured.psql("select count(*) from search_criteria where name = 'checkpoint marker'") == "1"
+        next_snapshot = cloud.select("crawler_state_meta", {
+            "select": "current_snapshot", "id": "eq.1",
+        })[0]["current_snapshot"]
+        assert next_snapshot != first_snapshot
+        assert configured.psql("select count(*) from runs") == "0"
 
 
 def test_private_network_request_is_rejected_without_crawl(sb, cloud):
