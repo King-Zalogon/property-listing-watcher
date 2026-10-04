@@ -30,7 +30,7 @@ import re
 import unicodedata
 from urllib.parse import urljoin, urlsplit
 
-from selectolax.parser import HTMLParser
+from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from ..models import Platform
 from ..normalize import (
