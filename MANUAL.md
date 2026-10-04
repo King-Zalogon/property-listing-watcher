@@ -244,7 +244,7 @@ changed (e.g. "Price max: 80000 → 90000"). Fields, in plain language:
 | **Price currency** | Comparison currency (USD). ARS listings are auto-converted. |
 | **Price min / max** | USD bounds. The 45 000 floor also drops `$1`/placeholder listings. Leave max blank for "no upper limit". |
 | **m2 min / max** | Floor-area bounds in m². |
-| **Property types** | Empty = any; otherwise a list like `["Departamento","PH"]`. |
+| **Property types** | Empty = any; otherwise a list like `Departamento, PH`. A minus in front **excludes** a word: `-Local, -Fondo de comercio` keeps every type except those (whole words, any case or accent: `-local` also drops "Local comercial", not "Localidad"). You can mix both: `Departamento, -Local`. |
 | **Rooms min / max** | Optional room-count bounds. |
 
 Changes take effect on the next page load / next `run_watch` — no restart needed.
