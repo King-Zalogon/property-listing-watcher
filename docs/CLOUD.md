@@ -60,7 +60,8 @@ and enables central app grants when the portal schema exists. Sync:
 
 A static, dependency-free single page (HTML + ES modules, no build step, no
 CDN) that talks to Supabase's `/auth/v1` and `/rest/v1` APIs with `fetch`:
-sign in, Matches (open/dismissed, search, sort, hide seen), a listing page
+sign in, Matches (open/dismissed, search, sort, hide seen), All listings (every active
+listing, with a neighborhood / site / matches filter, including "no neighborhood"), a listing page
 with the price-history chart and notes, Searches (the filters), Sites & runs, and
 "Add a site".
 Deployed on Vercel (`vercel.json`): the build step `web/build-config.mjs`

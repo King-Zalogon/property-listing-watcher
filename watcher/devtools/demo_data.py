@@ -56,6 +56,10 @@ _LISTINGS = [
      2, "50", "USD", ["71000"], "active", False, 2),  # outside neighborhoods
     ("elite", "e-91", "Departamento", "Villa Urquiza", "Olazábal al 4900",
      2, "44", "USD", ["64000", "60000"], "active", True, 20),
+    # No neighborhood (as on the Antar/Bercovich/Cohen sites): never matches a neighborhood
+    # filter, so it only shows on the All listings page (Issue #137).
+    ("elite", "e-92", "Departamento", "", "Cabildo al 3200",
+     2, "55", "USD", ["88000"], "active", False, 4),
 ]
 
 
