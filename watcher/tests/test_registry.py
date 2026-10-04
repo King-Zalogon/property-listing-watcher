@@ -8,7 +8,11 @@ from watcher.models import Platform, Site, SiteConfig
 from watcher.platforms.generic import GenericConfigAdapter
 from watcher.platforms.pixel import PixelAdapter
 from watcher.platforms.presets import preset_for
-from watcher.platforms.registry import resolve_adapter
+from watcher.platforms.registry import (
+    platform_for_spec,
+    resolve_adapter,
+    resolve_onboarding_spec,
+)
 from watcher.platforms.tokko import TokkoAdapter
 from watcher.services.ingest import build_adapter
 
@@ -32,6 +36,22 @@ def test_spec_override_always_wins():
     site = SimpleNamespace(base_url=BASE_URL, platform=Platform.TOKKO)
     adapter = resolve_adapter(site, client=None, spec=preset_for(Platform.REALHOMES))
     assert isinstance(adapter, GenericConfigAdapter)
+
+
+def test_reviewed_host_spec_precedes_platform_fingerprint():
+    site = SimpleNamespace(base_url="https://www.guimatpropiedades.com.ar/", platform=Platform.TOKKO)
+    spec, origin = resolve_onboarding_spec(site, Platform.TOKKO)
+    assert spec["enumeration"]["index_urls"] == ["/venta?flo%5B%5D=24753"]
+    assert origin == SiteConfig.Origin.MANUAL
+    assert platform_for_spec(Platform.TOKKO, origin) == Platform.OTHER
+    assert platform_for_spec(Platform.XINTEL, origin) == Platform.OTHER
+
+
+def test_platform_hint_resolves_a_preset_for_unknown_candidate():
+    site = SimpleNamespace(base_url="https://example.com", platform=Platform.OTHER)
+    spec, origin = resolve_onboarding_spec(site, Platform.OTHER, "realhomes")
+    assert spec == preset_for(Platform.REALHOMES)
+    assert origin == SiteConfig.Origin.PRESET
 
 
 def test_config_driven_site_without_spec_uses_generic_adapter():

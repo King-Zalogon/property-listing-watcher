@@ -4,7 +4,7 @@ import types
 
 import pytest
 
-from watcher.models import Platform, RosterCandidate, Site
+from watcher.models import Platform, RosterCandidate, Site, SiteConfig
 from watcher.services import manual_sync, roster_triage
 from watcher.services.roster_triage import (
     TriageOutcome,
@@ -82,7 +82,9 @@ def _pl(nb="Belgrano"):
 def patch_detect(monkeypatch):
     def _apply(platform, spec=None):
         monkeypatch.setattr(roster_triage, "detect_platform", lambda html: platform)
-        monkeypatch.setattr(roster_triage, "preset_for", lambda p: spec)
+        origin = SiteConfig.Origin.PRESET if spec is not None else None
+        monkeypatch.setattr(roster_triage, "resolve_onboarding_spec",
+                            lambda site, detected, hint=None: (spec, origin))
     return _apply
 
 
@@ -92,6 +94,28 @@ def test_triage_approves_supported_site_with_listings(patch_detect):
                    adapter=_Adapter(_Result([_pl("Villa Urquiza")] * 5)))
     o = triage_url("https://good.com", fetcher=None, cmd=cmd)
     assert o.bucket == "approved" and o.listing_count == 5 and o.platform == Platform.TOKKO
+
+
+@pytest.mark.django_db
+def test_roster_triage_uses_and_persists_manual_spec_over_platform_fingerprint(monkeypatch):
+    from watcher.management.commands.add_site import Command as AddSiteCommand
+    from watcher.platforms.site_specs import spec_for_host
+
+    host = "guimatpropiedades.com.ar"
+    monkeypatch.setattr(roster_triage, "detect_platform", lambda html: Platform.TOKKO)
+    cmd = _FakeCmd(resp=_Resp("<html>tokko fingerprint</html>"),
+                   adapter=_Adapter(_Result([_pl("Villa Urquiza")] * 5)))
+
+    outcome = triage_url(f"https://{host}", fetcher=None, cmd=cmd)
+
+    assert outcome.bucket == "approved" and outcome.platform == Platform.OTHER
+    assert outcome.spec_origin == SiteConfig.Origin.MANUAL
+    assert outcome.spec == spec_for_host(host)
+    site = roster_triage._onboard(outcome, AddSiteCommand())
+    config = SiteConfig.objects.get(site=site)
+    assert site.platform == Platform.OTHER
+    assert config.selector_origin == SiteConfig.Origin.MANUAL
+    assert config.spec == spec_for_host(host)
 
 
 def test_triage_rejects_unknown_platform(patch_detect):

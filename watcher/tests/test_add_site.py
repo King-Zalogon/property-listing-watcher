@@ -14,6 +14,9 @@ from django.core.management import CommandError, call_command
 from watcher.management.commands.add_site import Command
 from watcher.models import Currency, Operation, Platform, Site, SiteConfig
 from watcher.platforms.base import CrawlResult, ParsedListing
+from watcher.platforms.generic import GenericConfigAdapter
+from watcher.platforms.site_specs import spec_for_host
+from watcher.services.ingest import build_adapter
 
 from .conftest import fixture
 
@@ -137,6 +140,29 @@ def test_auto_approve_pass_saves_and_enables(monkeypatch):
     site = Site.objects.get(base_url=BASE_URL)
     assert site.enabled is True
     assert SiteConfig.objects.filter(site=site).exists()
+
+
+@pytest.mark.django_db
+def test_manual_host_spec_wins_and_survives_in_the_saved_site_config(monkeypatch):
+    base = "https://guimatpropiedades.com.ar"
+    routes = {
+        base + "/robots.txt": ("", 404),
+        base: ('<html><img src="https://static.tokkobroker.com/x.jpg"></html>', 200),
+        base + "/venta?flo%5B%5D=24753": (fixture("guimat_venta.html"), 200),
+    }
+    monkeypatch.setattr(
+        "watcher.management.commands.add_site.build_fetcher", lambda: FakeFetcher(routes)
+    )
+    monkeypatch.setattr("watcher.services.site_quality.MIN_LISTINGS", 2)
+
+    call_command("add_site", base, "--auto-approve", stdout=StringIO())
+
+    site = Site.objects.get(base_url=base)
+    config = SiteConfig.objects.get(site=site)
+    assert site.platform == Platform.OTHER
+    assert config.selector_origin == SiteConfig.Origin.MANUAL
+    assert config.spec == spec_for_host("guimatpropiedades.com.ar")
+    assert isinstance(build_adapter(site, client=None), GenericConfigAdapter)
 
 
 @pytest.mark.django_db

@@ -23,12 +23,15 @@ from django.db import transaction
 
 from watcher.fetch.fetcher import RobotsDisallowed, SiteClient, build_fetcher
 from watcher.management.commands.add_site import Command as AddSiteCommand
-from watcher.models import Platform, Site, SiteConfig, SiteHealth
+from watcher.models import Platform, Site, SiteHealth
 from watcher.platforms.detector import detect_platform
-from watcher.platforms.presets import preset_for
-from watcher.platforms.registry import resolve_adapter
-from watcher.platforms.site_specs import spec_for_host
+from watcher.platforms.registry import (
+    platform_for_spec,
+    resolve_adapter,
+    resolve_onboarding_spec,
+)
 from watcher.services import crawl_lock, preflight, site_quality
+from watcher.services.site_config import store_site_config
 from watcher.services.site_identity import find_existing_site
 
 # Fingerprints of known shared multi-agency data sources. A site matching one
@@ -172,13 +175,13 @@ class Command(BaseCommand):
         site.platform = platform
 
         spec, origin, used_user_id = self._resolve_spec(platform, hint, site, client, html)
-        if spec is not None and platform in (Platform.TOKKO, Platform.PIXEL):
-            # A manual/preset spec overrode a Tokko/Pixel fingerprint false-
-            # positive (e.g. Guimat's photos happen to be Tokkobroker-hosted).
-            # Persist as OTHER so future scheduled crawls (which resolve via
-            # site.platform alone, no spec override) still use this SiteConfig
-            # instead of silently reverting to the wrong dedicated adapter.
-            site.platform = platform = Platform.OTHER
+        if spec is not None:
+            platform = platform_for_spec(platform, origin)
+        if platform != site.platform:
+            # A reviewed per-host spec can override a dedicated-platform
+            # fingerprint (e.g. Guimat's photos use Tokkobroker's CDN). Persist
+            # as OTHER so later crawls use the stored SiteConfig adapter.
+            site.platform = platform
             row["platform"] = platform
         if spec is None and platform not in (Platform.TOKKO, Platform.PIXEL):
             row["status"] = "needs-review"
@@ -242,15 +245,13 @@ class Command(BaseCommand):
         """Returns (spec_or_None, origin, used_user_id). ``spec`` stays None
         for Tokko/Pixel (dedicated adapters, no SiteConfig needed).
 
-        A hand-verified per-host spec always wins, even over a Tokko/Pixel/
-        preset fingerprint match: fingerprints are heuristic (e.g. Guimat's
-        page references the Tokkobroker image CDN for photo hosting only,
-        which false-positives detect_platform as TOKKO), whereas a per-host
-        spec in site_specs.py was verified against this exact domain.
+        A hand-verified per-host spec always wins over a platform fingerprint
+        or preset. The shared resolver owns this precedence so all onboarding
+        paths behave the same way.
         """
-        host_spec = spec_for_host(_host_of(site.base_url))
-        if host_spec is not None:
-            return host_spec, SiteConfig.Origin.MANUAL, None
+        spec, origin = resolve_onboarding_spec(site, platform, hint)
+        if spec is not None:
+            return spec, origin, None
 
         if platform == Platform.TOKKO:
             return None, None, None
@@ -260,12 +261,6 @@ class Command(BaseCommand):
                 return None, None, None
             site.site_config = {**(site.site_config or {}), "user_id": m.group(1)}
             return None, None, m.group(1)
-
-        preset = preset_for(platform)
-        if preset is None and platform == Platform.OTHER and hint:
-            preset = preset_for(hint)
-        if preset is not None:
-            return preset, SiteConfig.Origin.PRESET, None
 
         return None, None, None
 
@@ -305,14 +300,7 @@ class Command(BaseCommand):
         if probation:
             health.probation_runs_left = site_quality.PROBATION_RUNS
             health.save(update_fields=["probation_runs_left"])
-        if spec is not None:
-            SiteConfig.objects.create(
-                site=site,
-                source_type=spec.get("source_type", SiteConfig.SourceType.SELECTORS),
-                selector_origin=origin or SiteConfig.Origin.MANUAL,
-                spec=spec,
-                notes=spec.get("notes", ""),
-            )
+        store_site_config(site, spec, origin)
         return probation
 
     def _print_report(self, rows):

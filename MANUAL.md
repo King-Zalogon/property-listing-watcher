@@ -157,6 +157,11 @@ failure pauses it and you get the usual health alert), and alerts for its matche
 held until probation ends. A site that fails stays out and the reasons are printed.
 Sites saved disabled by an older version: `python manage.py activate_sites`.
 
+When onboarding uses a platform preset, a reviewed per-site seed, or a
+synthesized config, the selected spec and its origin are saved with the Site
+in the local database. Later crawls use that saved `SiteConfig`; the
+hand-authored per-host entries are onboarding seeds, not the runtime config.
+
 **Manual steps** (if you want to look first):
 
 1. **Dry-run** (looks only, writes nothing) — confirm it parses correctly:
