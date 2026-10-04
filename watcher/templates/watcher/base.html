@@ -374,6 +374,9 @@
         <a href="{% url 'watcher:matches' %}" class="{% if active == 'matches' %}active{% endif %}" {% if active == 'matches' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">🏘️</span><span class="nav-label">Matches</span>
         </a>
+        <a href="{% url 'watcher:all_listings' %}" class="{% if active == 'all' %}active{% endif %}" {% if active == 'all' %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true">📋</span><span class="nav-label">All listings</span>
+        </a>
         <a href="{% url 'watcher:criteria' %}" class="{% if active == 'criteria' %}active{% endif %}" {% if active == 'criteria' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">🎯</span><span class="nav-label">Criteria</span>
         </a>
