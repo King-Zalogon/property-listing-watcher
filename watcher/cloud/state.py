@@ -332,13 +332,17 @@ def _sqlite_restore(source, destination):
 
 
 def _integrity_check(path):
+    db = None
     try:
-        with sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True) as db:
-            result = db.execute("PRAGMA integrity_check").fetchone()
+        db = sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True)
+        result = db.execute("PRAGMA integrity_check").fetchone()
         if not result or result[0] != "ok":
             raise CloudStateError("SQLite integrity_check failed for crawler-state database.")
     except sqlite3.Error as exc:
         raise CloudStateError("Crawler-state file is not a valid SQLite database.") from exc
+    finally:
+        if db is not None:
+            db.close()
 
 
 def _gzip_file(source, destination):
