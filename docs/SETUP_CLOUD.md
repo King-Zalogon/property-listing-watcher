@@ -100,4 +100,7 @@ python manage.py cycle            # first push; open the Vercel URL and sign in
 Task Scheduler already runs `scheduled_run.bat`, which now runs the whole
 `cycle` (pull web triage → process "Add a site" requests → crawl → push).
 Twice a day is plenty; run `python manage.py cycle` any time for an on-demand
-refresh.
+refresh. To manually process a larger queue without crawling already-enabled
+sites, run `python manage.py cycle --no-crawl --request-limit 20`; each run is
+bounded at 20 requests, so repeat it to take the next batch. The default remains
+five requests per cycle.
