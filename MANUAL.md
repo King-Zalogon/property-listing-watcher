@@ -94,7 +94,14 @@ the area; **▲** = pricier. It appears only when at least 5 comparable listings
 exist; hover it for the median and sample size. Sort by **Cheapest vs area** to
 bring the best relative deals to the top.
 
-**Control panel & theme:** the sidebar has **Matches · Criteria · Duplicates ·
+**All listings:** Matches only shows listings that satisfy one of your searches. **All listings**
+(sidebar; `#/all` on the web) shows every active listing, matching or not, with its neighborhood,
+price, cost/m², site and a *Matches* column. Filter by neighborhood, site or *Matches a search*.
+Some sites publish no neighborhood (Antar, Bercovich, Daniel Cohen): those can never match a
+neighborhood filter, so choose **(no neighborhood)** in the Neighborhood filter to review them
+by hand.
+
+**Control panel & theme:** the sidebar has **Matches · All listings · Criteria · Duplicates ·
 Sites · Runs · Candidates · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
 default; your choice is remembered). Every page, including Matches, asks you to
 log in (the superuser from setup) the first time. The UI is responsive (narrow
