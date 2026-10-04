@@ -17,11 +17,15 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from watcher.fetch.fetcher import SiteClient, build_fetcher
-from watcher.models import Platform, Site, SiteConfig, SiteHealth
+from watcher.models import Platform, Site, SiteHealth
 from watcher.platforms.detector import detect_platform
-from watcher.platforms.presets import preset_for
-from watcher.platforms.registry import resolve_adapter
+from watcher.platforms.registry import (
+    platform_for_spec,
+    resolve_adapter,
+    resolve_onboarding_spec,
+)
 from watcher.services import crawl_lock, preflight, site_quality
+from watcher.services.site_config import store_site_config
 from watcher.services.site_identity import find_existing_site
 
 _XINTEL_INM_RE = re.compile(r"""['"]inm['"]\s*:\s*['"]([A-Za-z0-9]+)['"]""")
@@ -88,11 +92,12 @@ class Command(BaseCommand):
             resp, base_url, client = self._get_homepage(fetcher, site, base_url)
             if resp.status_code != 200:
                 raise CommandError(f"Homepage returned HTTP {resp.status_code}")
-            platform = detect_platform(resp.text)
+            detected_platform = detect_platform(resp.text)
+            spec, spec_origin = resolve_onboarding_spec(site, detected_platform)
+            platform = platform_for_spec(detected_platform, spec_origin)
             site.platform = platform
             self.stdout.write(self.style.SUCCESS(f"platform={platform}"))
 
-            spec = preset_for(platform)
             adapter, site_config_override = self._build_adapter(site, client, platform, spec, resp.text)
             if adapter is None:
                 self._report_unsupported(platform, resp.text)
@@ -102,9 +107,11 @@ class Command(BaseCommand):
             self._print_dry_run(result)
 
             if options["auto_approve"]:
-                self._handle_auto_approve(site, spec, platform, site_config_override, result)
+                self._handle_auto_approve(
+                    site, spec, spec_origin, platform, site_config_override, result
+                )
             elif options["save"]:
-                self._persist(site, spec, site_config_override, enabled=False)
+                self._persist(site, spec, site_config_override, enabled=False, origin=spec_origin)
                 self.stdout.write(self.style.SUCCESS(
                     f"\nSaved '{site.name}' DISABLED. Review in admin, then set enabled=True to crawl."
                 ))
@@ -189,14 +196,14 @@ class Command(BaseCommand):
 
     # --- --auto-approve ------------------------------------------------------
 
-    def _handle_auto_approve(self, site, spec, platform, site_config_override, result):
+    def _handle_auto_approve(self, site, spec, origin, platform, site_config_override, result):
         failures = self._gate_failures(platform, result, site.base_url)
         if failures:
             self.stdout.write(self.style.ERROR("\nAuto-approve gates failed (nothing written):"))
             for reason in failures:
                 self.stdout.write(f"  - {reason}")
             return
-        self._persist(site, spec, site_config_override, enabled=True)
+        self._persist(site, spec, site_config_override, enabled=True, origin=origin)
         self.stdout.write(self.style.SUCCESS(
             f"\nAuto-approved and enabled: {site.name} — {len(result.listings)} listings, platform={platform}"
         ))
@@ -246,7 +253,7 @@ class Command(BaseCommand):
         return populated >= 3
 
     @transaction.atomic  # a failure must not leave a Site without its health/config rows
-    def _persist(self, site, spec, site_config_override, enabled):
+    def _persist(self, site, spec, site_config_override, enabled, origin=None):
         site.enabled = enabled
         if site_config_override:
             site.site_config = site_config_override
@@ -257,12 +264,4 @@ class Command(BaseCommand):
             # against the quality gates and their alerts held (services/site_quality).
             health.probation_runs_left = site_quality.PROBATION_RUNS
             health.save(update_fields=["probation_runs_left"])
-        if spec is not None:
-            SiteConfig.objects.create(
-                site=site,
-                source_type=spec.get("source_type", SiteConfig.SourceType.SELECTORS),
-                # Synthesized specs (onboarding/synth.py) are induced, not a preset.
-                selector_origin=(SiteConfig.Origin.INDUCED if spec.get("synthesized")
-                                 else SiteConfig.Origin.PRESET),
-                spec=spec,
-            )
+        store_site_config(site, spec, origin)
