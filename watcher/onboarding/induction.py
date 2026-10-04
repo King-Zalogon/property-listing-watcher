@@ -6,7 +6,7 @@ example" capability for unknown-but-templated sites. Output is deterministic
 selectors that drop straight into a SiteConfig.spec, so runtime parsing stays
 selector-based (never an LLM).
 """
-from selectolax.parser import HTMLParser
+from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 
 def _text(node):
