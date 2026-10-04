@@ -164,7 +164,7 @@ def test_alerts_for_a_probation_site_are_held_then_released(db):
     health.save()
     released = _Recording()
     assert run_alerts([], notifier=released) == 1                      # probation over: the match alerts once
-    assert released.sends[0][0].kind == "new_match"
+    assert [i.title for i in released.sends[0]] == ["1 new match"]
 
 
 # --- activate_sites ---------------------------------------------------------------------------------

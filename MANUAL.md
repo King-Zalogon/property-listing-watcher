@@ -249,7 +249,7 @@ changed (e.g. "Price max: 80000 → 90000"). Fields, in plain language:
 | **Price currency** | Comparison currency (USD). ARS listings are auto-converted. |
 | **Price min / max** | USD bounds. The 45 000 floor also drops `$1`/placeholder listings. Leave max blank for "no upper limit". |
 | **m2 min / max** | Floor-area bounds in m². |
-| **Property types** | Empty = any; otherwise a list like `["Departamento","PH"]`. |
+| **Property types** | Empty = any; otherwise a list like `Departamento, PH`. A minus in front **excludes** a word: `-Local, -Fondo de comercio` keeps every type except those (whole words, any case or accent: `-local` also drops "Local comercial", not "Localidad"). You can mix both: `Departamento, -Local`. |
 | **Rooms min / max** | Optional room-count bounds. |
 
 Changes take effect on the next page load / next `run_watch` — no restart needed.
@@ -290,6 +290,10 @@ something actionable happens — never for "nothing changed":
 - a **price drop** on a listing you're already matching,
 - a **reserved → active** reopening (an opportunity coming back),
 - a pending **duplicate** to review.
+
+A run sends **one** notification, however much it found, and it only gives the counts
+(e.g. "311 new matches, 2 price drops") with a button to open the app: the listings
+are on the Matches page, not in the pop-up.
 
 Each event alerts **once** (a second, different price drop alerts again; the same
 one doesn't). Normal quiet operation = nothing matched, which is expected when
