@@ -62,11 +62,11 @@ class CloudClient:
                 headers={"Prefer": "resolution=merge-duplicates,return=minimal"}))
         return len(rows)
 
-    def insert(self, table, rows):
+    def insert(self, table, rows, chunk_size=CHUNK):
         """Plain insert (tables without a natural key); returns count."""
         rows = list(rows)
-        for i in range(0, len(rows), CHUNK):
-            self._check(self._http.post(f"/{table}", json=rows[i:i + CHUNK],
+        for i in range(0, len(rows), chunk_size):
+            self._check(self._http.post(f"/{table}", json=rows[i:i + chunk_size],
                                         headers={"Prefer": "return=minimal"}))
         return len(rows)
 
@@ -83,3 +83,10 @@ class CloudClient:
 
     def delete(self, table, filters):
         self._check(self._http.delete(f"/{table}", params=filters))
+
+    def rpc(self, function, params=None):
+        """Call a service-only Postgres RPC and return its JSON result."""
+        resp = self._check(self._http.post(f"/rpc/{function}", json=params or {}))
+        if not resp.content:
+            return None
+        return resp.json()

@@ -41,6 +41,11 @@ class Fetcher:
         self._throttle()
         last_exc = None
         for attempt in range(1, self.max_retries + 1):
+            from django.conf import settings
+
+            state_lease_check = settings.WATCHER.get("STATE_LEASE_CHECK")
+            if state_lease_check:
+                state_lease_check()
             crawl_lock.heartbeat()  # Issue #61: a live, progressing crawl is never taken over
             try:
                 resp = self._client.get(url, headers=headers)
