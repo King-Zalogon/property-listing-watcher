@@ -450,7 +450,15 @@ class DemoCloud:
                         "('https://www.inmobiliaria-nueva.com.ar/', 'saw a PH in Coghlan');"
                         "insert into site_requests (url, status, result, requested_at) values "
                         "('https://propiedades-norte.com.ar/', 'needs_review', "
-                        "'No known platform; listings rendered client-side.', now() - interval '2 days');")
+                        "'No known platform; listings rendered client-side.', now() - interval '2 days');"
+                        # The laptop's poller checked in a minute ago and finished a run request
+                        # an hour ago: the Sites page shows the Run now card in its normal state.
+                        "insert into sync_meta (key, value) values ('last_poll_at', "
+                        "to_char(now() at time zone 'utc' - interval '1 minute', "
+                        "'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'));"
+                        "insert into run_requests (status, result, started_at, finished_at) values "
+                        "('done', 'Hakim: 40 listings checked, 2 new, 1 price changes', "
+                        "now() - interval '65 minutes', now() - interval '1 hour');")
             run("cloud_sync", "--push")
         except BaseException:
             self.__exit__(None, None, None)

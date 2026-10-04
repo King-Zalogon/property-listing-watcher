@@ -2,7 +2,7 @@
 //   #/                 matches (filters in the hash query: show, sort, search, hide_seen)
 //   #/listing/<id>     one listing: price history, triage, note
 //   #/searches         the search criteria (filters): edit, add, delete; the laptop applies them
-//   #/sites            site health + recent runs
+//   #/sites            site health + recent runs + the Run now button
 //   #/requests         ask the laptop to start watching a new site
 import { api, ApiError, currentEmail, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
 import { missingAgencyUrls, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
@@ -399,11 +399,73 @@ function stat(label, value, detail, extra) {
 
 // ---- sites & runs -----------------------------------------------------------------
 
+// "Run now": leaves a request the laptop's poller picks up. The card says whether the laptop is
+// alive (it stamps a check-in each poll), the state of the open request and the last result, and
+// refreshes itself while a request is open.
+const LAPTOP_QUIET_MINUTES = 20;
+let runCardTimer = null;
+
+function laptopLine(seen) {
+  if (!seen) {
+    return { text: "The laptop has never checked in for run requests. Set up the poller (scheduled_poll.bat, see the manual).", warn: true };
+  }
+  const minutes = (Date.now() - new Date(seen).getTime()) / 60000;
+  const text = `Laptop last checked in ${ago(seen)}.`;
+  return minutes > LAPTOP_QUIET_MINUTES
+    ? { text: `${text} It may be off or asleep: a request waits until it is back.`, warn: true }
+    : { text, warn: false };
+}
+
+function runStateLine(req) {
+  if (!req) return "No run requested yet.";
+  if (req.status === "pending") return "Requested. Waiting for the laptop to pick it up…";
+  if (req.status === "running") return `Running on the laptop since ${ago(req.started_at)}…`;
+  const when = ago(req.finished_at || req.updated_at);
+  return req.status === "done"
+    ? `Last run finished ${when}: ${req.result || "done"}`
+    : `Last run failed ${when}: ${req.result || "unknown error"}`;
+}
+
+async function runNowCard() {
+  const [req, seen] = await Promise.all([api.lastRunRequest(), api.laptopLastSeen()]);
+  const open = req && (req.status === "pending" || req.status === "running");
+  // A cycle can outlast the 5-minute poll, which then skips its check-ins: while a run is in
+  // progress the laptop is obviously alive, so don't warn that it went quiet.
+  const laptop = req && req.status === "running" ? { text: "The laptop is working on it.", warn: false } : laptopLine(seen);
+  const button = el("button", { class: "btn btn-primary", type: "button", disabled: Boolean(open), onclick: async () => {
+    button.disabled = true;
+    try {
+      await api.requestRun();
+      toast("Requested. Your laptop starts it within a few minutes.");
+    } catch (err) {
+      toast(err.status === 409 ? "A run is already waiting or running." : `Couldn't request: ${err.message}`);
+    }
+    route();
+  } }, open ? "Run requested" : "Run now");
+  const state = el("p", { class: "run-status", role: "status" }, runStateLine(req));
+  const cancel = req && req.status === "pending"
+    ? el("button", { class: "btn btn-small", type: "button", onclick: async () => {
+      try { await api.cancelRunRequest(req.id); route(); } catch (err) { toast(`Couldn't cancel: ${err.message}`); }
+    } }, "Cancel")
+    : null;
+  clearTimeout(runCardTimer);
+  if (open) {
+    runCardTimer = setTimeout(() => { if (parseHash().path === "/sites") route(); }, 10000);
+  }
+  return el("section", { class: "card run-now" },
+    el("h2", {}, "Run now"),
+    el("p", { class: "muted" }, "Ask your laptop for a full cycle: apply your filter edits, check requested sites, crawl, and publish the results here."),
+    el("div", { class: `banner ${laptop.warn ? "warn" : "ok"}` }, laptop.text),
+    state,
+    el("div", { class: "run-actions" }, button, cancel));
+}
+
 async function renderSites() {
-  const [sites, runs, fresh, proposals] = await Promise.all([api.sites(), api.runs(), freshnessLine(), api.proposals()]);
+  const [sites, runs, fresh, proposals, runCard] = await Promise.all([
+    api.sites(), api.runs(), freshnessLine(), api.proposals(), runNowCard()]);
   const paused = sites.filter((s) => s.paused);
   mount(main, 
-    el("h1", {}, "Sites & runs"), fresh,
+    el("h1", {}, "Sites & runs"), fresh, runCard,
     paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id))),
     el("div", { class: "table-wrap" }, el("table", { class: "stack" },
       el("thead", {}, el("tr", {}, ["Site", "Platform", "Status", "Last run", "Last success"].map((h) => el("th", {}, h)))),
