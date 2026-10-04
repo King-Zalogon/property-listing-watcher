@@ -36,7 +36,7 @@ def assert_cannot_touch(sb, table, attacker, victim, patch, owner_column="user_i
         for call in (client.patch(f"/{table}", params=params, json=patch),
                      client.patch(f"/{table}", params=params, json={owner_column: user_id_for(attacker)}),
                      client.delete(f"/{table}", params=params)):
-            assert call.status_code in (200, 204, 401, 403), call.text
+            assert call.status_code in (200, 204, 401, 403), (call.request.method, call.status_code, call.text)
             if call.status_code == 200:
                 assert call.json() == [], f"{table}: {attacker} reached {victim}'s rows"
         forged = client.post(f"/{table}", json={**patch, owner_column: victim_id})
