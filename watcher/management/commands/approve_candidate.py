@@ -12,7 +12,7 @@ Same single throttled Fetcher and robots.txt checks as every other triage.
 from django.core.management.base import BaseCommand, CommandError
 
 from watcher.models import RosterCandidate
-from watcher.services import crawl_lock
+from watcher.services import crawl_lock, preflight
 from watcher.services.roster_triage import APPROVE_BUDGET_SECONDS, approve_candidate
 
 
@@ -25,6 +25,7 @@ class Command(BaseCommand):
                             help="Stop the re-check after this many seconds (default %(default)s).")
 
     def handle(self, *args, **opts):
+        preflight.require_migrated()
         try:
             cand = RosterCandidate.objects.get(pk=opts["candidate_id"])
         except RosterCandidate.DoesNotExist:
