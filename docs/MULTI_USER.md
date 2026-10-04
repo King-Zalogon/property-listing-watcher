@@ -44,7 +44,7 @@ are small, so the binding limit is people-per-crawler politeness, not storage.
 |---|---|
 | Searches per user | 10 |
 | Pending site submissions per user | 5; 20 submissions per day |
-| Note length | 1 000 characters |
+| Note length | 2 000 characters (the existing database CHECK on `triage.note`) |
 | Run now | one open request globally, at least 15 min between runs, 3 per user per day |
 | Users at the start | tens; re-check `user_matches` volume after #160 with a 20 users x 2 000 listings measurement |
 
@@ -85,14 +85,14 @@ the migration must be safe when that user does not exist yet). Per-user rows ref
 
 ## Security checklist (Issue #167, blocks the first invitation)
 
-- [ ] CI guard for RLS plus the two-user isolation tests; Supabase Security Advisor run once
-- [ ] Per-user ownership with `on delete cascade` (#156)
+- [x] CI guard for RLS (derived from the migrations) plus the two-user isolation tests (#157, #167); [ ] Supabase Security Advisor run once (owner)
+- [x] Per-user ownership with `on delete cascade` (#156)
 - [ ] SSO with PKCE and `state` (#155)
-- [ ] SSRF protection on submitted URLs (#161)
-- [ ] Quotas in the database (#158, #161, #165)
+- [x] SSRF protection on submitted URLs (#161)
+- [x] Quotas in the database: searches (#158), submissions (#161); [ ] Run now (#165)
 - [ ] Admin-only actions in RLS (#162)
-- [ ] Notes rendered as text, length-capped, UI warns not to enter personal data
-- [ ] Secret scanning on; service_role rotated if in doubt; `SECRET_KEY` from the environment
+- [x] Notes rendered as text, length-capped (2 000), UI asks not to enter personal data
+- [x] `SECRET_KEY` from the environment (`PW_SECRET_KEY`, `cloud_check` warns); [ ] secret scanning / push protection (needs GitHub Advanced Security on a private repo: owner); [ ] service_role rotated if in doubt (owner)
 - [ ] Old DB backup removed from git history (done 2026-10-04; password rotated, sessions cleared)
 
 ## Rollout order
