@@ -7,7 +7,7 @@ from django.core.management.base import BaseCommand
 
 from watcher.fetch.fetcher import build_fetcher
 from watcher.models import Site, SiteHealth, WatchRun
-from watcher.services import crawl_lock
+from watcher.services import crawl_lock, preflight
 from watcher.services.alerts import run_alerts
 from watcher.services.config_repair import needs_repair, propose_repair
 from watcher.services.currency import fetch_fx_rate
@@ -43,6 +43,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        preflight.require_migrated()
         # Cross-process politeness lock (Issue #58). Taken before start_run so a
         # refused run leaves no dangling WatchRun. Scheduled runs wait for an
         # in-flight manual crawl, then skip; interactive ones fail fast (exit 75).

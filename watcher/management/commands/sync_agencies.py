@@ -15,7 +15,7 @@ from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
-from watcher.services import crawl_lock
+from watcher.services import crawl_lock, preflight
 from watcher.services.agency_list import (
     PUBLIC_LIST_URL,
     db_site_urls,
@@ -45,6 +45,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **opts):
+        preflight.require_migrated()
         list_url = opts["list_url"] or PUBLIC_LIST_URL
         try:
             public = fetch_public_list(list_url)
