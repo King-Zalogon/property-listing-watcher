@@ -19,7 +19,7 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
 from watcher.cloud.client import CloudClient, is_configured
-from watcher.cloud.site_requests import process_site_requests
+from watcher.cloud.site_requests import MAX_PER_CYCLE, MAX_REQUEST_LIMIT, process_site_requests
 from watcher.cloud.sync import SyncReport, pull, push
 from watcher.models import WatchRun
 from watcher.services import crawl_lock, preflight
@@ -32,9 +32,19 @@ class Command(BaseCommand):
         parser.add_argument("--no-crawl", action="store_true", help="Skip run_watch.")
         parser.add_argument("--no-cloud", action="store_true", help="Skip every cloud step.")
         parser.add_argument("--no-requests", action="store_true", help="Skip site requests.")
+        parser.add_argument(
+            "--request-limit",
+            type=int,
+            default=MAX_PER_CYCLE,
+            help=(f"Maximum pending site requests to check this cycle (1-{MAX_REQUEST_LIMIT}; "
+                  f"default: {MAX_PER_CYCLE})."),
+        )
         parser.add_argument("--trigger", choices=WatchRun.Trigger.values, default=WatchRun.Trigger.CLI)
 
     def handle(self, *args, **opts):
+        request_limit = opts["request_limit"]
+        if not 1 <= request_limit <= MAX_REQUEST_LIMIT:
+            raise CommandError(f"--request-limit must be between 1 and {MAX_REQUEST_LIMIT}.")
         preflight.require_migrated()
         cloud = not opts["no_cloud"] and is_configured()
         if not opts["no_cloud"] and not cloud:
@@ -67,7 +77,8 @@ class Command(BaseCommand):
             scheduled = opts["trigger"] == WatchRun.Trigger.SCHEDULED
             with crawl_lock.hold("cycle", wait=crawl_lock.SCHEDULED_WAIT_SECONDS if scheduled else 0):
                 if wants_requests:
-                    report = self._step("sites", failures, lambda: process_site_requests(client))
+                    report = self._step("sites", failures, lambda: process_site_requests(
+                        client, limit=opts["request_limit"]))
                     if report and report.processed and not opts["no_crawl"]:
                         # Keep the >=5s politeness gap between the requests' last
                         # fetch and the crawl's first (they use separate fetchers).

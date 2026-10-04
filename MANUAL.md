@@ -330,6 +330,21 @@ So scrapes run on their own a few times a day:
 5. **Conditions**: start only if a network connection is available.
 6. Click **Run** once to test, then check `run_watch.log`.
 
+**Manually process a larger site-request queue.** From PowerShell in the
+project folder, run:
+
+```powershell
+python manage.py cycle --no-crawl --request-limit 20
+```
+
+This pulls viewer decisions, checks up to 20 pending site requests in sequence,
+and pushes the results without crawling sites that are already enabled. Each
+request still goes through the normal URL safety and robots.txt checks, uses
+one Fetcher for the batch, respects the minimum request delay, and passes the
+existing quality checks. The limit defaults to 5 and cannot exceed 20; repeat
+the command to process the next batch. Cloud credentials must be configured on
+this laptop for the request queue to be available.
+
 **Only one crawl at a time.** Every crawl (scheduled `cycle`, **Run now**,
 **Check for new agencies**, **Approve**, or `run_watch` in a terminal) takes a
 lock file, `crawl.lock`, so the "≥5 s between requests across all sites" rule
