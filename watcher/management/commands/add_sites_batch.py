@@ -232,9 +232,9 @@ class Command(BaseCommand):
             row["status"] = "dry-run-ok"
             return row
 
-        self._persist(site, spec, origin, used_user_id)
+        probation = self._persist(site, spec, origin, used_user_id)
         row["status"] = "added"
-        row["reason"] += "; enabled on probation"
+        row["reason"] += f"; enabled on probation ({site_quality.PROBATION_RUNS} runs)" if probation else "; enabled"
         return row
 
     def _resolve_spec(self, platform, hint, site, client, html):
@@ -297,7 +297,8 @@ class Command(BaseCommand):
             site.site_config = {**(site.site_config or {}), "user_id": used_user_id}
         site.save()
         health, _ = SiteHealth.objects.get_or_create(site=site)
-        if spec is not None or site.platform == Platform.OTHER:
+        probation = spec is not None or site.platform == Platform.OTHER
+        if probation:
             health.probation_runs_left = site_quality.PROBATION_RUNS
             health.save(update_fields=["probation_runs_left"])
         if spec is not None:
@@ -308,6 +309,7 @@ class Command(BaseCommand):
                 spec=spec,
                 notes=spec.get("notes", ""),
             )
+        return probation
 
     def _print_report(self, rows):
         self.stdout.write("")
