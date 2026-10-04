@@ -2,8 +2,12 @@
 Supabase emulator (real Postgres + PostgREST). Skipped when the binaries
 aren't installed (scripts/get-postgrest.sh + a Postgres server)."""
 import os
+import sqlite3
+import subprocess
+import sys
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import httpx
 import pytest
@@ -11,6 +15,15 @@ from django.utils import timezone
 
 from watcher.cloud import run_requests
 from watcher.cloud.client import CloudClient
+from watcher.cloud.state import (
+    LEASE_SECONDS,
+    CloudStateBusy,
+    CloudStateError,
+    StateLease,
+    publish_snapshot,
+    restore_snapshot,
+    seed,
+)
 from watcher.cloud.sync import pull_criteria, pull_triage, push, sync
 from watcher.devtools import cloudstack
 from watcher.models import Listing, Observation, SearchCriteria
@@ -89,6 +102,12 @@ def shared_stack():
 @pytest.fixture
 def sb(stack, settings, db):
     stack.psql(f"truncate {TABLES} restart identity cascade;")
+    stack.psql("""
+        truncate public.crawler_state_chunks, public.crawler_state_snapshots cascade;
+        insert into public.crawler_state_meta (id) values (1)
+        on conflict (id) do update
+          set current_snapshot = null, lease_token = null, lease_expires_at = null;
+    """)
     settings.WATCHER = {**settings.WATCHER, "VIEWER_EMAILS": [VIEWER]}
     return stack
 
@@ -357,6 +376,173 @@ def test_cloud_check_flags_anon_key(configured, settings):
     settings.WATCHER = {**settings.WATCHER, "SUPABASE_SERVICE_KEY": configured.anon_key}
     with pytest.raises(CommandError):
         call_command("cloud_check", stdout=__import__("io").StringIO())
+
+
+def _write_state(path, value):
+    with sqlite3.connect(path) as db:
+        db.execute("create table state_probe (value text not null)")
+        db.execute("insert into state_probe values (?)", [value])
+
+
+def _read_state(path):
+    with sqlite3.connect(path) as db:
+        return db.execute("select value from state_probe").fetchone()[0]
+
+
+def test_private_crawler_state_is_service_role_only(sb):
+    checks = sb.psql("""
+        select
+          (select relrowsecurity from pg_class where oid = 'public.crawler_state_snapshots'::regclass),
+          has_table_privilege('anon', 'public.crawler_state_snapshots', 'select'),
+          has_table_privilege('authenticated', 'public.crawler_state_chunks', 'select'),
+          has_table_privilege('service_role', 'public.crawler_state_snapshots', 'select'),
+          has_function_privilege('anon', 'public.claim_crawler_state_lease(uuid,integer)', 'execute'),
+          has_function_privilege('service_role', 'public.claim_crawler_state_lease(uuid,integer)', 'execute');
+    """)
+    assert checks == "t|f|f|t|f|t"
+
+
+def test_shared_state_lease_serializes_cycles(sb, cloud):
+    first_token, second_token = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"
+    with StateLease(cloud, token=first_token) as lease:
+        lease.assert_owned()
+        lease.renew_now()
+        assert cloud.rpc("claim_crawler_state_lease", {
+            "p_token": second_token, "p_lease_seconds": 300,
+        }) is False
+    assert cloud.rpc("claim_crawler_state_lease", {
+        "p_token": second_token, "p_lease_seconds": 300,
+    }) is True
+    assert cloud.rpc("release_crawler_state_lease", {"p_token": second_token}) is True
+
+
+def test_shared_state_lease_stops_after_long_pause(sb, cloud):
+    with StateLease(cloud) as lease:
+        lease._last_renewed -= LEASE_SECONDS
+        with pytest.raises(CloudStateBusy, match="lease was lost"):
+            lease.assert_owned()
+
+
+def test_fetcher_checks_shared_lease_before_network_request(sb, settings):
+    from watcher.fetch.fetcher import Fetcher
+
+    def lease_lost():
+        raise CloudStateBusy("lease lost")
+
+    settings.WATCHER = {**settings.WATCHER, "STATE_LEASE_CHECK": lease_lost}
+    fetcher = Fetcher("test-agent", delay_seconds=0, max_retries=1)
+    try:
+        with pytest.raises(CloudStateBusy, match="lease lost"):
+            fetcher.get("https://example.invalid/")
+    finally:
+        fetcher.close()
+
+
+def test_shared_state_seed_restore_and_publish_keeps_previous(sb, cloud, tmp_path):
+    source = tmp_path / "source.sqlite3"
+    _write_state(source, "from laptop")
+
+    with StateLease(cloud) as lease:
+        first = seed(cloud, lease, source=source)
+    with pytest.raises(CloudStateError, match="already exists"):
+        with StateLease(cloud) as lease:
+            seed(cloud, lease, source=source)
+
+    _write_next_state(source, "after hosted cycle")
+    with StateLease(cloud) as lease:
+        second = publish_snapshot(cloud, lease, source, expected_snapshot=first["id"])
+    manifests = cloud.select("crawler_state_snapshots", {"select": "id,published_at"})
+    assert {row["id"] for row in manifests} == {first["id"], second["id"]}
+    assert all(row["published_at"] for row in manifests)
+
+    destination = tmp_path / "hosted.sqlite3"
+    _write_state(destination, "empty runner")
+    with StateLease(cloud) as lease:
+        restored = restore_snapshot(cloud, lease, destination=destination)
+    assert restored["id"] == second["id"]
+    assert _read_state(destination) == "after hosted cycle"
+
+
+def _write_next_state(path, value):
+    with sqlite3.connect(path) as db:
+        db.execute("update state_probe set value = ?", [value])
+
+
+def test_corrupt_checkpoint_does_not_replace_local_state(sb, cloud, tmp_path):
+    source = tmp_path / "source.sqlite3"
+    destination = tmp_path / "destination.sqlite3"
+    _write_state(source, "valid remote state")
+    _write_state(destination, "preserve local state")
+    with StateLease(cloud) as lease:
+        manifest = seed(cloud, lease, source=source)
+
+    chunk = cloud.select("crawler_state_chunks", {
+        "select": "payload", "snapshot_id": f"eq.{manifest['id']}", "chunk_index": "eq.0",
+    })[0]
+    corrupt_payload = ("A" if not chunk["payload"].startswith("A") else "B") + chunk["payload"][1:]
+    cloud.update("crawler_state_chunks", {
+        "snapshot_id": f"eq.{manifest['id']}", "chunk_index": "eq.0",
+    }, {"payload": corrupt_payload})
+    with pytest.raises(CloudStateError, match="checksum"):
+        with StateLease(cloud) as lease:
+            restore_snapshot(cloud, lease, destination=destination)
+    assert _read_state(destination) == "preserve local state"
+
+
+def test_incomplete_checkpoint_does_not_replace_local_state(sb, cloud, tmp_path):
+    source = tmp_path / "source.sqlite3"
+    destination = tmp_path / "destination.sqlite3"
+    _write_state(source, "valid remote state")
+    _write_state(destination, "preserve local state")
+    with StateLease(cloud) as lease:
+        manifest = seed(cloud, lease, source=source)
+
+    cloud.delete("crawler_state_chunks", {
+        "snapshot_id": f"eq.{manifest['id']}", "chunk_index": "eq.0",
+    })
+    with pytest.raises(CloudStateError, match="missing|incomplete"):
+        with StateLease(cloud) as lease:
+            restore_snapshot(cloud, lease, destination=destination)
+    assert _read_state(destination) == "preserve local state"
+
+
+def test_shared_cycle_restores_checkpoint_before_processing(configured, tmp_path):
+    source = tmp_path / "laptop.sqlite3"
+    hosted = tmp_path / "hosted.sqlite3"
+    env = {
+        **os.environ,
+        "PW_DB_PATH": str(source),
+        "PW_CRAWL_LOCK": str(tmp_path / "crawl.lock"),
+        "PW_SUPABASE_URL": configured.url,
+        "PW_SUPABASE_SERVICE_KEY": configured.service_key,
+        "PW_VIEWER_EMAILS": VIEWER,
+        "PW_NOTIFIER": "none",
+    }
+
+    def manage(db_path, *args):
+        subprocess.run(
+            [sys.executable, "manage.py", *args], cwd=Path(__file__).resolve().parents[2],
+            env={**env, "PW_DB_PATH": str(db_path)}, check=True, capture_output=True, text=True, timeout=90,
+        )
+
+    manage(source, "migrate", "--noinput")
+    manage(source, "shell", "-c", (
+        "from watcher.models import SearchCriteria; "
+        "SearchCriteria.objects.create(name='checkpoint marker')"
+    ))
+    manage(source, "cloud_state", "seed")
+    with CloudClient(url=configured.url, service_key=configured.service_key) as cloud:
+        first_snapshot = cloud.select("crawler_state_meta", {
+            "select": "current_snapshot", "id": "eq.1",
+        })[0]["current_snapshot"]
+        manage(hosted, "cycle", "--shared-state", "--no-crawl", "--trigger", "manual")
+
+        assert configured.psql("select count(*) from search_criteria where name = 'checkpoint marker'") == "1"
+        next_snapshot = cloud.select("crawler_state_meta", {
+            "select": "current_snapshot", "id": "eq.1",
+        })[0]["current_snapshot"]
+        assert next_snapshot != first_snapshot
+        assert configured.psql("select count(*) from runs") == "0"
 
 
 def test_private_network_request_is_rejected_without_crawl(sb, cloud):
