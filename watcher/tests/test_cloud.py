@@ -1007,7 +1007,7 @@ def test_the_migration_refuses_to_orphan_rows_when_no_owner_account_exists():
 # -- 10 live searches per person (Issue #158) ----------------------------------------------------------
 
 def test_a_person_cannot_hold_more_than_ten_live_searches_but_the_laptop_may(sb, cloud, match_world):
-    sb.psql(f"insert into viewers values ('{ANA}') on conflict do nothing;")
+    sb.psql(f"insert into viewers values ('{ANA}'), ('{VIEWER}') on conflict do nothing;")
     with _as(sb, ANA) as a:
         for i in range(10):
             assert a.post("/search_criteria", json={"name": f"s{i}"}).status_code == 201
