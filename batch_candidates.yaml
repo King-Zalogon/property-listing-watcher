@@ -101,3 +101,14 @@
 - name: "Ashardjian"
   url: "https://ashardjian.com.ar"
   platform_hint: custom
+
+# --- Issue #93: Argenprop/Adinco template, read-only JSON search (owner-authorised) ---
+- name: "Antar Propiedades"
+  url: "https://www.antarpropiedades.com.ar"
+  platform_hint: custom
+- name: "Bercovich Propiedades"
+  url: "https://www.bercovichprop.com.ar"
+  platform_hint: custom
+- name: "Daniel Cohen Propiedades"
+  url: "https://www.danielcohenprop.com.ar"
+  platform_hint: custom
