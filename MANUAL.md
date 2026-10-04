@@ -94,6 +94,12 @@ the area; **▲** = pricier. It appears only when at least 5 comparable listings
 exist; hover it for the median and sample size. Sort by **Cheapest vs area** to
 bring the best relative deals to the top.
 
+**Trying the integration version:** `run_integration.cmd` (kept out of git, so it survives branch switches;
+if it is missing, ask for it again) unpacks `origin/integration` into `.integration/app` and runs it on
+http://127.0.0.1:8000/ with its own database copy `db.integration.sqlite3` (made from your real one on first run;
+`run_integration.cmd fresh` re-copies it, `run_integration.cmd real` uses the real database and applies migrations to it).
+Stop the normal launcher first (same port).
+
 **Control panel & theme:** the sidebar has **Matches · Criteria · Duplicates ·
 Sites · Runs · Candidates · Settings · Admin · Shut down**, plus a **🌓 Theme** button (dark by
 default; your choice is remembered). Every page, including Matches, asks you to
