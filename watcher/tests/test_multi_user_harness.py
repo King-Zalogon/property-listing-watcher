@@ -30,6 +30,9 @@ create table public.leaky_notes (
 alter table public.leaky_notes enable row level security;
 grant select, insert, update, delete on public.leaky_notes to authenticated;
 create policy leaky_notes_any on public.leaky_notes for all to authenticated using (public.is_viewer());
+
+grant all on public.scoped_notes, public.leaky_notes to service_role;
+grant usage on all sequences in schema public to authenticated, service_role;
 """
 
 
