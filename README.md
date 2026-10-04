@@ -122,12 +122,11 @@ python manage.py prune_observations  # bounded retention (keep>=N, window)
 Enable a periodic positive **heartbeat** with `PW_HEARTBEAT=1` and schedule
 `heartbeat` (e.g. weekly). Its purpose is affirmative proof of life.
 
-> **Inherent limit (read this):** if the machine is off or Task Scheduler never
-> fires, **nothing runs and nothing can self-alert** — not even the failure
-> alerts. The heartbeat's *absence* is then your only signal, so note its cadence
-> (e.g. weekly) and treat missing heartbeats as "investigate". As an external
-> backstop, configure Task Scheduler's own **"on failure"** action / its history
-> and email options, independent of this app.
+> **Inherent limit (read this):** if neither the laptop schedule nor the
+> configured GitHub Actions schedule runs, **nothing runs and nothing can
+> self-alert**. The heartbeat's *absence* is then your signal, so note its
+> cadence and treat missing heartbeats as "investigate". Check both Task
+> Scheduler history and the **Hosted property cycle** workflow in GitHub Actions.
 
 > **Honest expectation:** with the stored 45–80k / Villa Urquiza criteria, the
 > cheapest Villa Urquiza sale stock across the three agencies is ~USD 83k, so
@@ -227,25 +226,27 @@ links, confirm parsed fields and inclusion/exclusion look right; the stored
 
 ## Scheduling on Windows (Task Scheduler)
 
-`run_watch` is a plain management command, so any trigger works. On Windows,
-Task Scheduler is the simplest robust option (no long-running process). For
-unattended runs, set `PW_NOTIFIER=email` in `.env` — desktop toasts need an
-active session, self-email does not.
+`scheduled_run.bat` runs `cycle --shared-state`, restoring and checkpointing the
+private shared database around each cycle. Seed the checkpoint and configure
+the protected Actions environment first; see `docs/SETUP_CLOUD.md`. On Windows,
+Task Scheduler remains an option. For unattended local alerts, set
+`PW_NOTIFIER=email` in `.env` — desktop toasts need an active session, self-email
+does not.
 
 1. Use the provided `scheduled_run.bat` in the project root (it activates the
-   conda env and runs the crawl), or create your own:
+   conda env and runs the shared-state cycle), or create your own:
    ```bat
    @echo off
    cd /d "%~dp0"
    call conda activate property-watcher
-   python manage.py run_watch >> run_watch.log 2>&1
+   python manage.py cycle --shared-state --trigger scheduled >> run_watch.log 2>&1
    ```
 2. Open **Task Scheduler → Create Task**.
    - *General*: "Property Watcher"; run whether logged on or not.
-   - *Triggers*: New → Daily, **repeat every 8 hours** (≈3×/day; there is no
-     urgency — keep it gentle).
+   - *Triggers*: New → Daily. Keep this as the only routine schedule if you
+     do not want an additional hosted run each day.
    - *Actions*: New → Start a program → Program: the full path to
-     `run_watch.bat`. Start in: the project directory.
+     `scheduled_run.bat`. Start in: the project directory.
    - *Conditions*: start only if a network connection is available.
 3. Test with **Run** in Task Scheduler, then check `run_watch.log`.
 
