@@ -711,7 +711,7 @@ function searchCard(search) {
   const [rmaxField, rmax] = number("rooms_max", "Rooms max", search.rooms_max);
   const [hoodField, hoods] = text("neighborhoods", "Neighborhoods (comma-separated, e.g. Villa Urquiza, Belgrano)",
     listText(search.neighborhoods), { wide: true });
-  const [typeField, types] = text("property_types", "Property types (comma-separated; blank for any)",
+  const [typeField, types] = text("property_types", "Property types (comma-separated; blank for any; a minus excludes, e.g. -Local, -Fondo de comercio)",
     listText(search.property_types), { wide: true });
   const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
   const fail = (message) => { error.textContent = message; error.hidden = false; save.disabled = false; };
