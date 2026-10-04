@@ -15,7 +15,7 @@ import json
 import re
 
 import httpx
-from selectolax.parser import HTMLParser
+from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 DEFAULT_BASE = "http://localhost:11434"
 CHAT_ENDPOINT = "/v1/chat/completions"
