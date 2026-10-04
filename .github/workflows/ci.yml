@@ -19,6 +19,18 @@ jobs:
         run: for f in web/*.js web/*.mjs; do node --check "$f"; done
       - name: Migrations are up to date
         run: python manage.py makemigrations --check --dry-run
+      - name: Supabase migration versions are unique
+        run: |
+          python - <<'PY'
+          from collections import Counter
+          from pathlib import Path
+
+          files = sorted(Path("supabase/migrations").glob("*.sql"))
+          versions = [path.name.split("_", 1)[0] for path in files]
+          duplicates = sorted(version for version, count in Counter(versions).items() if count > 1)
+          if duplicates:
+              raise SystemExit(f"Duplicate Supabase migration version(s): {', '.join(duplicates)}")
+          PY
       - name: Lock files match requirements*.txt
         # uv keeps the pins already in the output file, so this only changes
         # the lock when a requirements*.txt edit wasn't re-locked.
