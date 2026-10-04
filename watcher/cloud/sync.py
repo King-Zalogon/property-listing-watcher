@@ -34,7 +34,13 @@ from ..models import (
     WatchRun,
 )
 from ..normalize import compute_cost_per_m2
-from ..services.matching import _candidates, all_matches
+from ..services.matching import (
+    _attach_area,
+    _build_match,
+    _candidates,
+    area_medians,
+    merge_matches,
+)
 from ..services.price_history import price_points
 from ..services.run_log import summarize
 from .client import CloudError
@@ -105,11 +111,20 @@ def listing_rows():
     """Full rows for active/reserved listings (with match data), and short
     status-only rows for delisted ones (so the web shows them as gone)."""
     now = timezone.now()
-    matches = {m.listing.id: m for m in all_matches()}
+    candidates = _candidates()
+    owner_matches = {m.listing.id: m for m in merge_matches(
+        SearchCriteria.objects.filter(enabled=True).order_by("id"), candidates)}
+    medians = area_medians(candidates)
     full = []
-    for listing in _candidates():
+    for listing in candidates:
         obs = listing.recent_obs[0] if listing.recent_obs else None
-        m = matches.get(listing.id)
+        owned = owner_matches.get(listing.id)        # the owner's matches (is_match / searches)
+        # New / price change / area comparison belong to the listing, not to a person: every active
+        # listing carries them, so each person's matches (user_matches) can show them.
+        m = owned
+        if m is None and obs is not None:
+            m = _build_match(listing)
+            _attach_area(m, medians)
         pct = m.price_change.pct if m and m.price_change and m.price_change.pct is not None else None
         full.append(_row(
             id=listing.id, site_id=listing.site_id, publication_id=listing.publication_id,
@@ -123,7 +138,7 @@ def listing_rows():
             cost_per_m2=compute_cost_per_m2(obs.usd_price, obs.match_m2) if obs else None,
             m2=obs.match_m2 if obs else None, surface_kind=(obs.surface_kind if obs else "") or "",
             rooms=obs.rooms if obs else None,
-            is_match=m is not None, searches=m.searches if m else [],
+            is_match=owned is not None, searches=owned.searches if owned else [],
             is_new=bool(m and m.is_new), price_change_pct=float(pct) if pct is not None else None,
             vs_area_pct=m.vs_area_pct if m else None,
             area_median=m.area.median if m and m.area else None,
@@ -225,6 +240,58 @@ def _prune_criteria(client, owner):
     return len(gone)
 
 
+def user_match_sets(client, report=None):
+    """``{user_id: {listing_id: [search names]}}`` for the owner (local searches) and everyone else
+    (their cloud searches). A person with no enabled search has no entry. None when the owner cannot
+    be resolved (then nothing is computed or deleted)."""
+    owner = owner_id(client, report)
+    if not owner:
+        return None
+    candidates = _candidates()
+    sets = {}
+    mine = merge_matches(SearchCriteria.objects.filter(enabled=True).order_by("id"), candidates)
+    if mine:
+        sets[owner] = {m.listing.id: list(m.searches) for m in mine}
+    for user_id, searches in other_users_searches(client, report).items():
+        matches = merge_matches(searches, candidates, search_id=lambda c: c.cloud_id)
+        if matches:
+            sets[user_id] = {m.listing.id: list(m.searches) for m in matches}
+    return sets
+
+
+def push_user_matches(client, report=None):
+    """Make the cloud's ``user_matches`` equal the computed sets, writing only the difference: new or
+    changed rows are upserted and rows that no longer match (or a person who removed every search) are
+    deleted. Returns the number of rows written."""
+    report = report or SyncReport()
+    sets = user_match_sets(client, report)
+    if sets is None:
+        return 0
+    try:
+        existing = {}
+        for row in client.select("user_matches", {"select": "user_id,listing_id,searches"}):
+            existing.setdefault(row["user_id"], {})[row["listing_id"]] = list(row["searches"] or [])
+    except CloudError as exc:      # the table is not there yet: the rest of the sync still runs
+        report.warnings.append(f"user matches not pushed ({exc})")
+        return 0
+    upserts, deletes = [], {}
+    for user_id, wanted in sets.items():
+        have = existing.get(user_id, {})
+        upserts += [_row(user_id=user_id, listing_id=lid, searches=names, updated_at=timezone.now())
+                    for lid, names in wanted.items() if have.get(lid) != names]
+        for lid in set(have) - set(wanted):
+            deletes.setdefault(user_id, []).append(lid)
+    for user_id in set(existing) - set(sets):          # nobody's search matches anything any more
+        deletes.setdefault(user_id, []).extend(existing[user_id])
+    written = client.upsert("user_matches", upserts, on_conflict="user_id,listing_id") if upserts else 0
+    for user_id, ids in deletes.items():
+        for i in range(0, len(ids), 200):
+            chunk = ids[i:i + 200]
+            client.delete("user_matches", {"user_id": f"eq.{user_id}",
+                                           "listing_id": "in.(" + ",".join(str(x) for x in chunk) + ")"})
+    return written + sum(len(v) for v in deletes.values())
+
+
 def push(client, report=None):
     report = report or SyncReport()
     started = timezone.now()
@@ -252,6 +319,7 @@ def push(client, report=None):
         # applied yet. Everything else must still sync, and the criteria are retried next time.
         criteria_ok = False
         report.warnings.append(f"search criteria not pushed ({exc})")
+    report.pushed["user_matches"] = push_user_matches(client, report)
     report.pushed["candidates"] = publish_candidates(client)
     report.pushed["proposals"] = push_proposals(client)
     client.upsert("sync_meta", [_row(key="last_push_at", value=started.isoformat(),

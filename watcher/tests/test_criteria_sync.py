@@ -219,7 +219,8 @@ def test_missing_cloud_table_only_skips_the_criteria_part(search):
     report = SyncReport()
     pull_criteria(cloud, report)
     push(cloud, report)
-    assert len(report.warnings) == 2 and "not pulled" in report.warnings[0] and "not pushed" in report.warnings[1]
+    assert len(report.warnings) == 3 and "not pulled" in report.warnings[0] and "not pushed" in report.warnings[1]
+    assert "other people's searches not read" in report.warnings[2]
     assert "WARNING search criteria not pushed" in report.line()
     assert "triage" in report.pushed                     # the rest of the push still ran
     assert SearchCriteria.objects.get(pk=search.pk).name == "v1"
