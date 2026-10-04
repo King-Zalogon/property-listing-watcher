@@ -73,6 +73,7 @@ def test_tokko_candidate_added_with_no_siteconfig(monkeypatch, tmp_path):
     assert site.platform == Platform.TOKKO
     assert site.enabled is True            # passed the quality gates (Issue #108)
     assert site.health.probation_runs_left == 0   # a dedicated adapter needs no probation
+    assert "; enabled" in out and "probation" not in out   # and the report does not claim one (#123)
     assert not SiteConfig.objects.filter(site=site).exists()
 
 
@@ -164,6 +165,7 @@ def test_manual_spec_overrides_tokko_fingerprint_false_positive(monkeypatch, tmp
     site = Site.objects.get(base_url=guimat_base)
     assert site.platform == Platform.OTHER  # not left as the tokko false-positive
     assert site.enabled is True and site.health.probation_runs_left == 3  # config-driven: on probation
+    assert "enabled on probation (3 runs)" in out
     config = SiteConfig.objects.get(site=site)
     assert config.selector_origin == SiteConfig.Origin.MANUAL
 
