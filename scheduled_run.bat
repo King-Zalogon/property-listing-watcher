@@ -1,7 +1,7 @@
 @echo off
 REM ===================================================================
-REM  Unattended crawl for Windows Task Scheduler (point a daily/8-hourly
-REM  trigger at this file). Logs to run_watch.log in the project folder.
+REM  Shared-state cycle for Windows Task Scheduler. Keep the Supabase secrets
+REM  in .env and seed the private checkpoint once with `cloud_state seed`.
 REM ===================================================================
 setlocal
 cd /d "%~dp0"
@@ -17,5 +17,5 @@ if not exist "%PYEXE%" (
   exit /b 1
 )
 
-"%PYEXE%" manage.py cycle --trigger scheduled >> run_watch.log 2>&1
+"%PYEXE%" manage.py cycle --shared-state --trigger scheduled >> run_watch.log 2>&1
 endlocal

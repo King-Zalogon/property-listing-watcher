@@ -272,6 +272,9 @@ class Command(BaseCommand):
     def _blocked_index_urls(self, site, client, spec):
         if spec is None:
             return []
+        if spec.get("api"):  # a JSON search API: the endpoint itself must be allowed by robots.txt
+            api_url = urljoin(site.base_url, spec["api"]["url"])
+            return [] if client.robots.allowed(api_url) else [spec["api"]["url"]]
         blocked = []
         for idx in spec.get("enumeration", {}).get("index_urls", []):
             url = urljoin(site.base_url, idx)
