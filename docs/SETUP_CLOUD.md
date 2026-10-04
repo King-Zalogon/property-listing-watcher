@@ -81,6 +81,7 @@ Add to `.env` (see `.env.example`):
 PW_SUPABASE_URL=https://<ref>.supabase.co
 PW_SUPABASE_SERVICE_KEY=<secret / service_role key>   # stays on this laptop only
 PW_VIEWER_EMAILS=you@gmail.com                         # standalone fallback only
+PW_OWNER_EMAIL=you@gmail.com                           # whose filters/triage this laptop mirrors (default: first viewer)
 ```
 
 The service key stays in the laptop's `.env` and the GitHub Actions

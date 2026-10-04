@@ -121,6 +121,9 @@ WATCHER = {
     # public.viewers, which every row-level-security policy checks.
     "VIEWER_EMAILS": [e.strip().lower() for e in os.environ.get("PW_VIEWER_EMAILS", "").split(",")
                       if e.strip()],
+    # The person whose filters and triage this laptop mirrors (Issue #156): their e-mail in Supabase Auth.
+    # Blank = the first of VIEWER_EMAILS.
+    "OWNER_EMAIL": os.environ.get("PW_OWNER_EMAIL", "").strip().lower(),
     # Base URL of the local UI, for "open in the app" links in alerts.
     "APP_URL": os.environ.get("PW_APP_URL", "http://127.0.0.1:8000").rstrip("/"),
     # Operational/health alerting thresholds.

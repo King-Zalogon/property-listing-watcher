@@ -56,6 +56,10 @@ $$;
 create function auth.role() returns text language sql stable as $$
   select auth.jwt() ->> 'role'
 $$;
+-- The slice of Supabase Auth's users table the app relies on (owner lookup, ON DELETE CASCADE).
+create table auth.users (
+  id uuid primary key, email text unique, created_at timestamptz not null default now()
+);
 """
 
 
@@ -109,12 +113,14 @@ def available():
 class LocalSupabase:
     """Context manager: ``with LocalSupabase() as sb: sb.url, sb.anon_key ...``"""
 
-    def __init__(self, users=None, serve_web=True, port=None, pre_migration_sql=None):
+    def __init__(self, users=None, serve_web=True, port=None, pre_migration_sql=None, before_migration=None):
         # email -> password for the fake auth endpoint.
         self.users = dict(users or {"viewer@example.com": "viewer-pass"})
         self.serve_web = serve_web
         self.port = port or _free_port()
         self.pre_migration_sql = pre_migration_sql
+        # {migration file name: SQL run just before that migration}, to seed rows a migration must backfill.
+        self.before_migration = dict(before_migration or {})
         self.url = f"http://127.0.0.1:{self.port}"
         self.anon_key = sign_jwt({"role": "anon", "iss": "local"}, ttl=10 * 365 * 86400)
         self.service_key = sign_jwt({"role": "service_role", "iss": "local"}, ttl=10 * 365 * 86400)
@@ -199,7 +205,11 @@ class LocalSupabase:
         self.psql(_BOOTSTRAP_SQL)
         if self.pre_migration_sql:
             self.psql(self.pre_migration_sql)
+        for email in self.users:
+            self.add_account(email)
         for path in sorted(MIGRATIONS.glob("*.sql")):
+            if path.name in self.before_migration:
+                self.psql(self.before_migration[path.name])
             self.psql(path.read_text(encoding="utf-8"))
 
     def _start_postgrest(self):
@@ -246,6 +256,11 @@ class LocalSupabase:
                     return
             time.sleep(0.1)
         raise RuntimeError(f"{name} did not start")
+
+    def add_account(self, email):
+        """Record ``email`` in ``auth.users`` (the fake sign-in only needs ``self.users``)."""
+        self.psql(f"insert into auth.users (id, email) values ('{_uuid_for(email)}', '{email.lower()}') "
+                  "on conflict do nothing;")
 
     # -- helpers for tests / dev ---------------------------------------------
     def session_for(self, email):

@@ -124,8 +124,16 @@ const LISTING_COLS = "*,site:sites(name,base_url),triage(seen,dismissed_at,note,
 const SITE_REQUEST_PAGE_SIZE = 1000;
 const LISTING_PAGE_SIZE = 1000;
 
+// Triage is per person (Issue #156): each listing carries at most one row for the signed-in user, but
+// PostgREST embeds a to-many relation as an array. Keep the object shape the views use.
+const ownTriage = (rows) => {
+  for (const row of rows) if (Array.isArray(row.triage)) row.triage = row.triage[0] || null;
+  return rows;
+};
+
 export const api = {
-  matches: () => rest(`/listings?select=${LISTING_COLS}&is_match=is.true&status=in.(active,reserved)`),
+  matches: async () => ownTriage(await rest(
+    `/listings?select=${LISTING_COLS}&is_match=is.true&status=in.(active,reserved)`)),
   // Every active/reserved listing (Issue #137), paged because PostgREST caps a response.
   allListings: async () => {
     const out = [];
@@ -138,7 +146,7 @@ export const api = {
     }
   },
   listing: async (id) => {
-    const rows = await rest(`/listings?select=${LISTING_COLS}&id=eq.${encodeURIComponent(id)}`);
+    const rows = ownTriage(await rest(`/listings?select=${LISTING_COLS}&id=eq.${encodeURIComponent(id)}`));
     return rows[0] || null;
   },
   pricePoints: (id) => rest(`/price_points?listing_id=eq.${encodeURIComponent(id)}&order=at.asc`),
@@ -148,7 +156,7 @@ export const api = {
     const rows = await rest("/sync_meta?key=eq.last_push_at&select=value");
     return rows[0] ? rows[0].value : null;
   },
-  saveTriage: (listingId, fields) => rest("/triage?on_conflict=listing_id", {
+  saveTriage: (listingId, fields) => rest("/triage?on_conflict=listing_id,user_id", {
     method: "POST", body: { listing_id: listingId, ...fields },
     prefer: "resolution=merge-duplicates,return=representation",
   }),
