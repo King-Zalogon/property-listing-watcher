@@ -242,3 +242,70 @@ def test_apply_a_repair_proposal_for_a_paused_site(page, cloud):
     assert cloud.psql("select decision from config_proposals") == "apply"
     banner.get_by_role("button", name="Undo").click()
     expect(banner.get_by_role("button", name="Apply and resume")).to_be_visible()
+
+
+# -- the search criteria (Issue #110) ---------------------------------------------------------------
+
+def test_searches_page_shows_the_laptops_searches(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.get_by_role("link", name="Searches").click()
+    page.wait_for_selector("form.search-form")
+    assert page.locator("h1").inner_text() == "Searches"
+    assert page.locator("form.search-form").count() >= 3
+    card = page.locator("form.search-form", has_text="2+ rooms up to USD 75k")
+    assert card.locator("[name=price_max]").input_value() == "75000"
+    assert card.locator("[name=neighborhoods]").input_value() == "Villa Urquiza, Coghlan"
+    assert card.locator("[name=enabled]").is_checked()
+    assert "null" not in page.locator("main").inner_text()
+
+
+def test_edit_a_search_and_save_it_to_the_cloud(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/searches")
+    card = page.locator("form.search-form", has_text="Rentals in Belgrano")
+    card.locator("[name=price_max]").fill("900000")
+    card.locator("[name=rooms_min]").fill("2")
+    card.locator("[name=neighborhoods]").fill("Belgrano, Núñez")
+    card.get_by_role("button", name="Save").click()
+    page.wait_for_selector("text=Saved.")
+    row = cloud.psql("select price_max, rooms_min, neighborhoods from search_criteria "
+                     "where name = 'Rentals in Belgrano'")
+    assert row == "900000|2|{Belgrano,Núñez}"
+    assert cloud.psql("select updated_at > now() - interval '1 minute' from search_criteria "
+                      "where name = 'Rentals in Belgrano'") == "t"
+
+
+def test_search_form_rejects_max_below_min_without_saving(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/searches")
+    card = page.locator("form.search-form", has_text="2+ rooms up to USD 75k")
+    card.locator("[name=price_min]").fill("90000")
+    card.get_by_role("button", name="Save").click()
+    expect(card.locator("[role=alert]")).to_contain_text("Price max must be at least Price min")
+    assert cloud.psql("select price_min is null from search_criteria "
+                      "where name = '2+ rooms up to USD 75k'") == "t"
+
+
+def test_add_a_search_creates_a_web_row_with_a_negative_id(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/searches")
+    page.wait_for_selector("form.search-form")           # the cards render after the fetch
+    before = page.locator("form.search-form").count()
+    page.get_by_role("button", name="Add a search").click()
+    expect(page.locator("form.search-form")).to_have_count(before + 1)
+    assert cloud.psql("select count(*) from search_criteria where id < 0 and name = 'New search' "
+                      "and not enabled") == "1"
+
+
+def test_delete_a_search_is_a_soft_delete(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/searches")
+    page.once("dialog", lambda d: d.accept())
+    page.locator("form.search-form", has_text="New search").get_by_role("button", name="Delete").click()
+    page.wait_for_selector("text=Deleted.")
+    assert cloud.psql("select deleted from search_criteria where name = 'New search'") == "t"

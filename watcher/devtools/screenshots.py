@@ -52,6 +52,7 @@ DEMO_ONLY_PAGES = {"listing"}
 WEB_PAGES = {
     "login": "/?p=login#/",
     "matches": "/?p=matches#/",
+    "searches": "/?p=searches#/searches",
     "listing": "/?p=listing#/listing/2",
     "sites": "/?p=sites#/sites",
     "requests": "/?p=requests#/requests",

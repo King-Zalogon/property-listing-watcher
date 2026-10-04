@@ -214,6 +214,11 @@ ready), and **Delete this search** removes it. On **Matches**, the *Search*
 selector narrows the table to one search, and a 🔎 tag under a listing says
 which search it matched when it doesn't match all of them.
 
+**From the web viewer too.** The web viewer has a **Searches** page with the same
+fields (edit, add, delete). Changes made there are applied by your laptop on its
+next sync, which also recomputes the matches; if you edit the same search in both
+places, the later edit wins.
+
 Open the **Criteria** page in the top nav (in-app, no admin needed) — or
 Admin → **Search criteria**. On save you get a message listing exactly what
 changed (e.g. "Price max: 80000 → 90000"). Fields, in plain language:
