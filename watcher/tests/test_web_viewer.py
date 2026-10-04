@@ -21,7 +21,6 @@ EMAIL, PASSWORD = cloudstack.DEMO_VIEWER
 @pytest.fixture(scope="module")
 def cloud():
     with cloudstack.DemoCloud() as sb:
-        sb.users["stranger@example.com"] = "pw"  # can sign in, but isn't a viewer
         yield sb
 
 
@@ -48,6 +47,24 @@ def page(browser, cloud):
     yield pg
     ctx.close()
     assert not errors, f"JavaScript errors: {errors}"
+
+
+@pytest.fixture
+def open_as(browser, cloud):
+    """``open_as(email, password)``: a fresh browser session on the viewer, signed in as that person."""
+    contexts = []
+
+    def _open(email, password):
+        ctx = browser.new_context()
+        contexts.append(ctx)
+        pg = ctx.new_page()
+        pg.goto(cloud.url + "/")
+        _sign_in(pg, email, password)
+        return pg
+
+    yield _open
+    for ctx in contexts:
+        ctx.close()
 
 
 def _sign_in(page, email=EMAIL, password=PASSWORD):
@@ -180,6 +197,14 @@ def test_request_a_site(page, cloud):
 def test_stranger_sees_nothing(page):
     _sign_in(page, "stranger@example.com", "pw")
     page.wait_for_selector("text=No matches yet")
+
+
+def test_a_second_member_signs_in_and_a_stranger_is_still_locked_out(open_as):
+    ana = open_as(*cloudstack.DEMO_MEMBER)
+    ana.wait_for_selector("article.match")
+    assert ana.locator("article.match").count() == 7                   # the shared catalog, like the owner
+    stranger = open_as(*cloudstack.DEMO_STRANGER)
+    stranger.wait_for_selector("text=No matches yet")
 
 
 def test_sign_out(page):
