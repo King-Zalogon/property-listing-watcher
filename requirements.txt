@@ -1,7 +1,7 @@
 # Property Listing Watcher — Milestone 1 (all permissive licenses)
 Django>=5.0,<5.2        # BSD-3
 httpx>=0.27             # BSD
-selectolax>=0.3         # MIT
+selectolax>=1.0.0,<2.0 # MIT
 winotify>=1.1           # MIT, Windows desktop toast (optional; lazy-imported)
 PyYAML>=6.0             # MIT, batch-onboarding candidate config
 
