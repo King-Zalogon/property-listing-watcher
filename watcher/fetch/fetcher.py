@@ -62,6 +62,30 @@ class Fetcher:
                     time.sleep(self.delay * attempt)
         raise last_exc
 
+    def post_json(self, url, payload):
+        """A read-only search query sent as a JSON POST (Issue #93). Same politeness as ``get``: the
+        shared throttle, the honest User-Agent, retry/backoff and the crawl-lock heartbeat. Callers
+        must only use it for queries that change nothing on the site (``SiteClient.post_json`` is
+        reached only through an api spec that declares ``read_only``)."""
+        self._throttle()
+        last_exc = None
+        for attempt in range(1, self.max_retries + 1):
+            crawl_lock.heartbeat()
+            try:
+                resp = self._client.post(url, json=payload, headers={"Accept": "application/json"})
+                self._last_request = time.monotonic()
+                crawl_lock.heartbeat()
+                if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
+                    time.sleep(self.delay * attempt)
+                    continue
+                return resp
+            except httpx.RequestError as exc:
+                last_exc = exc
+                self._last_request = time.monotonic()
+                if attempt < self.max_retries:
+                    time.sleep(self.delay * attempt)
+        raise last_exc
+
     def close(self):
         self._client.close()
 
@@ -84,6 +108,12 @@ class SiteClient:
         if not self.robots.allowed(url):
             raise RobotsDisallowed(url)
         return self.fetcher.get(url, check_robots=True)
+
+    def post_json(self, url, payload):
+        """Read-only JSON search query; robots.txt is enforced exactly as for ``get``."""
+        if not self.robots.allowed(url):
+            raise RobotsDisallowed(url)
+        return self.fetcher.post_json(url, payload)
 
 
 def build_fetcher(timeout=None, max_retries=None):

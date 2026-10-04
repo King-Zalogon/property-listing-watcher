@@ -6,6 +6,7 @@ invoked at runtime — the spec is authored once (preset / induction / LLM) and
 human-reviewed. Two runtime modes: ``selectors`` (CSS) and ``structured`` (a JSON document
 embedded in the page: ``json.selector`` + ``json.path``, fields read with ``source: "json"``).
 """
+import copy
 import json
 import re
 from decimal import Decimal, InvalidOperation
@@ -123,7 +124,13 @@ def _t_realhomes_address(text):
     return first  # no number -> street name only (never concatenated/mangled)
 
 
+def _t_positive_int(text):
+    """First integer, but 0 means "not filled in" (some CMSs send rooms: 0), so None."""
+    return _t_first_int(text) or None
+
+
 _TRANSFORMS = {
+    "positive_int": _t_positive_int,
     "price_amount": _t_price_amount,
     "price_amount_intl": _t_price_amount_intl,
     "currency": _t_currency,
@@ -156,6 +163,26 @@ def _json_value(item, key):
     return item
 
 
+_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
+
+
+def _fill_template(template, item):
+    """"/{realEstate.slug}-{code}" -> "/antar-208". Any missing value makes the whole result empty
+    (a half-built URL or address is worse than none)."""
+    values = [_json_value(item, key) for key in _PLACEHOLDER.findall(template)]
+    if any(v is None or v == "" for v in values):
+        return ""
+    return _PLACEHOLDER.sub(lambda m: str(_json_value(item, m.group(1))), template)
+
+
+def _set_path(data, path, value):
+    """data["options"]["page"] = value for path "options.page" (creating dicts on the way)."""
+    *parents, last = path.split(".")
+    for part in parents:
+        data = data.setdefault(part, {})
+    data[last] = value
+
+
 def _extract(card, fs, base_url):
     """Resolve one field spec against a card element (or, for embedded JSON, a dict)."""
     source = fs.get("source")
@@ -165,6 +192,8 @@ def _extract(card, fs, base_url):
     if source == "json":
         value = _json_value(card, fs["key"])
         raw = "" if value is None else str(value)
+    elif source == "json_template":
+        raw = _fill_template(fs["template"], card)
     elif source == "card_attr":
         raw = card.attributes.get(fs["attr"]) or ""
     elif source == "card_text":
@@ -289,7 +318,62 @@ class GenericConfigAdapter(Adapter):
             return urlunsplit(parts._replace(query=urlencode(pairs)))
         return url
 
+    def _crawl_api(self):
+        """Enumerate a JSON search API with a read-only POST per page (Issue #93). Complete only when
+        the unique ids collected match the API's own total (or its last page was reached)."""
+        api = self.spec["api"]
+        if api.get("read_only") is not True:
+            raise ValueError("an api spec must declare read_only: true (search queries that change nothing)")
+        fields = self.spec.get("fields", {})
+        url = urljoin(self.site.base_url, api["url"])
+        result = CrawlResult()
+        seen, total, last, page = set(), None, None, 1
+        while page <= _MAX_PAGES:
+            body = copy.deepcopy(api.get("body", {}))
+            _set_path(body, api["page_path"], page)
+            resp = self.client.post_json(url, body)
+            result.pages_fetched += 1
+            if resp.status_code != 200:
+                result.note = f"{api['url']} page {page} -> HTTP {resp.status_code}"
+                return result
+            try:
+                data = json.loads(resp.text)
+            except ValueError:
+                result.anomaly = page == 1
+                result.note = f"{api['url']} page {page}: the answer is not JSON"
+                return result
+            items = _json_value(data, api["items_path"])
+            if not isinstance(items, list):
+                result.anomaly = page == 1
+                result.note = f"{api['url']} page {page}: no '{api['items_path']}' list in the answer"
+                return result
+            if api.get("total_path"):
+                total = _json_value(data, api["total_path"])
+            if api.get("last_page_path"):
+                last = _json_value(data, api["last_page_path"])
+            new = 0
+            for item in items:
+                pl = self._build(item, fields) if isinstance(item, dict) else None
+                if pl is not None and pl.publication_id not in seen:
+                    seen.add(pl.publication_id)
+                    result.listings.append(pl)
+                    new += 1
+            if not items or (last is not None and page >= int(last)):
+                break
+            if not new:
+                break  # the API ignored the page number: nothing new
+            page += 1
+        if total is not None:
+            result.complete = len(seen) >= int(total)
+            if not result.complete:
+                result.note = f"collected {len(seen)} of the {total} listings the API reports"
+        else:
+            result.complete = (not items) or (last is not None and page >= int(last))
+        return result
+
     def crawl(self):
+        if self.spec.get("api"):
+            return self._crawl_api()
         result = CrawlResult()
         seen = set()
 
