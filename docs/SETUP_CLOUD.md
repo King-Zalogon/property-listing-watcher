@@ -126,4 +126,12 @@ full path to `.venv\Scripts\python.exe` (for example,
 `manage.py cycle --trigger scheduled`, and **Start in** to the full repository
 path. Twice a day is plenty; for an on-demand refresh, run
 `& $python manage.py cycle` in the PowerShell session where `$python` is set as
-above.
+above. For a large agency-list queue, process a bounded batch without crawling
+already-enabled sites:
+
+```powershell
+& $python manage.py cycle --no-crawl --request-limit 20
+```
+
+The limit defaults to five and cannot exceed 20; repeat the command to process
+the next batch.

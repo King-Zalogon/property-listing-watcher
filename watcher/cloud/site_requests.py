@@ -32,7 +32,8 @@ from ..services.roster_triage import (
     triage_url,
 )
 
-MAX_PER_CYCLE = 5  # each one is a live crawl at >=5s per request
+MAX_PER_CYCLE = 5  # default: each one is a live crawl at >=5s per request
+MAX_REQUEST_LIMIT = 20  # explicit per-cycle override is deliberately bounded
 # A request still "processing" after this long was interrupted (laptop slept
 # or crashed mid-check): it goes back to the queue.
 STALE_PROCESSING = timedelta(hours=2)
@@ -116,6 +117,8 @@ def process_decisions(client, report, approve=approve_candidate, reject=reject_c
 def process_site_requests(client, fetcher=None, triage=triage_url, limit=MAX_PER_CYCLE,
                           is_private=_private_host, approve=approve_candidate):
     """Handle up to ``limit`` pending requests; returns a RequestsReport."""
+    if type(limit) is not int or not 1 <= limit <= MAX_REQUEST_LIMIT:
+        raise ValueError(f"site request limit must be between 1 and {MAX_REQUEST_LIMIT}.")
     report = RequestsReport()
     stale = (timezone.now() - STALE_PROCESSING).isoformat()
     client.update("site_requests", {"status": "eq.processing", "updated_at": f"lt.{stale}"},

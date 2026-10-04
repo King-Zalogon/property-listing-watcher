@@ -5,6 +5,7 @@ import sys
 import textwrap
 import time
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -348,6 +349,52 @@ def test_cycle_holds_lock_across_nested_run_watch():
     with patch("watcher.management.commands.cycle.call_command", nested):
         call_command("cycle", "--no-cloud", stdout=StringIO())
     assert not crawl_lock.is_held()
+
+
+@pytest.mark.parametrize("extra_args, expected", [((), 5), (("--request-limit", "20"), 20)])
+def test_cycle_passes_default_or_selected_request_limit(monkeypatch, extra_args, expected):
+    from django.core.management import call_command
+
+    from watcher.management.commands import cycle as cycle_command
+
+    class _Client:
+        def close(self):
+            pass
+
+    class _Sync:
+        def line(self):
+            return "sync ok"
+
+    client = _Client()
+    limits = []
+    monkeypatch.setattr(cycle_command, "is_configured", lambda: True)
+    monkeypatch.setattr(cycle_command, "CloudClient", lambda: client)
+    monkeypatch.setattr(cycle_command.preflight, "require_migrated", lambda: None)
+    monkeypatch.setattr(cycle_command, "pull", lambda *args: _Sync())
+    monkeypatch.setattr(cycle_command, "push", lambda *args: _Sync())
+
+    def process_requests(_client, *, limit):
+        assert crawl_lock.is_held()
+        limits.append(limit)
+        return SimpleNamespace(processed=[], line=lambda: "site requests: none pending")
+
+    monkeypatch.setattr(cycle_command, "process_site_requests", process_requests)
+
+    call_command("cycle", "--no-crawl", *extra_args, stdout=StringIO())
+    assert limits == [expected]
+
+
+@pytest.mark.parametrize("limit", [0, -1, 21])
+def test_cycle_rejects_out_of_range_request_limit_before_cloud_access(monkeypatch, limit):
+    from django.core.management import CommandError, call_command
+
+    from watcher.management.commands import cycle as cycle_command
+
+    monkeypatch.setattr(cycle_command, "is_configured", lambda: pytest.fail("must validate first"))
+    monkeypatch.setattr(cycle_command, "CloudClient", lambda: pytest.fail("must validate first"))
+    monkeypatch.setattr(cycle_command.preflight, "require_migrated", lambda: pytest.fail("must validate first"))
+    with pytest.raises(CommandError, match="--request-limit must be between 1 and 20"):
+        call_command("cycle", "--request-limit", str(limit), stdout=StringIO())
 
 
 # --- in-app wrappers --------------------------------------------------------
