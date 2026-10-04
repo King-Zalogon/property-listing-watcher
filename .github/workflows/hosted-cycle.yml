@@ -1,0 +1,87 @@
+name: Hosted property cycle
+
+on:
+  schedule:
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to run
+        required: true
+        type: choice
+        default: full
+        options:
+          - full
+          - requests-only
+      request_limit:
+        description: Maximum pending site requests to process
+        required: true
+        type: choice
+        default: "5"
+        options:
+          - "5"
+          - "20"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: property-watcher-shared-state
+  cancel-in-progress: false
+
+jobs:
+  cycle:
+    # GitHub environments also restrict deployment branches to main, so a
+    # branch-specific workflow edit cannot obtain the checkpoint credentials.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    environment: hosted-cycle
+    env:
+      PW_SUPABASE_URL: ${{ secrets.PW_SUPABASE_URL }}
+      PW_SUPABASE_SERVICE_KEY: ${{ secrets.PW_SUPABASE_SERVICE_KEY }}
+      PW_CYCLE_MODE: ${{ inputs.mode || 'full' }}
+      PW_CYCLE_REQUEST_LIMIT: ${{ inputs.request_limit || '5' }}
+      PW_CYCLE_TRIGGER: ${{ github.event_name == 'schedule' && 'scheduled' || 'manual' }}
+    steps:
+      - name: Check hosted-cycle secrets
+        id: config
+        shell: bash
+        run: |
+          if [[ -z "$PW_SUPABASE_URL" || -z "$PW_SUPABASE_SERVICE_KEY" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Explain skipped run
+        if: steps.config.outputs.configured != 'true'
+        run: echo "::notice::Add PW_SUPABASE_URL and PW_SUPABASE_SERVICE_KEY to the hosted-cycle environment after seeding the private checkpoint. See docs/SETUP_CLOUD.md."
+
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.configured == 'true'
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        if: steps.config.outputs.configured == 'true'
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.lock
+
+      - name: Install locked crawler dependencies
+        if: steps.config.outputs.configured == 'true'
+        run: python -m pip install -r requirements.lock
+
+      - name: Restore, run, and checkpoint the shared crawler state
+        if: steps.config.outputs.configured == 'true'
+        shell: bash
+        run: |
+          args=(--shared-state --trigger "$PW_CYCLE_TRIGGER" --request-limit "$PW_CYCLE_REQUEST_LIMIT")
+          case "$PW_CYCLE_MODE" in
+            full) ;;
+            requests-only) args+=(--no-crawl) ;;
+            *) echo "::error::Unsupported hosted cycle mode."; exit 1 ;;
+          esac
+          python manage.py cycle "${args[@]}"
