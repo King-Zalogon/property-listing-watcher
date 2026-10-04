@@ -12,15 +12,14 @@ Candidates page. Needs-review candidates from the roster sweep are published
 the same way (source 'roster'), and a decision taken on the laptop is
 reflected back so the web never shows a stale "needs review".
 """
-import ipaddress
 import socket
 from dataclasses import dataclass, field
 from datetime import timedelta
-from urllib.parse import urlsplit
 
 from django.utils import timezone
 
 from ..fetch.fetcher import build_fetcher
+from ..fetch.netguard import BlockedTarget, blocked_reason
 from ..models import RosterCandidate, Site
 from ..services.agency_list import normalize_url
 from ..services.roster_triage import (
@@ -58,16 +57,9 @@ def _known_site(url):
 
 
 def _private_host(url, resolve=socket.getaddrinfo):
-    """True when the URL's host is (or resolves to) a private, loopback or
-    link-local address: never point the laptop's crawler at its own network."""
-    host = urlsplit(url).hostname or ""
-    try:
-        addrs = {info[4][0] for info in resolve(host, None)}
-    except OSError:
-        return False  # unresolvable: the triage reports it as unreachable
-    return any(ipaddress.ip_address(a.split("%")[0]).is_private
-               or ipaddress.ip_address(a.split("%")[0]).is_loopback
-               or ipaddress.ip_address(a.split("%")[0]).is_link_local for a in addrs)
+    """True when the crawler must not fetch this URL (a private, loopback or link-local address, an odd
+    port or scheme, credentials...): never point it at its own network. See fetch/netguard.py."""
+    return blocked_reason(url, resolve) is not None
 
 
 def _set(client, req_id, **values):
@@ -138,7 +130,9 @@ def process_site_requests(client, fetcher=None, triage=triage_url, limit=MAX_PER
             try:
                 existing = _known_site(url)
                 if is_private(url):
-                    status, result, site_id = "rejected", "Private or local network address: not crawled.", None
+                    status, result, site_id = (
+                        "rejected", "Private or local network address, or a port, scheme or login the "
+                        "crawler does not use: not crawled.", None)
                 elif existing:
                     status, result, site_id = "onboarded", f"Already watched as {existing.name}.", existing.id
                 else:
@@ -155,6 +149,8 @@ def process_site_requests(client, fetcher=None, triage=triage_url, limit=MAX_PER
                         status, result = "needs_review", o.reason
                     else:
                         status, result = "rejected", o.reason
+            except BlockedTarget as exc:  # a redirect (or the site itself) led somewhere the crawler may not go
+                status, result, site_id = "rejected", f"Not crawled: {exc}"[:300], None
             except Exception as exc:  # never let one request break the cycle
                 status, result, site_id = "error", f"{type(exc).__name__}: {exc}"[:300], None
             _set(client, req["id"], status=status, result=result[:1000], site_id=site_id)

@@ -5,8 +5,8 @@
 //   #/searches         the search criteria (filters): edit, add, delete; the laptop applies them
 //   #/sites            site health + recent runs + the Run now button
 //   #/requests         ask the laptop to start watching a new site
-import { api, ApiError, currentEmail, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
-import { missingAgencyUrls, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
+import { api, ApiError, currentEmail, currentUserId, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
+import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
 import { priceChart } from "./chart.js";
 import { add, ago, dec, el, fmtDate, money, mount, num, pct, safeUrl, toast } from "./ui.js";
 
@@ -601,8 +601,15 @@ const AGENCY_IMPORT_BATCH_SIZE = 50;
 const AGENCY_IMPORT_NOTE = "Imported from King-Zalogon/crumpled_paper_thrower agencies.txt";
 const AGENCY_LIST_MAX_CHARS = 1_000_000;
 
+// What the database says when a submission is refused, in plain words (Issue #161).
+function requestError(message) {
+  if (/duplicate key|site_requests_one_open_per_url/i.test(message)) return "Someone already requested this site and it is still being checked.";
+  if (/site_requests_plain_url/i.test(message)) return "Only plain web addresses are accepted: http or https, no login in the address, default port.";
+  return message;
+}
+
 async function renderRequests(notice = "", noticeKind = "ok") {
-  const rows = await api.requests();
+  const [rows, sites] = await Promise.all([api.requests(), api.sites()]);
   const url = el("input", { type: "url", id: "req-url", required: true, placeholder: "https://www.agency.com.ar/" });
   const note = el("input", { type: "text", id: "req-note", maxlength: 500, placeholder: "optional, e.g. saw a PH in Coghlan" });
   const submit = el("button", { class: "btn btn-primary", type: "submit" }, "Request");
@@ -620,13 +627,19 @@ async function renderRequests(notice = "", noticeKind = "ok") {
   }, "Import public agency list");
   const form = el("form", { class: "card", onsubmit: async (e) => {
     e.preventDefault();
+    const key = normalizeAgencyUrl(url.value.trim());
+    if (!key) return toast("That does not look like a website address (http or https, no login in it).");
+    const tracked = sites.find((s) => normalizeAgencyUrl(s.base_url) === key);
+    if (tracked) return toast(`Already tracked: ${tracked.name}.`);
+    const open = rows.find((r) => ["pending", "processing"].includes(r.status) && normalizeAgencyUrl(r.url) === key);
+    if (open) return toast("Already requested; it is waiting to be checked.");
     submit.disabled = true;
     try {
       await api.requestSite(url.value.trim(), note.value.trim());
       toast("Requested. The laptop checks it on its next run.");
       route();
     } catch (err) {
-      toast(`Couldn't request: ${err.message}`);
+      toast(`Couldn't request: ${requestError(err.message)}`);
       submit.disabled = false;
     }
   } },
@@ -728,7 +741,9 @@ async function refreshRequestPage(message, kind, status) {
 // agencies it couldn't decide on by itself.
 function requestOrigin(r) {
   if (r.source === "roster") return el("div", { class: "kind" }, "Found by the laptop's agency sweep");
-  return r.note ? el("div", { class: "kind" }, r.note) : null;
+  const mine = r.requested_by && r.requested_by === currentUserId();
+  return [mine ? el("div", { class: "kind" }, "Requested by you") : null,
+    r.note ? el("div", { class: "kind" }, r.note) : null];
 }
 
 function requestActions(r) {

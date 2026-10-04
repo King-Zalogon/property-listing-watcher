@@ -192,6 +192,32 @@ def test_request_a_site(page, cloud):
     page.get_by_role("button", name="Request").click()
     page.wait_for_selector("text=agencia-test.com.ar")
     assert cloud.psql("select status from site_requests where url like '%agencia-test%'") == "pending"
+    page.wait_for_selector("text=Requested by you")                 # the submitter recognises their own request
+
+
+def test_a_site_already_requested_or_tracked_is_answered_before_asking(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/requests")
+    before = cloud.psql("select count(*) from site_requests")
+    page.fill("#req-url", "http://inmobiliaria-nueva.com.ar")       # pending in the demo data, written differently
+    page.get_by_role("button", name="Request").click()
+    page.wait_for_selector("text=Already requested")
+    tracked = cloud.psql("select base_url from sites order by id limit 1")
+    page.fill("#req-url", tracked)
+    page.get_by_role("button", name="Request").click()
+    page.wait_for_selector("text=Already tracked")
+    assert cloud.psql("select count(*) from site_requests") == before
+
+
+def test_an_address_the_crawler_would_not_use_is_refused_with_a_plain_message(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/requests")
+    page.fill("#req-url", "https://agencia-puerto.com.ar:8080/")
+    page.get_by_role("button", name="Request").click()
+    page.wait_for_selector("text=Only plain web addresses are accepted")
+    assert cloud.psql("select count(*) from site_requests where url like '%agencia-puerto%'") == "0"
 
 
 def test_stranger_sees_nothing(page):
