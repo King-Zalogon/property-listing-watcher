@@ -50,6 +50,8 @@ textarea:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--accen
 .topbar-end { display:flex; gap:var(--space-2); align-items:center; }
 
 main { max-width:1180px; margin:var(--space-6) auto; padding:0 var(--space-6); outline:none; }
+.app-version { margin:var(--space-1) 0 0; }
+.app-version.warn { color:var(--warn-ink, var(--text-1)); font-weight:600; }
 .app-footer { max-width:1180px; margin:var(--space-8) auto var(--space-6); padding:0 var(--space-6);
               color:var(--text-2); font-size:.8rem; }
 h1 { margin:0 0 var(--space-1); font-size:1.5rem; letter-spacing:-.01em; }

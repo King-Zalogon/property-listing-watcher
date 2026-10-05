@@ -14,6 +14,8 @@ Filters and triage belong to a person (Issue #156): the laptop mirrors the owner
 (``PW_OWNER_EMAIL``, resolved to an auth user id through ``user_id_for_email``) and writes their
 ``user_id`` explicitly; other people's rows are left alone.
 """
+import json
+import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -43,6 +45,7 @@ from ..services.matching import (
 )
 from ..services.price_history import price_points
 from ..services.run_log import summarize
+from ..version import get_version
 from .client import CloudError
 from .repairs import pull_proposal_decisions, push_proposals
 from .site_requests import publish_candidates
@@ -325,6 +328,10 @@ def push(client, report=None):
     report.pushed["candidates"] = publish_candidates(client)
     report.pushed["proposals"] = push_proposals(client)
     client.upsert("sync_meta", [_row(key="last_push_at", value=started.isoformat(),
+                                     updated_at=started)], on_conflict="key")
+    # Which version pushed this (the viewer compares it with its own, Issue #180).
+    where = "hosted" if os.environ.get("GITHUB_ACTIONS") == "true" else "laptop"
+    client.upsert("sync_meta", [_row(key="app_version", value=json.dumps({**get_version(), "where": where}),
                                      updated_at=started)], on_conflict="key")
     _set("prices_pushed_at", started)
     if owner:

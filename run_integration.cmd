@@ -61,6 +61,7 @@ if errorlevel 1 (
 )
 for /f %%C in ('git rev-parse --short origin/integration') do set "COMMIT=%%C"
 echo Integration commit: %COMMIT%
+(echo commit=%COMMIT%& echo branch=integration)> "%COPY%\BUILD_INFO"
 
 if exist "%HERE%\.env" copy /y "%HERE%\.env" "%COPY%\.env" >nul
 

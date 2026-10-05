@@ -267,6 +267,27 @@ def test_a_member_sees_decisions_as_read_only_and_the_owner_keeps_the_buttons(op
     expect(owner.get_by_role("button", name="Apply and resume").first).to_be_visible()
 
 
+def test_the_footer_shows_the_viewer_and_laptop_versions_and_warns_when_they_differ(page, cloud):
+    import json
+    from pathlib import Path
+    expected = (Path(__file__).resolve().parents[2] / "VERSION").read_text().strip()
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    footer = page.locator("#app-version")
+    expect(footer).to_contain_text(f"Viewer v{expected}")
+    expect(footer).to_contain_text(f"laptop v{expected}")                # what the demo push recorded
+    assert "different versions" not in footer.inner_text()
+    original = cloud.psql("select value from sync_meta where key = 'app_version'")
+    try:
+        old = {**json.loads(original), "version": "0.0.1", "commit": "1111111"}
+        cloud.psql("update sync_meta set value = '" + json.dumps(old) + "' where key = 'app_version'")
+        page.reload()
+        page.wait_for_selector("article.match")
+        expect(page.locator("#app-version")).to_contain_text("different versions")
+    finally:
+        cloud.psql("update sync_meta set value = '" + original.replace("'", "''") + "' where key = 'app_version'")
+
+
 def test_sign_out(page):
     _sign_in(page)
     page.wait_for_selector("article.match")

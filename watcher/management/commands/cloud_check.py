@@ -43,6 +43,8 @@ class Command(BaseCommand):
             problems.append(msg)
             self.stdout.write(self.style.ERROR(f"  FAIL {msg}\n       -> {fix}"))
 
+        from watcher.version import label
+        ok(f"app version {label()}")
         url, key = cfg.get("SUPABASE_URL"), cfg.get("SUPABASE_SERVICE_KEY")
         if not url:
             bad("PW_SUPABASE_URL is not set", "Supabase -> Project Settings -> API -> Project URL, into .env")

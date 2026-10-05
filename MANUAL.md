@@ -94,6 +94,8 @@ the area; **▲** = pricier. It appears only when at least 5 comparable listings
 exist; hover it for the median and sample size. Sort by **Cheapest vs area** to
 bring the best relative deals to the top.
 
+**Which version is running:** the sidebar footer of the local app shows `v0.5.0 (commit)`; `python manage.py app_version` prints the same. The web viewer's footer shows `Viewer v0.5.0 (commit) · laptop v0.5.0 (commit)`: the first is what Vercel deployed (also at `/version.json`), the second is the version that last synced from your laptop (or the hosted runner). If they differ the footer says so: update the older one (`git pull` on the laptop, or redeploy Vercel).
+
 **All listings:** Matches only shows listings that satisfy one of your searches. **All listings**
 (sidebar; `#/all` on the web) shows every active listing, matching or not, with its neighborhood,
 price, cost/m², site and a *Matches* column. Filter by neighborhood, site or *Matches a search*.

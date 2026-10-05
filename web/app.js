@@ -35,6 +35,7 @@ function setParams(params) {
 }
 
 async function route() {
+  renderVersion();
   if (!isConfigured()) return renderUnconfigured();
   if (!isSignedIn()) return renderLogin();
   topbar.hidden = false;
@@ -62,6 +63,31 @@ async function route() {
 }
 
 window.addEventListener("hashchange", route);
+
+// ---- version ------------------------------------------------------------------------
+
+const versionText = (v) => v ? `v${v.version}${v.commit ? ` (${v.commit}${v.branch && v.branch !== "main" ? `, ${v.branch}` : ""})` : ""}` : "unknown";
+
+// "Viewer v0.5.0 (64ad320) · laptop v0.5.0 (64ad320)", with a warning when the two differ (Issue #180).
+let syncVersionCache = { at: 0, value: null };
+async function renderVersion() {
+  const slot = document.getElementById("app-version");
+  if (!slot) return;
+  const viewer = api.buildVersion();
+  let laptop = null;
+  if (isSignedIn()) {
+    if (Date.now() - syncVersionCache.at > 30000) {      // not on every navigation
+      syncVersionCache = { at: Date.now(), value: await api.syncVersion().catch(() => null) };
+    }
+    laptop = syncVersionCache.value;
+  }
+  const mine = viewer && viewer.version ? viewer : null;
+  const parts = [`Viewer ${versionText(mine)}`];
+  if (laptop) parts.push(`${laptop.where === "hosted" ? "hosted runner" : "laptop"} ${versionText(laptop)}`);
+  const differ = mine && laptop && (mine.version !== laptop.version || (mine.commit && laptop.commit && mine.commit !== laptop.commit));
+  slot.textContent = parts.join(" · ") + (differ ? " · ⚠ different versions: update the older one" : "");
+  slot.classList.toggle("warn", Boolean(differ));
+}
 
 // ---- sign in ------------------------------------------------------------------
 

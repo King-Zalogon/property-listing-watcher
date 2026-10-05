@@ -132,6 +132,8 @@ Things only the user can do (accounts, secrets, deploy settings) go in
 
 ## Conventions
 
+- **Version** (Issue #180): `VERSION` (semver) is the app version; the commit comes from git (or `BUILD_INFO` / `PW_BUILD_COMMIT`). Bump `VERSION` in the **promotion PR** (integration -> main): patch for fixes, minor for features, major for a breaking schema or data change. `manage.py app_version`, the local sidebar, the viewer footer (and `/version.json` on Vercel) show it.
+
 - Tests assert on rendered markup (`b"<table class=\"stack\">"`, header text,
   CSS rules), so template/CSS changes usually need test updates. Run the suite.
 - Comments often cite "Prompt #N" / kickstart sections: design history from

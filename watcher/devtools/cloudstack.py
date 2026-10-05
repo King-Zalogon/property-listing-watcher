@@ -276,8 +276,9 @@ class LocalSupabase:
                             headers={"apikey": self.anon_key, "Authorization": f"Bearer {token}"})
 
     def config_js(self):
-        return ("window.PW_CONFIG = " + json.dumps({"supabaseUrl": self.url, "anonKey": self.anon_key})
-                + ";\n")
+        from watcher.version import get_version
+        return ("window.PW_CONFIG = " + json.dumps({"supabaseUrl": self.url, "anonKey": self.anon_key,
+                                                    "build": {**get_version(), "env": "emulator"}}) + ";\n")
 
 
 def _uuid_for(email):
