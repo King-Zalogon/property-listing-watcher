@@ -1288,22 +1288,23 @@ def test_members_cannot_decide_sites_or_configs_but_admins_can(sb):
     _viewers(sb)
     sb.psql("insert into site_requests (url, status, source, requested_by) values "
             f"('https://review.example.com/', 'needs_review', 'web', '{cloudstack.user_id_for(ANA)}');"
+            "delete from config_proposals where id = 9162;"
             "insert into config_proposals (id, site_id, listings, with_price, known, found_again, complete, "
-            "status, created_at) values (1, 1, 10, 8, 5, 5, true, 'pending', now());")
+            "status, created_at) values (9162, 1, 10, 8, 5, 5, true, 'pending', now());")
     with _as(sb, ANA) as a:
         a.patch("/site_requests", params={"url": "eq.https://review.example.com/"},
                 json={"decision": "approve", "decided_at": timezone.now().isoformat()})
-        a.patch("/config_proposals", params={"id": "eq.1"},
+        a.patch("/config_proposals", params={"id": "eq.9162"},
                 json={"decision": "apply", "decided_at": timezone.now().isoformat()})
     assert sb.psql("select coalesce(decision, '-') from site_requests") == "-"
-    assert sb.psql("select coalesce(decision, '-') from config_proposals") == "-"
+    assert sb.psql("select coalesce(decision, '-') from config_proposals where id = 9162") == "-"
     with _as(sb, VIEWER) as v:
         v.patch("/site_requests", params={"url": "eq.https://review.example.com/"},
                 json={"decision": "approve", "decided_at": timezone.now().isoformat()})
-        v.patch("/config_proposals", params={"id": "eq.1"},
+        v.patch("/config_proposals", params={"id": "eq.9162"},
                 json={"decision": "dismiss", "decided_at": timezone.now().isoformat()})
     assert sb.psql("select decision from site_requests") == "approve"
-    assert sb.psql("select decision from config_proposals") == "dismiss"
+    assert sb.psql("select decision from config_proposals where id = 9162") == "dismiss"
 
 
 def test_portal_roles_make_admins_in_the_shared_project(shared_stack):
