@@ -8,6 +8,8 @@
 import { api, ApiError, currentEmail, currentUserId, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
 import { priceChart } from "./chart.js";
+import { getLang, hasChosenLang, setLang, t } from "./i18n.js";
+import { noSearchBanner, renderStart, renderWelcomePage, welcomeCard } from "./onboarding.js";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZES, pageCount, pageWindow } from "./pager.js";
 import { add, ago, dec, el, fmtDate, money, mount, num, pct, safeUrl, toast } from "./ui.js";
 
@@ -35,7 +37,17 @@ function setParams(params) {
   route();
 }
 
+const langToggle = document.getElementById("lang-toggle");
+if (langToggle) {
+  langToggle.addEventListener("click", () => {
+    setLang(getLang() === "es" ? "en" : "es");
+    route();
+  });
+}
+
 async function route() {
+  if (langToggle) langToggle.textContent = getLang() === "es" ? "EN" : "ES";   // the language you would switch to
+  document.documentElement.lang = getLang();
   renderVersion();
   renderNewBadge();
   if (!isConfigured()) return renderUnconfigured();
@@ -53,6 +65,8 @@ async function route() {
     if (path.startsWith("/listing/")) await renderListing(path.split("/")[2]);
     else if (path === "/all") await renderAll(params);
     else if (path === "/account") await renderAccount();
+    else if (path === "/start") await renderStart(main);
+    else if (path === "/welcome") renderWelcomePage(main);
     else if (path === "/searches") await renderSearches();
     else if (path === "/sites") await renderSites();
     else if (path === "/requests") await renderRequests();
@@ -202,6 +216,7 @@ const VISIT_WRITE_EVERY_MS = 60 * 1000;
 // the first visit ever. Stored per person in user_state, so it follows them across browsers.
 async function trackVisit() {
   const state = await api.userState().catch(() => null);
+  if (state && state.prefs && state.prefs.lang && !hasChosenLang()) setLang(state.prefs.lang);
   const now = Date.now();
   const last = state && state.last_visit_at ? new Date(state.last_visit_at).getTime() : null;
   let baseline = state && state.previous_visit_at ? new Date(state.previous_visit_at).getTime() : null;
@@ -356,11 +371,13 @@ async function renderMatches(params) {
         : el("a", { href: "#/", onclick: (e) => { e.preventDefault(); update("changed", "1"); } }, "show only these"))
     : (baseline ? el("p", { class: "muted kind", id: "since-strip" }, `Nothing new since your last visit (${ago(baseline)}).`) : null);
 
+  const noSearches = !rows.length && (await api.searches().catch(() => [null])).length === 0;
   const list = visible.length
     ? el("div", { class: "matches" }, visible.map((m) => matchCard(m, searches.length > 1, onSeenChange)))
-    : el("p", { class: "empty" }, rows.length
-      ? "No listings in this view."
-      : "No matches yet. They appear here after the laptop's next sync.");
+    : noSearches ? welcomeCard()
+      : el("p", { class: "empty" }, rows.length
+        ? "No listings in this view."
+        : "No matches yet. They appear here after the laptop's next sync.");
 
   mount(main, 
     el("h1", {}, "Matches"),
@@ -459,10 +476,10 @@ async function renderAll(params) {
   const page = Math.max(1, parseInt(params.get("page"), 10) || 1);
 
   // Only the page asked for crosses the network, plus one small request for the filter lists.
-  const [facets, rows, fresh] = await Promise.all([
+  const [facets, rows, fresh, mine] = await Promise.all([
     listingFacets(),
     api.allListingsPage({ hood, site, match, sort, dir, limit: size, offset: (page - 1) * size }),
-    freshnessLine()]);
+    freshnessLine(), api.searches().catch(() => null)]);
   const counts = new Map();
   const sites = new Map();
   let noHood = 0;
@@ -536,7 +553,7 @@ async function renderAll(params) {
 
   mount(main, el("h1", {}, "All listings"),
     el("p", { class: "sub" }, `${everything} active listing(s), whether or not they match a search. A listing with no neighborhood can never match a neighborhood filter: pick "(no neighborhood)" to review those.`),
-    fresh, everything ? filters : null,
+    fresh, mine && mine.length === 0 ? noSearchBanner() : null, everything ? filters : null,
     range,
     rows.length ? table : el("p", { class: "empty" }, page > 1 ? "There is nothing on this page." : everything
       ? "No listings with these filters." : "No active listings yet."),
@@ -960,9 +977,18 @@ function requestActions(r, admin) {
 async function renderAccount() {
   const state = await api.userState().catch(() => null);
   const prefs = (state && state.prefs) || {};
+  const email = currentEmail() || "";
   const digest = el("input", { type: "checkbox", id: "pref-digest", checked: prefs.digest === true });
   const drops = el("input", { type: "checkbox", id: "pref-drops", checked: prefs.digest_drops !== false });
-  const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
+  const language = el("select", { id: "pref-lang", onchange: async (e) => {
+    setLang(e.target.value);
+    try {                      // mirror it in the preferences so another browser starts in the same language
+      const fresh = await api.userState().catch(() => null);
+      await api.saveVisit({ prefs: { ...((fresh && fresh.prefs) || {}), lang: e.target.value } });
+    } catch { /* the browser keeps it anyway */ }
+    route();
+  } }, [["es", "Español"], ["en", "English"]].map(([v, label]) => el("option", { value: v, selected: v === getLang() }, label)));
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, t("account.save"));
   const status = el("p", { class: "muted kind", role: "status", id: "account-status" });
   const form = el("form", { class: "card", onsubmit: async (e) => {
     e.preventDefault();
@@ -972,22 +998,22 @@ async function renderAccount() {
       const fresh = await api.userState().catch(() => null);
       const merged = { ...((fresh && fresh.prefs) || {}), digest: digest.checked, digest_drops: drops.checked };
       await api.saveVisit({ prefs: merged });
-      status.textContent = digest.checked
-        ? "Saved. You will get one e-mail per run when something new matches your searches."
-        : "Saved. No e-mails.";
+      status.textContent = digest.checked ? t("account.saved.on") : t("account.saved.off");
     } catch (err) {
-      status.textContent = `Couldn't save: ${err.message}`;
+      status.textContent = t("account.err", { message: err.message });
     }
     save.disabled = false;
   } },
-    el("h2", {}, "E-mail digest"),
-    el("p", { class: "muted" }, `One e-mail per run to ${currentEmail() || "your address"}, only when something new matches your searches. It says how many, never which listings or prices. Off by default.`),
-    el("label", { class: "seen-toggle" }, digest, "Send me the digest"),
-    el("label", { class: "seen-toggle" }, drops, "Include price drops"),
+    el("h2", {}, t("account.digest.title")),
+    el("p", { class: "muted" }, t("account.digest.body", { email: email || "—" })),
+    el("label", { class: "seen-toggle" }, digest, t("account.digest.on")),
+    el("label", { class: "seen-toggle" }, drops, t("account.digest.drops")),
     el("p", {}, save), status);
-  mount(main, el("h1", {}, "Account"),
-    el("p", { class: "muted" }, `Signed in as ${currentEmail() || "you"}. Your account itself is managed in Zalonline.`),
-    form);
+  mount(main, el("h1", {}, t("account.title")),
+    el("p", { class: "muted" }, t("account.signed", { email: email || "—" })),
+    el("section", { class: "card" }, el("label", { class: "field", for: "pref-lang" }, el("span", {}, t("account.lang")), language)),
+    form,
+    el("p", {}, el("a", { href: "#/welcome" }, t("account.howto"))));
 }
 
 // ---- searches (the filters) -------------------------------------------------------
@@ -1102,7 +1128,7 @@ async function renderSearches() {
     : null;
   mount(main, el("h1", {}, "Searches"),
     el("p", { class: "muted" }, "A listing is a match if it fits any enabled search. Changes are applied by your laptop on its next sync, which also recomputes the matches."),
-    searches.length ? searches.map(searchCard) : el("p", { class: "empty" }, "No searches yet. Add one; your laptop picks it up on its next sync."),
+    searches.length ? searches.map(searchCard) : welcomeCard(),
     limitNote, add);
 }
 

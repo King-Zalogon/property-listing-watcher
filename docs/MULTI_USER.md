@@ -108,6 +108,12 @@ Each step ships on its own and keeps the single-owner setup working.
 
 Rollback: every migration is additive until the old columns are dropped in a separate, later migration.
 
+## First login
+
+The welcome, the guided first search and the Account page live in `web/onboarding.js` and `web/i18n.js` (Spanish by
+default, English on request). `DemoCloud` has a newcomer with access and no searches (`DEMO_NEWCOMER`) so the state is
+covered by tests; the `welcome`, `start` and `account` pages are in the screenshot audit.
+
 ## Questions for the owner
 
 1. E-mail provider for the opt-in digest (decision 9).

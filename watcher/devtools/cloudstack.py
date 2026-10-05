@@ -446,6 +446,8 @@ DEMO_VIEWER = ("demo@example.com", "demo-pass")
 # multi-user tests need both to prove that people only see their own data.
 DEMO_MEMBER = ("ana@example.com", "ana-pass")
 DEMO_STRANGER = ("stranger@example.com", "pw")
+# Someone invited today: has access and no searches yet (the welcome and the first search, Issue #163).
+DEMO_NEWCOMER = ("nuevo@example.com", "nuevo-pass")
 
 
 class DemoCloud:
@@ -458,7 +460,7 @@ class DemoCloud:
 
     def __init__(self, empty=False, port=None):
         self.empty = empty
-        self.stack = LocalSupabase(users=dict([DEMO_VIEWER, DEMO_MEMBER, DEMO_STRANGER]), port=port)
+        self.stack = LocalSupabase(users=dict([DEMO_VIEWER, DEMO_MEMBER, DEMO_NEWCOMER, DEMO_STRANGER]), port=port)
         self._tmp = None
 
     def __enter__(self):
@@ -468,7 +470,8 @@ class DemoCloud:
             self._tmp = tempfile.mkdtemp(prefix="pw-webdemo-")
             env = {**os.environ, "PW_DB_PATH": str(Path(self._tmp) / "demo.sqlite3"),
                    "PW_SUPABASE_URL": sb.url, "PW_SUPABASE_SERVICE_KEY": sb.service_key,
-                   "PW_VIEWER_EMAILS": f"{DEMO_VIEWER[0]},{DEMO_MEMBER[0]}", "PW_NOTIFIER": "none"}
+                   "PW_VIEWER_EMAILS": f"{DEMO_VIEWER[0]},{DEMO_MEMBER[0]},{DEMO_NEWCOMER[0]}",
+                   "PW_NOTIFIER": "none"}
             manage = [sys.executable, str(REPO / "manage.py")]
             def run(*args):
                 subprocess.run(manage + list(args), cwd=REPO, env=env, check=True,
