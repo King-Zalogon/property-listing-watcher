@@ -380,7 +380,9 @@ def test_since_your_last_visit_is_per_person_and_a_price_drop_brings_a_dismissed
         "(9002, now() - interval '5 minutes', 90000, 'USD');"
         f"insert into triage (listing_id, user_id, dismissed_at) values (9002, '{owner}', now() - interval '2 hours'), "
         f"(9003, '{owner}', now() - interval '2 hours');"
-        f"delete from user_state where user_id in ('{owner}', '{ana}');")
+        f"delete from user_state where user_id in ('{owner}', '{ana}');"
+        # the demo's own price changes were recorded when the demo was built, i.e. minutes ago: push them a day back
+        "update price_points set at = at - interval '1 day' where listing_id < 9000;")
     try:
         _sign_in(page)
         page.wait_for_selector("article.match")
@@ -408,7 +410,8 @@ def test_since_your_last_visit_is_per_person_and_a_price_drop_brings_a_dismissed
         other.wait_for_selector("article.match")
         assert other.locator("#since-strip").count() == 0 and "Visit" not in other.locator("main").inner_text()
     finally:
-        cloud.psql(f"delete from listings where id in {ids}; delete from user_state where user_id in ('{owner}', '{ana}');")
+        cloud.psql(f"delete from listings where id in {ids}; delete from user_state where user_id in ('{owner}', '{ana}');"
+                   "update price_points set at = at + interval '1 day' where listing_id < 9000;")
 
 
 def test_the_run_now_card_says_who_asked_and_when_the_next_run_can_be_asked_for(page, cloud):
