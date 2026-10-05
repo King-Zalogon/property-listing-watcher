@@ -275,7 +275,8 @@ def test_the_footer_shows_the_viewer_and_laptop_versions_and_warns_when_they_dif
     page.wait_for_selector("article.match")
     footer = page.locator("#app-version")
     expect(footer).to_contain_text(f"Viewer v{expected}")
-    expect(footer).to_contain_text(f"laptop v{expected}")                # what the demo push recorded
+    # what the demo push recorded ("hosted runner" when this test itself runs under GitHub Actions)
+    expect(footer).to_contain_text(re.compile(rf"(laptop|hosted runner) v{re.escape(expected)}"))
     assert "different versions" not in footer.inner_text()
     original = cloud.psql("select value from sync_meta where key = 'app_version'")
     try:
