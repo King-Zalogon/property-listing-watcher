@@ -542,12 +542,12 @@ async function runNowCard() {
 }
 
 async function renderSites() {
-  const [sites, runs, fresh, proposals, runCard] = await Promise.all([
-    api.sites(), api.runs(), freshnessLine(), api.proposals(), runNowCard()]);
+  const [sites, runs, fresh, proposals, runCard, admin] = await Promise.all([
+    api.sites(), api.runs(), freshnessLine(), api.proposals(), runNowCard(), api.isAdmin()]);
   const paused = sites.filter((s) => s.paused);
   mount(main, 
     el("h1", {}, "Sites & runs"), fresh, runCard,
-    paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id))),
+    paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id), admin)),
     el("div", { class: "table-wrap" }, el("table", { class: "stack" },
       el("thead", {}, el("tr", {}, ["Site", "Platform", "Status", "Last run", "Last success"].map((h) => el("th", {}, h)))),
       el("tbody", {}, sites.map((s) => el("tr", {},
@@ -570,7 +570,7 @@ async function renderSites() {
 
 // A paused site's banner: what the laptop's generated replacement config
 // found, with Apply / Dismiss (recorded here, carried out by the laptop).
-function pausedBanner(site, p) {
+function pausedBanner(site, p, admin) {
   const banner = el("div", { class: "banner bad" }, el("div", {}, `⚠ ${site.name} is paused (parse anomaly). `, site.note || ""));
   if (!p) {
     banner.append(el("div", { class: "banner-detail" }, "The laptop looks for a replacement scraper config on its next run."));
@@ -583,6 +583,10 @@ function pausedBanner(site, p) {
   const act = (label, decision, cls = "btn btn-small") => el("button", { class: cls, type: "button", onclick: async () => {
     try { await api.decideProposal(p.id, decision); route(); } catch (err) { toast(`Couldn't save: ${err.message}`); }
   } }, label);
+  if (!admin) {
+    banner.append(el("div", { class: "banner-detail" }, "The owner decides whether to use it."));
+    return banner;
+  }
   banner.append(p.decision
     ? el("div", { class: "request-decision" },
       el("span", {}, `${p.decision === "apply" ? "Apply" : "Dismiss"}: carried out on the laptop's next run.`),
@@ -597,7 +601,7 @@ function pausedBanner(site, p) {
 const REQUEST_BADGE = { pending: "badge-muted", processing: "badge-warn", onboarded: "badge-ok",
   needs_review: "badge-warn", rejected: "badge-muted", error: "badge-bad" };
 const REQUEST_LABEL = { pending: "waiting for the laptop", processing: "being checked", onboarded: "now watched",
-  needs_review: "needs your review", rejected: "can't be watched", error: "error" };
+  needs_review: "needs review", rejected: "can't be watched", error: "error" };
 
 const AGENCY_IMPORT_BATCH_SIZE = 50;
 const AGENCY_IMPORT_NOTE = "Imported from King-Zalogon/crumpled_paper_thrower agencies.txt";
@@ -611,7 +615,7 @@ function requestError(message) {
 }
 
 async function renderRequests(notice = "", noticeKind = "ok") {
-  const [rows, sites] = await Promise.all([api.requests(), api.sites()]);
+  const [rows, sites, admin] = await Promise.all([api.requests(), api.sites(), api.isAdmin()]);
   const url = el("input", { type: "url", id: "req-url", required: true, placeholder: "https://www.agency.com.ar/" });
   const note = el("input", { type: "text", id: "req-note", maxlength: 500, placeholder: "optional, e.g. saw a PH in Coghlan" });
   const submit = el("button", { class: "btn btn-primary", type: "submit" }, "Request");
@@ -665,7 +669,7 @@ async function renderRequests(notice = "", noticeKind = "ok") {
         el("td", { "data-label": "Status" }, el("span", { class: `badge ${REQUEST_BADGE[r.status] || "badge-muted"}` },
           REQUEST_LABEL[r.status] || r.status)),
         el("td", { "data-label": "Result" }, r.result || "—"),
-        el("td", { "data-label": "" }, requestActions(r))))))) : el("p", { class: "empty" }, "No requests yet."));
+        el("td", { "data-label": "" }, requestActions(r, admin))))))) : el("p", { class: "empty" }, "No requests yet."));
 }
 
 async function importPublicAgencyList(button, status) {
@@ -748,12 +752,16 @@ function requestOrigin(r) {
     r.note ? el("div", { class: "kind" }, r.note) : null];
 }
 
-function requestActions(r) {
+function requestActions(r, admin) {
   const act = (label, fn, cls = "btn btn-small") => el("button", { class: cls, type: "button", onclick: async () => {
     try { await fn(); route(); } catch (err) { toast(`Couldn't save: ${err.message}`); }
   } }, label);
-  if (r.status === "pending") return act("Withdraw", () => api.withdrawRequest(r.id));
+  if (r.status === "pending") {
+    return admin || (r.requested_by && r.requested_by === currentUserId())
+      ? act("Withdraw", () => api.withdrawRequest(r.id)) : null;
+  }
   if (r.status !== "needs_review") return null;
+  if (!admin) return el("span", { class: "kind" }, "Waiting for the owner to review it.");
   if (r.decision) {
     return el("div", { class: "request-decision" },
       el("span", { class: "kind" }, `${r.decision === "approve" ? "Approved" : "Rejected"}: applied on the laptop's next run.`),

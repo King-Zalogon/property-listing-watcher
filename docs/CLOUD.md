@@ -60,6 +60,11 @@
   open requests and 20 per day, the same site cannot be open twice (normalised URL), a member withdraws only
   her own pending requests, and `site_requests` URLs must be plain web addresses. The owner (and the
   laptop's service_role) is exempt from the limits.
+- **Roles** (Issue #162): *member* (own filters, matches, triage; submits sites; reads the catalog) and *admin*
+  (decides sites that need review, applies or dismisses generated scraper configs, withdraws anyone's pending
+  request, exempt from the submission limits). `public.is_admin()` = a viewer who is the owner (the account the
+  laptop records in `sync_meta.owner_id` at every push, i.e. `PW_OWNER_EMAIL`) or, in the Zalonline project,
+  has portal role `owner` or `admin`. Enforced in RLS; the page only hides the controls from members.
 - **Search cap** (Issue #158): at most 10 live searches per person, enforced by a trigger (the laptop's
   service_role is exempt). Other people's searches live only in the cloud; the sync reads them with
   `other_users_searches` (tolerant parser, skip-with-warning on bad rows, soft-deleted rows purged) for
