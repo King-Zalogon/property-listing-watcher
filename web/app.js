@@ -455,7 +455,9 @@ async function renderListing(id) {
       catch (err) { toast(`Couldn't save: ${err.message}`); }
       finally { saveNote.disabled = false; }
     } },
-      el("h2", {}, el("label", { for: "note" }, "Your notes")), note,
+      el("h2", {}, el("label", { for: "note" }, "Your notes")),
+      el("p", { class: "kind" }, "Only you can read your notes. Please keep personal data (phone numbers, ID numbers) out of them."),
+      note,
       el("p", {}, saveNote, " ", el("span", { class: "kind" }, "Synced to your laptop on its next run."))));
 
   if (pts.length) {

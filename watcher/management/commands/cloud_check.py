@@ -68,6 +68,14 @@ class Command(BaseCommand):
             bad("PW_VIEWER_EMAILS is empty (nobody could read the web viewer)",
                 "add the e-mail you sign in with, e.g. PW_VIEWER_EMAILS=you@gmail.com")
 
+        if settings.SECRET_KEY == settings.DEV_SECRET_KEY:
+            self.stdout.write(self.style.WARNING(
+                "  warn PW_SECRET_KEY is not set: Django uses the public development key (fine while only you "
+                "use this laptop).\n       -> before inviting anyone: put PW_SECRET_KEY=<random text> in .env "
+                "(python -c \"import secrets; print(secrets.token_urlsafe(50))\")"))
+        else:
+            ok("PW_SECRET_KEY is set")
+
         if url and key:
             try:
                 with CloudClient() as client:

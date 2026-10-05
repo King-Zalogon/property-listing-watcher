@@ -1187,3 +1187,70 @@ def test_default_ports_and_paths_are_fine(sb):
     with _as(sb, VIEWER) as v:
         for url in ("https://agency.example.com:443/venta", "http://agency.example.com:80", "https://a.example.com/?q=1"):
             assert _ask(v, url).status_code == 201, url
+
+
+# -- the RLS guard (Issue #167): derived from the migrations, so a new table cannot slip through ----------
+
+PERSONAL_TABLES = ("triage", "search_criteria", "user_state", "user_matches")
+
+
+def _tables_created_by_migrations():
+    import re
+    names = set()
+    for path in sorted(cloudstack.MIGRATIONS.glob("*.sql")):
+        names |= set(re.findall(r"create table (?:if not exists )?public\.(\w+)", path.read_text(encoding="utf-8")))
+    return sorted(names)
+
+
+@pytest.fixture(params=["stack", "shared_stack"])
+def any_stack(request):
+    return request.getfixturevalue(request.param)
+
+
+def _lines(text):
+    return [line for line in text.splitlines() if line]
+
+
+def test_every_table_the_migrations_create_has_rls_and_no_anon_access(any_stack):
+    tables = _tables_created_by_migrations()
+    assert {"triage", "search_criteria", "user_state", "user_matches", "listings"} <= set(tables)
+    names = "{" + ",".join(tables) + "}"
+    no_rls = any_stack.psql(
+        "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+        f"where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity "
+        f"and c.relname = any('{names}'::text[]);")
+    assert _lines(no_rls) == [], f"tables without row level security: {no_rls}"
+    anon = any_stack.psql("select table_name || ':' || privilege_type from information_schema.role_table_grants "
+                          "where grantee = 'anon' and table_schema = 'public';")
+    assert _lines(anon) == [], f"anon has table privileges: {anon}"
+    risky = any_stack.psql("select table_name || ':' || privilege_type from information_schema.role_table_grants "
+                           "where grantee = 'authenticated' and table_schema = 'public' "
+                           f"and table_name = any('{names}'::text[]) "
+                           "and privilege_type in ('TRUNCATE', 'TRIGGER', 'REFERENCES');")
+    assert _lines(risky) == [], f"members may truncate or alter tables: {risky}"
+
+
+def test_personal_tables_only_have_policies_scoped_to_the_signed_in_person(any_stack):
+    names = "{" + ",".join(PERSONAL_TABLES) + "}"
+    unscoped = any_stack.psql(
+        "select tablename || '.' || policyname || ' (' || cmd || ')' from pg_policies "
+        f"where schemaname = 'public' and tablename = any('{names}'::text[]) and ("
+        "(cmd in ('SELECT', 'UPDATE', 'DELETE', 'ALL') and coalesce(qual, '') not like '%auth.uid()%') or "
+        "(cmd in ('INSERT', 'ALL') and coalesce(with_check, qual, '') not like '%auth.uid()%'));")
+    assert _lines(unscoped) == [], f"policies not scoped to auth.uid(): {unscoped}"
+    present = any_stack.psql(f"select distinct tablename from pg_policies where tablename = any('{names}'::text[]);")
+    assert sorted(_lines(present)) == sorted(PERSONAL_TABLES)       # none of them is locked with no policy at all
+
+
+def test_every_security_definer_function_pins_its_search_path(any_stack):
+    unpinned = any_stack.psql(
+        "select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace "
+        "where n.nspname = 'public' and p.prosecdef and not exists "
+        "(select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');")
+    assert _lines(unpinned) == [], f"SECURITY DEFINER functions without a pinned search_path: {unpinned}"
+
+
+def test_service_only_functions_are_not_executable_by_members_or_anonymous(any_stack):
+    for role in ("anon", "authenticated"):
+        assert any_stack.psql(
+            f"select has_function_privilege('{role}', 'public.user_id_for_email(text)', 'execute');") == "f"
