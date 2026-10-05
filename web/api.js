@@ -183,6 +183,12 @@ export const api = {
   pricePoints: (id) => rest(`/price_points?listing_id=eq.${encodeURIComponent(id)}&order=at.asc`),
   sites: () => rest("/sites?order=name.asc"),
   runs: () => rest("/runs?order=started_at.desc&limit=30"),
+  // Which version the laptop (or the hosted runner) last pushed with, as recorded in sync_meta (Issue #180).
+  syncVersion: async () => {
+    const rows = await rest("/sync_meta?key=eq.app_version&select=value");
+    try { return rows[0] ? JSON.parse(rows[0].value) : null; } catch { return null; }
+  },
+  buildVersion: () => CONFIG.build || null,
   lastPush: async () => {
     const rows = await rest("/sync_meta?key=eq.last_push_at&select=value");
     return rows[0] ? rows[0].value : null;
