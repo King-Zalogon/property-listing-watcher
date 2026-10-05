@@ -2,8 +2,12 @@
 Supabase emulator (real Postgres + PostgREST). Skipped when the binaries
 aren't installed (scripts/get-postgrest.sh + a Postgres server)."""
 import os
+import sqlite3
+import subprocess
+import sys
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import httpx
 import pytest
@@ -11,6 +15,16 @@ from django.utils import timezone
 
 from watcher.cloud import run_requests
 from watcher.cloud.client import CloudClient
+from watcher.cloud.state import (
+    LEASE_SECONDS,
+    CloudStateBusy,
+    CloudStateError,
+    StateLease,
+    _integrity_check,
+    publish_snapshot,
+    restore_snapshot,
+    seed,
+)
 from watcher.cloud.sync import pull_criteria, pull_triage, push, sync
 from watcher.devtools import cloudstack
 from watcher.models import Listing, Observation, SearchCriteria
@@ -22,8 +36,9 @@ pytestmark = pytest.mark.skipif(not _ok, reason=f"local Supabase emulator unavai
 
 VIEWER = "viewer@example.com"
 STRANGER = "stranger@example.com"
+ANA = "ana@example.com"
 TABLES = ("viewers, sites, listings, price_points, triage, runs, site_requests, sync_meta, "
-          "search_criteria, run_requests")
+          "search_criteria, run_requests, user_state")
 PORTAL_OWNER = "portal-owner@example.com"
 PORTAL_DIRECT = "portal-direct@example.com"
 PORTAL_GROUP = "portal-group@example.com"
@@ -68,7 +83,7 @@ create policy portal_apps_read on public.applications
 
 @pytest.fixture(scope="module")
 def stack():
-    with cloudstack.LocalSupabase(users={VIEWER: "pw", STRANGER: "pw"}, serve_web=False) as sb:
+    with cloudstack.LocalSupabase(users={VIEWER: "pw", STRANGER: "pw", ANA: "pw"}, serve_web=False) as sb:
         yield sb
 
 
@@ -89,6 +104,12 @@ def shared_stack():
 @pytest.fixture
 def sb(stack, settings, db):
     stack.psql(f"truncate {TABLES} restart identity cascade;")
+    stack.psql("""
+        truncate public.crawler_state_chunks, public.crawler_state_snapshots cascade;
+        insert into public.crawler_state_meta (id) values (1)
+        on conflict (id) do update
+          set current_snapshot = null, lease_token = null, lease_expires_at = null;
+    """)
     settings.WATCHER = {**settings.WATCHER, "VIEWER_EMAILS": [VIEWER]}
     return stack
 
@@ -357,6 +378,195 @@ def test_cloud_check_flags_anon_key(configured, settings):
     settings.WATCHER = {**settings.WATCHER, "SUPABASE_SERVICE_KEY": configured.anon_key}
     with pytest.raises(CommandError):
         call_command("cloud_check", stdout=__import__("io").StringIO())
+
+
+def _write_state(path, value):
+    with sqlite3.connect(path) as db:
+        db.execute("create table state_probe (value text not null)")
+        db.execute("insert into state_probe values (?)", [value])
+
+
+def _read_state(path):
+    with sqlite3.connect(path) as db:
+        return db.execute("select value from state_probe").fetchone()[0]
+
+
+def test_private_crawler_state_is_service_role_only(sb):
+    checks = sb.psql("""
+        select
+          (select relrowsecurity from pg_class where oid = 'public.crawler_state_snapshots'::regclass),
+          has_table_privilege('anon', 'public.crawler_state_snapshots', 'select'),
+          has_table_privilege('authenticated', 'public.crawler_state_chunks', 'select'),
+          has_table_privilege('service_role', 'public.crawler_state_snapshots', 'select'),
+          has_function_privilege('anon', 'public.claim_crawler_state_lease(uuid,integer)', 'execute'),
+          has_function_privilege('service_role', 'public.claim_crawler_state_lease(uuid,integer)', 'execute');
+    """)
+    assert checks == "t|f|f|t|f|t"
+
+
+def test_shared_state_lease_serializes_cycles(sb, cloud):
+    first_token, second_token = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"
+    with StateLease(cloud, token=first_token) as lease:
+        lease.assert_owned()
+        lease.renew_now()
+        assert cloud.rpc("claim_crawler_state_lease", {
+            "p_token": second_token, "p_lease_seconds": 300,
+        }) is False
+    assert cloud.rpc("claim_crawler_state_lease", {
+        "p_token": second_token, "p_lease_seconds": 300,
+    }) is True
+    assert cloud.rpc("release_crawler_state_lease", {"p_token": second_token}) is True
+
+
+def test_shared_state_lease_stops_after_long_pause(sb, cloud):
+    with StateLease(cloud) as lease:
+        lease._last_renewed -= LEASE_SECONDS
+        with pytest.raises(CloudStateBusy, match="lease was lost"):
+            lease.assert_owned()
+
+
+def test_fetcher_checks_shared_lease_before_network_request(sb, settings):
+    from watcher.fetch.fetcher import Fetcher
+
+    def lease_lost():
+        raise CloudStateBusy("lease lost")
+
+    settings.WATCHER = {**settings.WATCHER, "STATE_LEASE_CHECK": lease_lost}
+    fetcher = Fetcher("test-agent", delay_seconds=0, max_retries=1)
+    try:
+        with pytest.raises(CloudStateBusy, match="lease lost"):
+            fetcher.get("https://example.invalid/")
+    finally:
+        fetcher.close()
+
+
+def test_shared_state_seed_restore_and_publish_keeps_previous(sb, cloud, tmp_path):
+    source = tmp_path / "source.sqlite3"
+    _write_state(source, "from laptop")
+
+    with StateLease(cloud) as lease:
+        first = seed(cloud, lease, source=source)
+    with pytest.raises(CloudStateError, match="already exists"):
+        with StateLease(cloud) as lease:
+            seed(cloud, lease, source=source)
+
+    _write_next_state(source, "after hosted cycle")
+    with StateLease(cloud) as lease:
+        second = publish_snapshot(cloud, lease, source, expected_snapshot=first["id"])
+    manifests = cloud.select("crawler_state_snapshots", {"select": "id,published_at"})
+    assert {row["id"] for row in manifests} == {first["id"], second["id"]}
+    assert all(row["published_at"] for row in manifests)
+
+    destination = tmp_path / "hosted.sqlite3"
+    _write_state(destination, "empty runner")
+    with StateLease(cloud) as lease:
+        restored = restore_snapshot(cloud, lease, destination=destination)
+    assert restored["id"] == second["id"]
+    assert _read_state(destination) == "after hosted cycle"
+
+
+def test_integrity_check_closes_sqlite_connection(monkeypatch, tmp_path):
+    class Cursor:
+        def fetchone(self):
+            return ("ok",)
+
+    class Connection:
+        closed = False
+
+        def execute(self, _query):
+            return Cursor()
+
+        def close(self):
+            self.closed = True
+
+    connection = Connection()
+    monkeypatch.setattr("watcher.cloud.state.sqlite3.connect", lambda *args, **kwargs: connection)
+
+    _integrity_check(tmp_path / "restored.sqlite3")
+
+    assert connection.closed
+
+
+def _write_next_state(path, value):
+    with sqlite3.connect(path) as db:
+        db.execute("update state_probe set value = ?", [value])
+
+
+def test_corrupt_checkpoint_does_not_replace_local_state(sb, cloud, tmp_path):
+    source = tmp_path / "source.sqlite3"
+    destination = tmp_path / "destination.sqlite3"
+    _write_state(source, "valid remote state")
+    _write_state(destination, "preserve local state")
+    with StateLease(cloud) as lease:
+        manifest = seed(cloud, lease, source=source)
+
+    chunk = cloud.select("crawler_state_chunks", {
+        "select": "payload", "snapshot_id": f"eq.{manifest['id']}", "chunk_index": "eq.0",
+    })[0]
+    corrupt_payload = ("A" if not chunk["payload"].startswith("A") else "B") + chunk["payload"][1:]
+    cloud.update("crawler_state_chunks", {
+        "snapshot_id": f"eq.{manifest['id']}", "chunk_index": "eq.0",
+    }, {"payload": corrupt_payload})
+    with pytest.raises(CloudStateError, match="checksum"):
+        with StateLease(cloud) as lease:
+            restore_snapshot(cloud, lease, destination=destination)
+    assert _read_state(destination) == "preserve local state"
+
+
+def test_incomplete_checkpoint_does_not_replace_local_state(sb, cloud, tmp_path):
+    source = tmp_path / "source.sqlite3"
+    destination = tmp_path / "destination.sqlite3"
+    _write_state(source, "valid remote state")
+    _write_state(destination, "preserve local state")
+    with StateLease(cloud) as lease:
+        manifest = seed(cloud, lease, source=source)
+
+    cloud.delete("crawler_state_chunks", {
+        "snapshot_id": f"eq.{manifest['id']}", "chunk_index": "eq.0",
+    })
+    with pytest.raises(CloudStateError, match="missing|incomplete"):
+        with StateLease(cloud) as lease:
+            restore_snapshot(cloud, lease, destination=destination)
+    assert _read_state(destination) == "preserve local state"
+
+
+def test_shared_cycle_restores_checkpoint_before_processing(configured, tmp_path):
+    source = tmp_path / "laptop.sqlite3"
+    hosted = tmp_path / "hosted.sqlite3"
+    env = {
+        **os.environ,
+        "PW_DB_PATH": str(source),
+        "PW_CRAWL_LOCK": str(tmp_path / "crawl.lock"),
+        "PW_SUPABASE_URL": configured.url,
+        "PW_SUPABASE_SERVICE_KEY": configured.service_key,
+        "PW_VIEWER_EMAILS": VIEWER,
+        "PW_NOTIFIER": "none",
+    }
+
+    def manage(db_path, *args):
+        subprocess.run(
+            [sys.executable, "manage.py", *args], cwd=Path(__file__).resolve().parents[2],
+            env={**env, "PW_DB_PATH": str(db_path)}, check=True, capture_output=True, text=True, timeout=90,
+        )
+
+    manage(source, "migrate", "--noinput")
+    manage(source, "shell", "-c", (
+        "from watcher.models import SearchCriteria; "
+        "SearchCriteria.objects.create(name='checkpoint marker')"
+    ))
+    manage(source, "cloud_state", "seed")
+    with CloudClient(url=configured.url, service_key=configured.service_key) as cloud:
+        first_snapshot = cloud.select("crawler_state_meta", {
+            "select": "current_snapshot", "id": "eq.1",
+        })[0]["current_snapshot"]
+        manage(hosted, "cycle", "--shared-state", "--no-crawl", "--trigger", "manual")
+
+        assert configured.psql("select count(*) from search_criteria where name = 'checkpoint marker'") == "1"
+        next_snapshot = cloud.select("crawler_state_meta", {
+            "select": "current_snapshot", "id": "eq.1",
+        })[0]["current_snapshot"]
+        assert next_snapshot != first_snapshot
+        assert configured.psql("select count(*) from runs") == "0"
 
 
 def test_private_network_request_is_rejected_without_crawl(sb, cloud):
@@ -679,3 +889,436 @@ def test_only_one_of_two_pollers_claims_a_request(sb, cloud):
     with CloudClient(url=sb.url, service_key=sb.service_key) as other:
         assert run_requests.claim(cloud) == 1
         assert run_requests.claim(other) is None
+
+
+# -- per-person data (Issue #156) -------------------------------------------------------------------
+
+def _two_people_with_data(sb, cloud, match_world):
+    """The owner's rows come from the laptop's sync; Ana writes hers from the web."""
+    sb.psql(f"insert into viewers values ('{ANA}') on conflict do nothing;")
+    push(cloud)
+    with _as(sb, ANA) as a:
+        assert a.post("/triage", json={"listing_id": match_world.id, "note": "ana's note"}).status_code == 201
+        made = a.post("/search_criteria", json={"name": "Ana's search"}, headers={"Prefer": "return=representation"})
+        assert made.status_code == 201 and made.json()[0]["id"] < 0
+        assert a.post("/user_state", json={"prefs": {"digest": True}}).status_code == 201
+    with _as(sb, VIEWER) as v:
+        assert v.post("/triage", json={"listing_id": match_world.id, "note": "owner's note"}).status_code == 201
+        assert v.post("/user_state", json={"prefs": {"digest": False}}).status_code == 201
+
+
+def test_triage_criteria_and_state_are_private_to_each_person(sb, cloud, match_world):
+    from .cloud_helpers import assert_rows_isolated
+    _two_people_with_data(sb, cloud, match_world)
+    for table in ("triage", "search_criteria", "user_state"):
+        assert_rows_isolated(sb, table, [VIEWER, ANA])
+    with _as(sb, ANA) as a:                                # Ana sees the shared catalog, not the owner's notes
+        [row] = a.get("/listings", params={"select": "id,triage(note)"}).json()
+        assert [t["note"] for t in row["triage"]] == ["ana's note"]
+    with _as(sb, STRANGER) as s:
+        for table in ("triage", "search_criteria", "user_state"):
+            assert s.get(f"/{table}").json() == []
+
+
+def test_one_person_cannot_change_delete_or_forge_anothers_rows(sb, cloud, match_world):
+    from .cloud_helpers import assert_cannot_touch
+    _two_people_with_data(sb, cloud, match_world)
+    for attacker, victim in ((ANA, VIEWER), (VIEWER, ANA)):
+        assert_cannot_touch(sb, "triage", attacker, victim, {"listing_id": match_world.id, "note": "hacked"})
+        assert_cannot_touch(sb, "search_criteria", attacker, victim, {"name": "hacked"})
+        assert_cannot_touch(sb, "user_state", attacker, victim, {"prefs": {"hacked": True}})
+
+
+def test_the_owner_column_cannot_be_chosen_or_moved_from_the_web(sb, cloud, match_world):
+    _two_people_with_data(sb, cloud, match_world)
+    ana_id = cloudstack.user_id_for(ANA)
+    with _as(sb, ANA) as a:
+        mine = a.post("/search_criteria", json={"name": "mine"},
+                      headers={"Prefer": "return=representation"}).json()[0]
+        assert mine["user_id"] == ana_id                    # filled in from the session, not from the request
+        moved = a.patch("/search_criteria", params={"id": f"eq.{mine['id']}"},
+                        json={"user_id": cloudstack.user_id_for(VIEWER)})
+        assert moved.status_code in (400, 401, 403)         # no column privilege on user_id
+        assert a.post("/triage", json={"listing_id": match_world.id, "user_id": cloudstack.user_id_for(VIEWER),
+                                       "note": "x"}).status_code in (400, 401, 403)
+
+
+def test_triage_upsert_is_per_person_and_the_laptop_pull_reads_only_the_owners(sb, cloud, match_world):
+    _two_people_with_data(sb, cloud, match_world)
+    with _as(sb, VIEWER) as v:                              # the owner marks it seen on the phone
+        resp = v.post("/triage", params={"on_conflict": "listing_id,user_id"},
+                      json={"listing_id": match_world.id, "seen": True, "note": "owner's"},
+                      headers={"Prefer": "resolution=merge-duplicates"})
+        assert resp.status_code in (200, 201, 204)
+    pull_triage(cloud)
+    match_world.refresh_from_db()
+    assert match_world.seen is True and match_world.note == "owner's"   # never "ana's note"
+
+
+def test_the_laptop_resolves_the_owner_by_email_and_only_the_service_role_may_ask(sb, cloud):
+    assert cloud.rpc("user_id_for_email", {"p_email": VIEWER.upper()}) == cloudstack.user_id_for(VIEWER)
+    assert cloud.rpc("user_id_for_email", {"p_email": "nobody@example.com"}) is None
+    with _as(sb, VIEWER) as v:
+        assert v.post("/rpc/user_id_for_email", json={"p_email": VIEWER}).status_code in (401, 403)
+
+
+def test_a_sync_with_two_people_leaves_anas_filters_alone(sb, cloud, match_world):
+    _two_people_with_data(sb, cloud, match_world)
+    report = sync(cloud)
+    assert report.imported_criteria == 0 and report.applied_criteria == 0   # Ana's web search is not the owner's
+    assert not SearchCriteria.objects.filter(name="Ana's search").exists()
+    with _as(sb, ANA) as a:
+        assert [r["name"] for r in a.get("/search_criteria", params={"select": "name"}).json()] == ["Ana's search"]
+
+
+# -- the migration backfills existing rows to the owner -----------------------------------------------
+
+BACKFILL_SEED = """
+insert into public.viewers values ('{owner}'), ('{other}');
+insert into public.sites (id, name) values (1, 'Hakim');
+insert into public.listings (id, site_id, publication_id) values (7, 1, '7');
+insert into public.triage (listing_id, seen, note) values (7, true, 'old note');
+insert into public.search_criteria (id, name) values (11, 'old search');
+insert into public.site_requests (url, source) values
+  ('https://web.example.com/', 'web'), ('https://roster.example.com/', 'roster');
+"""
+
+
+def test_the_migration_gives_existing_rows_to_the_owner():
+    owner, other = "first@example.com", "second@example.com"
+    seed = BACKFILL_SEED.format(owner=owner, other=other)
+    with cloudstack.LocalSupabase(users={owner: "pw", other: "pw"}, serve_web=False,
+                                  before_migration={"20261005000000_per_user_ownership.sql": seed}) as stack:
+        uid = cloudstack.user_id_for(owner)
+        assert stack.psql("select user_id from triage") == uid
+        assert stack.psql("select user_id from search_criteria") == uid
+        assert stack.psql("select coalesce(requested_by::text, '-') from site_requests order by id") == uid + "\n-"
+
+
+def test_the_migration_refuses_to_orphan_rows_when_no_owner_account_exists():
+    seed = ("insert into public.sites (id, name) values (1, 'Hakim');"
+            "insert into public.search_criteria (id, name) values (11, 'old search');")
+    with pytest.raises(RuntimeError, match="no owner account was found"):
+        with cloudstack.LocalSupabase(users={"nobody@example.com": "pw"}, serve_web=False,
+                                      before_migration={"20261005000000_per_user_ownership.sql": seed}):
+            pass
+
+
+# -- 10 live searches per person (Issue #158) ----------------------------------------------------------
+
+def test_a_person_cannot_hold_more_than_ten_live_searches_but_the_laptop_may(sb, cloud, match_world):
+    sb.psql(f"insert into viewers values ('{ANA}'), ('{VIEWER}') on conflict do nothing;")
+    with _as(sb, ANA) as a:
+        for i in range(10):
+            assert a.post("/search_criteria", json={"name": f"s{i}"}).status_code == 201
+        over = a.post("/search_criteria", json={"name": "one too many"})
+        assert over.status_code in (400, 409) and "search limit reached" in over.text
+    # Someone else is not affected by Ana's rows ...
+    with _as(sb, VIEWER) as v:
+        assert v.post("/search_criteria", json={"name": "owner's"}).status_code == 201
+    # ... and the laptop (service_role) is exempt: the owner's local searches are not capped by the cloud.
+    rows = [{"id": 1000 + i, "user_id": cloudstack.user_id_for(VIEWER), "name": f"local {i}"} for i in range(12)]
+    cloud.upsert("search_criteria", rows)
+    assert sb.psql(f"select count(*) from search_criteria where user_id = '{cloudstack.user_id_for(VIEWER)}'") == "13"
+
+
+def test_deleting_a_search_frees_a_slot_and_undeleting_past_the_cap_is_refused(sb, match_world):
+    sb.psql(f"insert into viewers values ('{ANA}') on conflict do nothing;")
+    with _as(sb, ANA) as a:
+        ids = []
+        for i in range(10):
+            made = a.post("/search_criteria", json={"name": f"s{i}"}, headers={"Prefer": "return=representation"})
+            ids.append(made.json()[0]["id"])
+        assert a.patch("/search_criteria", params={"id": f"eq.{ids[0]}"}, json={"deleted": True}).status_code in (200, 204)
+        assert a.post("/search_criteria", json={"name": "fits now"}).status_code == 201
+        back = a.patch("/search_criteria", params={"id": f"eq.{ids[0]}"}, json={"deleted": False})
+        assert back.status_code in (400, 409) and "search limit reached" in back.text
+
+
+def test_the_laptop_reads_everyone_elses_searches_after_two_people_edit_at_once(sb, cloud, match_world):
+    from watcher.cloud.sync import other_users_searches
+    sb.psql(f"insert into viewers values ('{ANA}') on conflict do nothing;")
+    push(cloud)
+    with _as(sb, ANA) as a, _as(sb, VIEWER) as v:
+        a.post("/search_criteria", json={"name": "Ana in Belgrano", "neighborhoods": ["Belgrano"]})
+        v.post("/search_criteria", json={"name": "Owner's phone search", "neighborhoods": ["Coghlan"]})
+        gone = a.post("/search_criteria", json={"name": "Ana drops this"}, headers={"Prefer": "return=representation"})
+        a.patch("/search_criteria", params={"id": f"eq.{gone.json()[0]['id']}"}, json={"deleted": True})
+    found = other_users_searches(cloud)
+    assert [c.name for c in found[cloudstack.user_id_for(ANA)]] == ["Ana in Belgrano"]
+    assert cloudstack.user_id_for(VIEWER) not in found
+    assert sb.psql("select count(*) from search_criteria where deleted") == "0"       # Ana's soft delete was purged
+    sync(cloud)                                                    # the owner's phone search still reaches the laptop
+    assert SearchCriteria.objects.filter(name="Owner's phone search").exists()
+    assert not SearchCriteria.objects.filter(name="Ana in Belgrano").exists()
+
+
+# -- each person's matches (Issue #160) ------------------------------------------------------------------
+
+def _ana_searches_villa_urquiza(sb, cloud, match_world):
+    sb.psql(f"insert into viewers values ('{ANA}'), ('{VIEWER}') on conflict do nothing;")
+    with _as(sb, ANA) as a:
+        assert a.post("/search_criteria", json={"name": "Ana: VU", "neighborhoods": ["Villa Urquiza"],
+                                                "price_max": 70000}).status_code == 201
+    push(cloud)
+
+
+def test_each_person_reads_only_their_own_matches(sb, cloud, match_world):
+    from .cloud_helpers import assert_rows_isolated
+    _ana_searches_villa_urquiza(sb, cloud, match_world)
+    assert_rows_isolated(sb, "user_matches", [VIEWER, ANA])
+    with _as(sb, ANA) as a:
+        assert [r["searches"] for r in a.get("/user_matches", params={"select": "searches"}).json()] == [["Ana: VU"]]
+    with _as(sb, VIEWER) as v:
+        assert [r["searches"] for r in v.get("/user_matches", params={"select": "searches"}).json()] == [["vu"]]
+    with _as(sb, STRANGER) as s:
+        assert s.get("/user_matches").json() == []
+
+
+def test_matches_cannot_be_written_from_the_web(sb, cloud, match_world):
+    from .cloud_helpers import assert_cannot_touch
+    _ana_searches_villa_urquiza(sb, cloud, match_world)
+    for attacker, victim in ((ANA, VIEWER), (VIEWER, ANA)):
+        assert_cannot_touch(sb, "user_matches", attacker, victim, {"searches": ["hacked"]})
+    with _as(sb, ANA) as a:
+        mine = a.post("/user_matches", json={"listing_id": match_world.id, "searches": ["mine"]})
+        assert mine.status_code in (401, 403)                          # not even for herself
+
+
+def test_the_viewer_query_joins_matches_to_listings_with_only_my_triage(sb, cloud, match_world):
+    _ana_searches_villa_urquiza(sb, cloud, match_world)
+    with _as(sb, ANA) as a:
+        a.post("/triage", json={"listing_id": match_world.id, "note": "ana's note"})
+    with _as(sb, VIEWER) as v:
+        v.post("/triage", json={"listing_id": match_world.id, "note": "owner's note"})
+    with _as(sb, ANA) as a:
+        rows = a.get("/user_matches", params={
+            "select": "listing_id,searches,listing:listings!inner(id,status,is_new,vs_area_pct,triage(note))",
+            "listing.status": "in.(active,reserved)"}).json()
+    [row] = rows
+    assert row["listing"]["id"] == match_world.id and row["searches"] == ["Ana: VU"]
+    assert [t["note"] for t in row["listing"]["triage"]] == ["ana's note"]
+
+
+def test_the_matches_follow_the_searches_after_every_sync(sb, cloud, match_world):
+    _ana_searches_villa_urquiza(sb, cloud, match_world)
+    assert sb.psql("select count(*) from user_matches") == "2"
+    with _as(sb, ANA) as a:                                           # Ana narrows her search to nothing
+        sid = a.get("/search_criteria", params={"select": "id"}).json()[0]["id"]
+        a.patch("/search_criteria", params={"id": f"eq.{sid}"}, json={"price_max": 1000})
+    sync(cloud)
+    assert sb.psql("select count(*) from user_matches") == "1"        # only the owner's row is left
+    assert sync(cloud).pushed["user_matches"] == 0                    # nothing changed: nothing written
+
+
+
+# -- site submissions: limits, dedupe, own withdrawals, plain URLs (Issue #161) -------------------------
+
+def _viewers(sb):
+    sb.psql(f"insert into viewers values ('{VIEWER}'), ('{ANA}') on conflict do nothing;")
+
+
+def _ask(client, url, **extra):
+    return client.post("/site_requests", json={"url": url, **extra})
+
+
+def test_a_member_has_at_most_five_open_requests_and_the_owner_is_exempt(sb):
+    _viewers(sb)
+    with _as(sb, ANA) as a:
+        for i in range(5):
+            assert _ask(a, f"https://agency{i}.example.com/").status_code == 201
+        over = _ask(a, "https://agency5.example.com/")
+        assert over.status_code in (400, 409) and "too many open site requests" in over.text
+    with _as(sb, VIEWER) as v:                                    # the owner: the agencies.txt import queues hundreds
+        for i in range(8):
+            assert _ask(v, f"https://owner{i}.example.com/").status_code == 201
+
+
+def test_a_member_has_at_most_twenty_requests_a_day(sb):
+    _viewers(sb)
+    sb.psql("insert into site_requests (url, status, requested_by) "
+            f"select 'https://done' || g || '.example.com/', 'onboarded', '{cloudstack.user_id_for(ANA)}' "
+            "from generate_series(1, 20) g;")
+    with _as(sb, ANA) as a:
+        over = _ask(a, "https://one-more.example.com/")
+        assert over.status_code in (400, 409) and "daily limit" in over.text
+    with _as(sb, VIEWER) as v:
+        assert _ask(v, "https://one-more.example.com/").status_code == 201
+
+
+def test_the_same_site_cannot_be_open_twice_however_it_is_written(sb):
+    _viewers(sb)
+    with _as(sb, ANA) as a, _as(sb, VIEWER) as v:
+        assert _ask(a, "https://Agency.example.com/").status_code == 201
+        again = _ask(v, "http://www.agency.example.com")
+        assert again.status_code == 409
+        assert "site_requests_one_open_per_url" in again.text
+        sb.psql("update site_requests set status = 'onboarded'")        # the laptop is done with it
+        assert _ask(v, "http://www.agency.example.com").status_code == 201
+
+
+def test_a_member_withdraws_only_her_own_pending_requests_and_the_owner_any(sb):
+    _viewers(sb)
+    with _as(sb, ANA) as a, _as(sb, VIEWER) as v:
+        _ask(v, "https://owners.example.com/")
+        _ask(a, "https://anas.example.com/")
+        a.delete("/site_requests", params={"url": "eq.https://owners.example.com/"})
+        assert sb.psql("select count(*) from site_requests where url = 'https://owners.example.com/'") == "1"
+        a.delete("/site_requests", params={"url": "eq.https://anas.example.com/"})
+        assert sb.psql("select count(*) from site_requests where url = 'https://anas.example.com/'") == "0"
+        _ask(a, "https://anas2.example.com/")
+        v.delete("/site_requests", params={"url": "eq.https://anas2.example.com/"})
+        assert sb.psql("select count(*) from site_requests where url = 'https://anas2.example.com/'") == "0"
+
+
+@pytest.mark.parametrize("url", [
+    "https://agency.example.com:8080/", "http://agency.example.com:22/x", "https://user:pw@agency.example.com/",
+    "https://user@agency.example.com/", "ftp://agency.example.com/",
+])
+def test_only_plain_web_addresses_are_accepted(sb, url):
+    _viewers(sb)
+    with _as(sb, VIEWER) as v:
+        refused = _ask(v, url)
+        assert refused.status_code == 400, refused.text
+
+
+def test_default_ports_and_paths_are_fine(sb):
+    _viewers(sb)
+    with _as(sb, VIEWER) as v:
+        for url in ("https://agency.example.com:443/venta", "http://agency.example.com:80", "https://a.example.com/?q=1"):
+            assert _ask(v, url).status_code == 201, url
+
+
+# -- the RLS guard (Issue #167): derived from the migrations, so a new table cannot slip through ----------
+
+PERSONAL_TABLES = ("triage", "search_criteria", "user_state", "user_matches")
+
+
+def _tables_created_by_migrations():
+    import re
+    names = set()
+    for path in sorted(cloudstack.MIGRATIONS.glob("*.sql")):
+        names |= set(re.findall(r"create table (?:if not exists )?public\.(\w+)", path.read_text(encoding="utf-8")))
+    return sorted(names)
+
+
+@pytest.fixture(params=["stack", "shared_stack"])
+def any_stack(request):
+    return request.getfixturevalue(request.param)
+
+
+def _lines(text):
+    return [line for line in text.splitlines() if line]
+
+
+def test_every_table_the_migrations_create_has_rls_and_no_anon_access(any_stack):
+    tables = _tables_created_by_migrations()
+    assert {"triage", "search_criteria", "user_state", "user_matches", "listings"} <= set(tables)
+    names = "{" + ",".join(tables) + "}"
+    no_rls = any_stack.psql(
+        "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+        f"where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity "
+        f"and c.relname = any('{names}'::text[]);")
+    assert _lines(no_rls) == [], f"tables without row level security: {no_rls}"
+    anon = any_stack.psql("select table_name || ':' || privilege_type from information_schema.role_table_grants "
+                          "where grantee = 'anon' and table_schema = 'public';")
+    assert _lines(anon) == [], f"anon has table privileges: {anon}"
+    risky = any_stack.psql("select table_name || ':' || privilege_type from information_schema.role_table_grants "
+                           "where grantee = 'authenticated' and table_schema = 'public' "
+                           f"and table_name = any('{names}'::text[]) "
+                           "and privilege_type in ('TRUNCATE', 'TRIGGER', 'REFERENCES');")
+    assert _lines(risky) == [], f"members may truncate or alter tables: {risky}"
+
+
+def test_personal_tables_only_have_policies_scoped_to_the_signed_in_person(any_stack):
+    names = "{" + ",".join(PERSONAL_TABLES) + "}"
+    unscoped = any_stack.psql(
+        "select tablename || '.' || policyname || ' (' || cmd || ')' from pg_policies "
+        f"where schemaname = 'public' and tablename = any('{names}'::text[]) and ("
+        "(cmd in ('SELECT', 'UPDATE', 'DELETE', 'ALL') and coalesce(qual, '') not like '%auth.uid()%') or "
+        "(cmd in ('INSERT', 'ALL') and coalesce(with_check, qual, '') not like '%auth.uid()%'));")
+    assert _lines(unscoped) == [], f"policies not scoped to auth.uid(): {unscoped}"
+    present = any_stack.psql(f"select distinct tablename from pg_policies where tablename = any('{names}'::text[]);")
+    assert sorted(_lines(present)) == sorted(PERSONAL_TABLES)       # none of them is locked with no policy at all
+
+
+def test_every_security_definer_function_pins_its_search_path(any_stack):
+    unpinned = any_stack.psql(
+        "select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace "
+        "where n.nspname = 'public' and p.prosecdef and not exists "
+        "(select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');")
+    assert _lines(unpinned) == [], f"SECURITY DEFINER functions without a pinned search_path: {unpinned}"
+
+
+def test_service_only_functions_are_not_executable_by_members_or_anonymous(any_stack):
+    for role in ("anon", "authenticated"):
+        assert any_stack.psql(
+            f"select has_function_privilege('{role}', 'public.user_id_for_email(text)', 'execute');") == "f"
+
+
+# -- roles: member vs admin (Issue #162) --------------------------------------------------------------
+
+def _is_admin(sb, email):
+    with _as(sb, email) as client:
+        resp = client.post("/rpc/is_admin", json={})
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+
+def test_the_owner_is_an_admin_members_and_strangers_are_not(sb):
+    _viewers(sb)
+    assert _is_admin(sb, VIEWER) is True
+    assert _is_admin(sb, ANA) is False
+    assert _is_admin(sb, STRANGER) is False
+
+
+def test_the_owner_the_laptop_recorded_decides_who_is_admin(sb, cloud, match_world):
+    _viewers(sb)
+    assert _is_admin(sb, ANA) is False
+    sb.psql(f"insert into sync_meta (key, value) values ('owner_id', '{cloudstack.user_id_for(ANA)}');")
+    assert _is_admin(sb, ANA) is True and _is_admin(sb, VIEWER) is False
+
+
+def test_the_laptop_records_its_owner_at_every_push(sb, cloud, match_world):
+    push(cloud)
+    assert sb.psql("select value from sync_meta where key = 'owner_id'") == cloudstack.user_id_for(VIEWER)
+
+
+def test_members_cannot_decide_sites_or_configs_but_admins_can(sb):
+    _viewers(sb)
+    sb.psql("insert into site_requests (url, status, source, requested_by) values "
+            f"('https://review.example.com/', 'needs_review', 'web', '{cloudstack.user_id_for(ANA)}');"
+            "delete from config_proposals where id = 9162;"
+            "insert into config_proposals (id, site_id, listings, with_price, known, found_again, complete, "
+            "status, created_at) values (9162, 1, 10, 8, 5, 5, true, 'pending', now());")
+    with _as(sb, ANA) as a:
+        a.patch("/site_requests", params={"url": "eq.https://review.example.com/"},
+                json={"decision": "approve", "decided_at": timezone.now().isoformat()})
+        a.patch("/config_proposals", params={"id": "eq.9162"},
+                json={"decision": "apply", "decided_at": timezone.now().isoformat()})
+    assert sb.psql("select coalesce(decision, '-') from site_requests") == "-"
+    assert sb.psql("select coalesce(decision, '-') from config_proposals where id = 9162") == "-"
+    with _as(sb, VIEWER) as v:
+        v.patch("/site_requests", params={"url": "eq.https://review.example.com/"},
+                json={"decision": "approve", "decided_at": timezone.now().isoformat()})
+        v.patch("/config_proposals", params={"id": "eq.9162"},
+                json={"decision": "dismiss", "decided_at": timezone.now().isoformat()})
+    assert sb.psql("select decision from site_requests") == "approve"
+    assert sb.psql("select decision from config_proposals where id = 9162") == "dismiss"
+
+
+def test_portal_roles_make_admins_in_the_shared_project(shared_stack):
+    sb = shared_stack
+    app_id = "00000000-0000-0000-0000-000000000001"
+    sb.psql(f"""
+      insert into public.applications values ('{app_id}', 'property-listing-watcher', true) on conflict do nothing;
+      insert into public.portal_profiles values ('{cloudstack._uuid_for(PORTAL_OWNER)}', 'owner') on conflict do nothing;
+      insert into public.portal_profiles values ('{cloudstack._uuid_for(PORTAL_DIRECT)}', 'admin') on conflict do nothing;
+      insert into public.portal_profiles values ('{cloudstack._uuid_for(PORTAL_GROUP)}', 'member') on conflict do nothing;
+      insert into public.user_app_access values ('{app_id}', '{cloudstack._uuid_for(PORTAL_DIRECT)}');
+      insert into public.user_app_access values ('{app_id}', '{cloudstack._uuid_for(PORTAL_GROUP)}');
+    """)
+    assert _is_admin(sb, PORTAL_OWNER) is True
+    assert _is_admin(sb, PORTAL_DIRECT) is True            # a portal admin
+    assert _is_admin(sb, PORTAL_GROUP) is False            # has access, but only as a member
+    assert _is_admin(sb, PORTAL_STRANGER) is False         # no access to this app at all

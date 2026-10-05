@@ -103,34 +103,29 @@ def _flags(sites, n, start=0):
         DuplicateFlag.objects.create(listing_a=la, listing_b=lb, match_reason="same address")
 
 
-def test_a_handful_of_duplicate_flags_are_listed_one_by_one(two_sites):
-    _flags(two_sites, alerts.DUPLICATE_DIGEST_AT)
-    n = _Recording()
-    assert alerts.run_alerts([], notifier=n) == alerts.DUPLICATE_DIGEST_AT
-    assert {i.kind for i in n.sends[0][1]} == {"duplicate"} and len(n.sends[0][1]) == alerts.DUPLICATE_DIGEST_AT
-
-
-def test_a_flood_of_duplicate_flags_is_one_summary_and_never_repeats(two_sites):
+def test_a_flood_of_duplicate_flags_is_one_notification_and_never_repeats(two_sites):
     _flags(two_sites, 40)
     n = _Recording()
-    assert alerts.run_alerts([], notifier=n) == 1
+    assert alerts.run_alerts([], notifier=n) == 40
     [(subject, items)] = n.sends
-    assert subject == "Property Watcher: 1 update(s)"
-    assert items[0].title == "40 possible duplicates to review" and items[0].app_url.endswith("/duplicates/")
+    assert subject == "Property Watcher: 40 possible duplicates to review"
+    assert len(items) == 1 and items[0].app_url.endswith("/duplicates/")
     assert Notification.objects.filter(kind="duplicate").count() == 40       # every flag recorded
     again = _Recording()
     assert alerts.run_alerts([], notifier=again) == 0 and again.sends == []
     _flags(two_sites, 1, start=100)                                           # a new flag later still alerts
     one_more = _Recording()
     assert alerts.run_alerts([], notifier=one_more) == 1
+    assert one_more.sends[0][0] == "Property Watcher: 1 possible duplicate to review"
 
 
-def test_grouping_never_swallows_other_alerts(two_sites):
+def test_matches_and_duplicates_share_one_notification(two_sites):
     from watcher.models import SearchCriteria
 
     SearchCriteria.objects.create(name="v", neighborhoods=["Belgrano"], price_min=45000, price_max=95000, m2_min=35)
     _flags(two_sites, 12)
     n = _Recording()
     alerts.run_alerts([], notifier=n)
-    kinds = sorted(i.kind for i in n.sends[0][1])
-    assert kinds.count("duplicate") == 1 and kinds.count("new_match") == 24   # 24 matching listings, each alerted
+    [(subject, items)] = n.sends
+    assert subject == "Property Watcher: 24 new matches, 12 possible duplicates to review"   # counts, nothing swallowed
+    assert len(items) == 1 and items[0].app_url.endswith("/")

@@ -15,6 +15,7 @@ from watcher.services.dedup import find_duplicate_candidates
 from watcher.services.health_alerts import run_operational_alerts
 from watcher.services.ingest import RunReport, ingest_site
 from watcher.services.run_log import finish_run, record_site, record_skipped, start_run
+from watcher.services.site_retry import abort_retry, begin_retry, due_for_retry, finish_retry
 
 
 class Command(BaseCommand):
@@ -91,18 +92,28 @@ class Command(BaseCommand):
         try:
             for site in sites:
                 health = SiteHealth.objects.filter(site=site).first()
+                snapshot = None
                 if health and health.paused and not options["force_paused"]:
+                    if not due_for_retry(health):
+                        self.stdout.write(
+                            self.style.WARNING(f"[{site.name}] paused (anomaly) — skipping. Use --force-paused.")
+                        )
+                        record_skipped(run, site)
+                        continue
                     self.stdout.write(
-                        self.style.WARNING(f"[{site.name}] paused (anomaly) — skipping. Use --force-paused.")
-                    )
-                    record_skipped(run, site)
-                    continue
+                        self.style.NOTICE(f"[{site.name}] paused by an anomaly: retrying it on probation."))
+                    snapshot = begin_retry(site)
                 try:
                     report = self._run_one(site, fx, fetcher)
+                    if snapshot is not None and finish_retry(site, snapshot, report):
+                        self.stdout.write(
+                            self.style.SUCCESS(f"[{site.name}] resumed after a retry (on probation)."))
                 except Exception as exc:  # crash -> capture for an operational alert, keep going
                     report = RunReport(site=site)
                     report.error = f"{type(exc).__name__}: {exc}"
                     self.stdout.write(self.style.ERROR(f"[{site.name}] RUN FAILED: {report.error}"))
+                    if snapshot is not None:
+                        abort_retry(site, snapshot, note=f"retry failed: {report.error}")
                 if report is not None:
                     reports.append(report)
                     record_site(run, report)

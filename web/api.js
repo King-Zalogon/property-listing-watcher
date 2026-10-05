@@ -37,6 +37,16 @@ export function currentEmail() {
   return memorySession && memorySession.email;
 }
 
+// The signed-in person's id (the access token's `sub`), to recognise their own rows. null when unknown.
+export function currentUserId() {
+  try {
+    const part = memorySession.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(part)).sub || null;
+  } catch {
+    return null;
+  }
+}
+
 async function authRequest(path, body) {
   const resp = await fetch(`${CONFIG.supabaseUrl}/auth/v1${path}`, {
     method: "POST",
@@ -122,11 +132,52 @@ export async function rest(path, { method = "GET", body, prefer } = {}) {
 
 const LISTING_COLS = "*,site:sites(name,base_url),triage(seen,dismissed_at,note,updated_at)";
 const SITE_REQUEST_PAGE_SIZE = 1000;
+const LISTING_PAGE_SIZE = 1000;
+
+// Triage is per person (Issue #156): each listing carries at most one row for the signed-in user, but
+// PostgREST embeds a to-many relation as an array. Keep the object shape the views use.
+const ownTriage = (rows) => {
+  for (const row of rows) if (Array.isArray(row.triage)) row.triage = row.triage[0] || null;
+  return rows;
+};
+
+// Read every row of a PostgREST collection, a page at a time (a response is capped).
+async function restAll(path, pageSize = 1000) {
+  const out = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const rows = await rest(`${path}&offset=${offset}&limit=${pageSize}`);
+    if (!Array.isArray(rows)) throw new ApiError("Could not read the data", 500);
+    out.push(...rows);
+    if (rows.length < pageSize) return out;
+  }
+}
 
 export const api = {
-  matches: () => rest(`/listings?select=${LISTING_COLS}&is_match=is.true&status=in.(active,reserved)`),
+  // The signed-in person's matches (Issue #160): user_matches joined to the shared listings. The listing
+  // facts (price, new, price change, area comparison) are the same for everyone; the searches are theirs.
+  matches: async () => {
+    const rows = await restAll(`/user_matches?select=listing_id,searches,listing:listings!inner(${LISTING_COLS})`
+      + `&listing.status=in.(active,reserved)&order=listing_id.asc`);
+    const listings = ownTriage(rows.map((r) => r.listing));
+    return rows.map((r, i) => ({ ...listings[i], searches: r.searches || [], is_match: true }));
+  },
+  // Every active/reserved listing (Issue #137), paged because PostgREST caps a response.
+  allListings: async () => {
+    const out = [];
+    for (let offset = 0; ; offset += LISTING_PAGE_SIZE) {
+      const rows = await rest(`/listings?select=*,site:sites(name,base_url)&status=in.(active,reserved)`
+        + `&order=id.asc&offset=${offset}&limit=${LISTING_PAGE_SIZE}`);
+      if (!Array.isArray(rows)) throw new ApiError("Could not read the listings", 500);
+      out.push(...rows);
+      if (rows.length < LISTING_PAGE_SIZE) break;
+    }
+    const mine = new Set((await restAll("/user_matches?select=listing_id&order=listing_id.asc"))
+      .map((r) => r.listing_id));
+    for (const row of out) row.is_match = mine.has(row.id);   // "matches MY searches", not the owner's
+    return out;
+  },
   listing: async (id) => {
-    const rows = await rest(`/listings?select=${LISTING_COLS}&id=eq.${encodeURIComponent(id)}`);
+    const rows = ownTriage(await rest(`/listings?select=${LISTING_COLS}&id=eq.${encodeURIComponent(id)}`));
     return rows[0] || null;
   },
   pricePoints: (id) => rest(`/price_points?listing_id=eq.${encodeURIComponent(id)}&order=at.asc`),
@@ -136,7 +187,7 @@ export const api = {
     const rows = await rest("/sync_meta?key=eq.last_push_at&select=value");
     return rows[0] ? rows[0].value : null;
   },
-  saveTriage: (listingId, fields) => rest("/triage?on_conflict=listing_id", {
+  saveTriage: (listingId, fields) => rest("/triage?on_conflict=listing_id,user_id", {
     method: "POST", body: { listing_id: listingId, ...fields },
     prefer: "resolution=merge-duplicates,return=representation",
   }),
@@ -182,6 +233,8 @@ export const api = {
     method: "PATCH", body: { decision, decided_at: decision ? new Date().toISOString() : null },
     prefer: "return=minimal",
   }),
+  // Admin = the owner or a portal admin (Issue #162). The database enforces it; this only hides controls.
+  isAdmin: async () => (await rest("/rpc/is_admin", { method: "POST", body: {} })) === true,
   proposals: () => rest("/config_proposals?status=eq.pending&order=created_at.desc"),
   decideProposal: (id, decision) => rest(`/config_proposals?id=eq.${encodeURIComponent(id)}`, {
     method: "PATCH", body: { decision, decided_at: decision ? new Date().toISOString() : null },

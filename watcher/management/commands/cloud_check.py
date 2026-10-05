@@ -14,8 +14,11 @@ from django.core.management.base import BaseCommand, CommandError
 
 from watcher.cloud.client import CloudClient, CloudError
 
-TABLES = ("viewers", "sites", "listings", "price_points", "triage", "runs", "site_requests", "sync_meta",
-          "config_proposals", "search_criteria", "run_requests")
+TABLES = (
+    "viewers", "sites", "listings", "price_points", "triage", "runs", "site_requests",
+    "sync_meta", "config_proposals", "search_criteria", "run_requests",
+    "crawler_state_meta", "crawler_state_snapshots", "crawler_state_chunks",
+)
 
 
 def _jwt_role(key):
@@ -65,6 +68,14 @@ class Command(BaseCommand):
             bad("PW_VIEWER_EMAILS is empty (nobody could read the web viewer)",
                 "add the e-mail you sign in with, e.g. PW_VIEWER_EMAILS=you@gmail.com")
 
+        if settings.SECRET_KEY == settings.DEV_SECRET_KEY:
+            self.stdout.write(self.style.WARNING(
+                "  warn PW_SECRET_KEY is not set: Django uses the public development key (fine while only you "
+                "use this laptop).\n       -> before inviting anyone: put PW_SECRET_KEY=<random text> in .env "
+                "(python -c \"import secrets; print(secrets.token_urlsafe(50))\")"))
+        else:
+            ok("PW_SECRET_KEY is set")
+
         if url and key:
             try:
                 with CloudClient() as client:
@@ -75,13 +86,26 @@ class Command(BaseCommand):
                     if meta:
                         ok(f"last push: {meta[0]['value']}")
                     else:
-                        self.stdout.write("  --   never pushed yet: run `python manage.py cycle` (or cloud_sync)")
+                        self.stdout.write(
+                            "  --   never pushed yet: seed the checkpoint, then run "
+                            "`python manage.py cycle --shared-state`"
+                        )
                     polled = client.select("sync_meta", {"key": "eq.last_poll_at"})
                     if polled:
                         ok(f"'Run now' poller last checked in: {polled[0]['value']}")
                     else:
                         self.stdout.write("  --   the web 'Run now' button needs the poller: schedule "
                                           "scheduled_poll.bat (see docs/SETUP_CLOUD.md)")
+                    state = client.select("crawler_state_meta", {
+                        "select": "current_snapshot", "id": "eq.1",
+                    })
+                    if state and state[0]["current_snapshot"]:
+                        ok("private crawler-state checkpoint is initialized")
+                    else:
+                        self.stdout.write(
+                            "  --   private checkpoint not seeded: run `python manage.py cloud_state seed` "
+                            "before shared-state cycles"
+                        )
             except CloudError as exc:
                 hint = ("apply the SQL in supabase/migrations (GitHub Action 'Supabase migrations' "
                         "or the Supabase SQL editor)") if "404" in str(exc) or "PGRST205" in str(exc) \

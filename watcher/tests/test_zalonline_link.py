@@ -1,0 +1,34 @@
+"""Issue #106: the "Back to Zalonline" button of the web viewer (offline markup checks; the browser behaviour
+is in test_web_viewer.py)."""
+import re
+from pathlib import Path
+
+WEB = Path(__file__).resolve().parents[2] / "web"
+PORTAL = "https://zalonline.vercel.app/"
+
+
+def test_the_signed_in_header_has_a_button_styled_link_to_the_portal_root():
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    links = re.findall(r'<a\b[^>]*href="https://zalonline\.vercel\.app/"[^>]*>([^<]*)</a>', html)
+    assert links == ["Back to Zalonline"]
+    tag = re.search(r'<a\b[^>]*href="https://zalonline\.vercel\.app/"[^>]*>', html).group(0)
+    assert 'class="btn' in tag                       # button-styled
+    assert "target=" not in tag                      # same tab: the portal chooses dashboard or login
+    assert "onclick" not in tag                      # a plain anchor: keyboard and screen-reader friendly
+
+
+def test_the_sign_in_and_unconfigured_screens_offer_it_too():
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    assert f'const ZALONLINE_WORKSPACE_URL = "{PORTAL}";' in js
+    body = js[js.index("function workspaceLink"):js.index("// ---- routing")]
+    assert 'el("a", { class: "btn", href: ZALONLINE_WORKSPACE_URL }, "Back to Zalonline")' in body
+    for screen in ("function renderUnconfigured", "function renderLogin"):
+        start = js.index(screen)
+        end = js.index("\nfunction ", start + 10) if "\nfunction " in js[start + 10:] else len(js)
+        assert "workspaceLink()" in js[start:end], screen
+
+
+def test_the_link_does_not_touch_the_session():
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    body = js[js.index("function workspaceLink"):js.index("// ---- routing")]
+    assert "signOut" not in body and "saveSession" not in body and "fetch(" not in body

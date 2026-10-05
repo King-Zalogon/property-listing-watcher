@@ -22,8 +22,10 @@ def _load_dotenv(path):
 
 _load_dotenv(BASE_DIR / ".env")
 
-# Local single-user tool: this key is not a secret in any meaningful sense.
-SECRET_KEY = "dev-local-only-not-a-secret-change-if-you-must"
+# A local single-user tool can live with a public development key; once anyone else has access, set
+# PW_SECRET_KEY in .env (cloud_check warns while the default is in use; Issue #167).
+DEV_SECRET_KEY = "dev-local-only-not-a-secret-change-if-you-must"
+SECRET_KEY = os.environ.get("PW_SECRET_KEY", "").strip() or DEV_SECRET_KEY
 DEBUG = True
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 
@@ -121,6 +123,9 @@ WATCHER = {
     # public.viewers, which every row-level-security policy checks.
     "VIEWER_EMAILS": [e.strip().lower() for e in os.environ.get("PW_VIEWER_EMAILS", "").split(",")
                       if e.strip()],
+    # The person whose filters and triage this laptop mirrors (Issue #156): their e-mail in Supabase Auth.
+    # Blank = the first of VIEWER_EMAILS.
+    "OWNER_EMAIL": os.environ.get("PW_OWNER_EMAIL", "").strip().lower(),
     # Base URL of the local UI, for "open in the app" links in alerts.
     "APP_URL": os.environ.get("PW_APP_URL", "http://127.0.0.1:8000").rstrip("/"),
     # Operational/health alerting thresholds.

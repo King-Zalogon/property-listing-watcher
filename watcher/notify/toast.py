@@ -12,10 +12,13 @@ class ToastNotifier(Notifier):
     def send(self, subject, items):
         if not items:
             return
-        lines = [f"- {it.title}" for it in items[:4]]
-        if len(items) > 4:
-            lines.append(f"...and {len(items) - 4} more")
-        body = "\n".join(lines)
+        if len(items) == 1 and items[0].kind == "summary":  # a run's counts (Issue #144): no bullet list
+            body = items[0].detail
+        else:
+            lines = [f"- {it.title}" for it in items[:4]]
+            if len(items) > 4:
+                lines.append(f"...and {len(items) - 4} more")
+            body = "\n".join(lines)
         try:
             from winotify import Notification as Toast  # lazy, optional
 

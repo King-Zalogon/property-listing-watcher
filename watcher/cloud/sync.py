@@ -9,6 +9,10 @@ Triage conflicts resolve by timestamp: each side stamps its own changes
 (``Listing.triage_updated_at`` locally, ``triage.updated_at`` in the cloud,
 set by a trigger for viewer writes), and a sync keeps the newer one.
 Always pull before pushing so a web-side change isn't overwritten.
+
+Filters and triage belong to a person (Issue #156): the laptop mirrors the owner's rows
+(``PW_OWNER_EMAIL``, resolved to an auth user id through ``user_id_for_email``) and writes their
+``user_id`` explicitly; other people's rows are left alone.
 """
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -30,7 +34,13 @@ from ..models import (
     WatchRun,
 )
 from ..normalize import compute_cost_per_m2
-from ..services.matching import _candidates, all_matches
+from ..services.matching import (
+    _attach_area,
+    _build_match,
+    _candidates,
+    area_medians,
+    merge_matches,
+)
 from ..services.price_history import price_points
 from ..services.run_log import summarize
 from .client import CloudError
@@ -101,11 +111,20 @@ def listing_rows():
     """Full rows for active/reserved listings (with match data), and short
     status-only rows for delisted ones (so the web shows them as gone)."""
     now = timezone.now()
-    matches = {m.listing.id: m for m in all_matches()}
+    candidates = _candidates()
+    owner_matches = {m.listing.id: m for m in merge_matches(
+        SearchCriteria.objects.filter(enabled=True).order_by("id"), candidates)}
+    medians = area_medians(candidates)
     full = []
-    for listing in _candidates():
+    for listing in candidates:
         obs = listing.recent_obs[0] if listing.recent_obs else None
-        m = matches.get(listing.id)
+        owned = owner_matches.get(listing.id)        # the owner's matches (is_match / searches)
+        # New / price change / area comparison belong to the listing, not to a person: every active
+        # listing carries them, so each person's matches (user_matches) can show them.
+        m = owned
+        if m is None and obs is not None:
+            m = _build_match(listing)
+            _attach_area(m, medians)
         pct = m.price_change.pct if m and m.price_change and m.price_change.pct is not None else None
         full.append(_row(
             id=listing.id, site_id=listing.site_id, publication_id=listing.publication_id,
@@ -119,7 +138,7 @@ def listing_rows():
             cost_per_m2=compute_cost_per_m2(obs.usd_price, obs.match_m2) if obs else None,
             m2=obs.match_m2 if obs else None, surface_kind=(obs.surface_kind if obs else "") or "",
             rooms=obs.rooms if obs else None,
-            is_match=m is not None, searches=m.searches if m else [],
+            is_match=owned is not None, searches=owned.searches if owned else [],
             is_new=bool(m and m.is_new), price_change_pct=float(pct) if pct is not None else None,
             vs_area_pct=m.vs_area_pct if m else None,
             area_median=m.area.median if m and m.area else None,
@@ -154,11 +173,38 @@ def run_rows():
                           for sr in run.site_runs.all()])
 
 
-def triage_rows(since):
+def owner_id(client, report=None):
+    """auth user id of the owner (``PW_OWNER_EMAIL``, else the first viewer), or None with a warning:
+    then the per-person tables (triage, criteria) are skipped and retried on the next sync."""
+    cached = getattr(client, "_owner_id", None)
+    if cached:
+        return cached
+    email = (settings.WATCHER.get("OWNER_EMAIL") or "").strip() or next(
+        (e for e in settings.WATCHER.get("VIEWER_EMAILS", []) if e), "")
+    problem = ""
+    if not email:
+        problem = "set PW_OWNER_EMAIL (or PW_VIEWER_EMAILS)"
+    else:
+        try:
+            uid = client.rpc("user_id_for_email", {"p_email": email})
+        except CloudError as exc:
+            uid, problem = None, f"user_id_for_email failed ({exc})"
+        else:
+            if not uid:
+                problem = f"no account for {email} in Supabase Auth"
+    if problem:
+        if report is not None:
+            report.warnings.append(f"owner not resolved, triage and criteria skipped: {problem}")
+        return None
+    client._owner_id = uid
+    return uid
+
+
+def triage_rows(since, owner):
     qs = Listing.objects.exclude(triage_updated_at=None)
     if since:
         qs = qs.filter(triage_updated_at__gt=since)
-    return [_row(listing_id=li.id, seen=li.seen, dismissed_at=li.dismissed_at, note=li.note,
+    return [_row(listing_id=li.id, user_id=owner, seen=li.seen, dismissed_at=li.dismissed_at, note=li.note,
                  updated_at=li.triage_updated_at) for li in qs]
 
 
@@ -167,7 +213,7 @@ def _pair(low, high):
     return (low, None) if low is not None and high is not None and high < low else (low, high)
 
 
-def criteria_rows(since=None):
+def criteria_rows(since=None, owner=None):
     qs = SearchCriteria.objects.order_by("id")
     if since:
         qs = qs.filter(updated_at__gt=since)
@@ -175,7 +221,7 @@ def criteria_rows(since=None):
         price_min, price_max = _pair(c.price_min, c.price_max)
         m2_min, m2_max = _pair(c.m2_min, c.m2_max)
         rooms_min, rooms_max = _pair(c.rooms_min, c.rooms_max)
-        yield _row(id=c.id, name=(c.name or "My search")[:120], enabled=c.enabled,
+        yield _row(id=c.id, user_id=owner, name=(c.name or "My search")[:120], enabled=c.enabled,
                    neighborhoods=[str(n) for n in (c.neighborhoods or [])][:50],
                    operation_type=c.operation_type, price_currency=c.price_currency,
                    price_min=price_min, price_max=price_max, m2_min=m2_min, m2_max=m2_max,
@@ -183,14 +229,67 @@ def criteria_rows(since=None):
                    rooms_min=rooms_min, rooms_max=rooms_max, deleted=False, updated_at=c.updated_at)
 
 
-def _prune_criteria(client):
-    """Drop cloud rows of searches that no longer exist locally (deleted on the laptop)."""
+def _prune_criteria(client, owner):
+    """Drop the owner's cloud rows of searches that no longer exist locally (deleted on the laptop)."""
     local = set(SearchCriteria.objects.values_list("id", flat=True))
-    cloud = [r["id"] for r in client.select("search_criteria", {"select": "id", "id": "gt.0"})]
+    cloud = [r["id"] for r in client.select(
+        "search_criteria", {"select": "id", "id": "gt.0", "user_id": f"eq.{owner}"})]
     gone = [i for i in cloud if i not in local]
     if gone:
         client.delete("search_criteria", {"id": "in.(" + ",".join(str(i) for i in gone) + ")"})
     return len(gone)
+
+
+def user_match_sets(client, report=None):
+    """``{user_id: {listing_id: [search names]}}`` for the owner (local searches) and everyone else
+    (their cloud searches). A person with no enabled search has no entry. None when the owner cannot
+    be resolved (then nothing is computed or deleted)."""
+    owner = owner_id(client, report)
+    if not owner:
+        return None
+    candidates = _candidates()
+    sets = {}
+    mine = merge_matches(SearchCriteria.objects.filter(enabled=True).order_by("id"), candidates)
+    if mine:
+        sets[owner] = {m.listing.id: list(m.searches) for m in mine}
+    for user_id, searches in other_users_searches(client, report).items():
+        matches = merge_matches(searches, candidates, search_id=lambda c: c.cloud_id)
+        if matches:
+            sets[user_id] = {m.listing.id: list(m.searches) for m in matches}
+    return sets
+
+
+def push_user_matches(client, report=None):
+    """Make the cloud's ``user_matches`` equal the computed sets, writing only the difference: new or
+    changed rows are upserted and rows that no longer match (or a person who removed every search) are
+    deleted. Returns the number of rows written."""
+    report = report or SyncReport()
+    sets = user_match_sets(client, report)
+    if sets is None:
+        return 0
+    try:
+        existing = {}
+        for row in client.select("user_matches", {"select": "user_id,listing_id,searches"}):
+            existing.setdefault(row["user_id"], {})[row["listing_id"]] = list(row["searches"] or [])
+    except CloudError as exc:      # the table is not there yet: the rest of the sync still runs
+        report.warnings.append(f"user matches not pushed ({exc})")
+        return 0
+    upserts, deletes = [], {}
+    for user_id, wanted in sets.items():
+        have = existing.get(user_id, {})
+        upserts += [_row(user_id=user_id, listing_id=lid, searches=names, updated_at=timezone.now())
+                    for lid, names in wanted.items() if have.get(lid) != names]
+        for lid in set(have) - set(wanted):
+            deletes.setdefault(user_id, []).append(lid)
+    for user_id in set(existing) - set(sets):          # nobody's search matches anything any more
+        deletes.setdefault(user_id, []).extend(existing[user_id])
+    written = client.upsert("user_matches", upserts, on_conflict="user_id,listing_id") if upserts else 0
+    for user_id, ids in deletes.items():
+        for i in range(0, len(ids), 200):
+            chunk = ids[i:i + 200]
+            client.delete("user_matches", {"user_id": f"eq.{user_id}",
+                                           "listing_id": "in.(" + ",".join(str(x) for x in chunk) + ")"})
+    return written + sum(len(v) for v in deletes.values())
 
 
 def push(client, report=None):
@@ -205,23 +304,31 @@ def push(client, report=None):
     report.pushed["price_points"] = client.upsert(
         "price_points", price_point_rows(_get("prices_pushed_at")), on_conflict="listing_id,at")
     report.pushed["runs"] = client.upsert("runs", list(run_rows()))
-    report.pushed["triage"] = client.upsert(
-        "triage", triage_rows(_get("triage_pushed_at")), on_conflict="listing_id")
-    criteria_ok = True
+    owner = owner_id(client, report)
+    if owner:
+        # The database needs to know who runs the laptop: that person is an admin (Issue #162).
+        client.upsert("sync_meta", [_row(key="owner_id", value=owner, updated_at=started)], on_conflict="key")
+        report.pushed["triage"] = client.upsert(
+            "triage", triage_rows(_get("triage_pushed_at"), owner), on_conflict="listing_id,user_id")
+    criteria_ok = owner is not None
     try:
-        report.pushed["criteria"] = client.upsert("search_criteria", criteria_rows(_get("criteria_pushed_at")))
-        _prune_criteria(client)
+        if owner:
+            report.pushed["criteria"] = client.upsert(
+                "search_criteria", criteria_rows(_get("criteria_pushed_at"), owner))
+            _prune_criteria(client, owner)
     except CloudError as exc:
         # Most likely the cloud has not had supabase/migrations/20261004000000_search_criteria.sql
         # applied yet. Everything else must still sync, and the criteria are retried next time.
         criteria_ok = False
         report.warnings.append(f"search criteria not pushed ({exc})")
+    report.pushed["user_matches"] = push_user_matches(client, report)
     report.pushed["candidates"] = publish_candidates(client)
     report.pushed["proposals"] = push_proposals(client)
     client.upsert("sync_meta", [_row(key="last_push_at", value=started.isoformat(),
                                      updated_at=started)], on_conflict="key")
     _set("prices_pushed_at", started)
-    _set("triage_pushed_at", started)
+    if owner:
+        _set("triage_pushed_at", started)
     if criteria_ok:
         _set("criteria_pushed_at", started)
     return report
@@ -232,8 +339,12 @@ def push(client, report=None):
 def pull_triage(client, report=None):
     """Apply web-side triage that is newer than the local state."""
     report = report or SyncReport()
+    owner = owner_id(client, report)
+    if not owner:
+        return report
     since = _get("triage_pulled_at")
-    params = {"select": "listing_id,seen,dismissed_at,note,updated_at", "order": "updated_at.asc"}
+    params = {"select": "listing_id,seen,dismissed_at,note,updated_at", "order": "updated_at.asc",
+              "user_id": f"eq.{owner}"}
     if since:
         params["updated_at"] = f"gt.{since.isoformat()}"
     rows = client.select("triage", params)
@@ -289,8 +400,12 @@ def pull_criteria(client, report=None):
     created on the web (negative id) is imported once under a real local id and its cloud row is
     removed (the next push publishes it under that id); a web delete removes the local search."""
     report = report or SyncReport()
+    owner = owner_id(client, report)
+    if not owner:
+        return report
     try:
-        rows = client.select("search_criteria", {"select": "*", "order": "updated_at.asc"})
+        rows = client.select("search_criteria", {"select": "*", "order": "updated_at.asc",
+                                                 "user_id": f"eq.{owner}"})
     except CloudError as exc:   # table not there yet: skip, the rest of the sync still runs
         report.warnings.append(f"search criteria not pulled ({exc})")
         return report
@@ -315,6 +430,47 @@ def pull_criteria(client, report=None):
         SearchCriteria.objects.filter(pk=rid).update(**_criteria_values(row), updated_at=updated)
         report.applied_criteria += 1
     return report
+
+
+# Live searches a person may have in the cloud (the same number the database enforces).
+MAX_SEARCHES_PER_USER = 10
+
+
+def other_users_searches(client, report=None):
+    """Everyone else's enabled searches, read from the cloud (they live only there; the local SQLite
+    searches are the owner's): ``{user_id: [SearchCriteria, ...]}`` as unsaved instances, each carrying
+    its cloud id in ``.cloud_id``. A row the tolerant parser cannot read, or past the per-person cap, is
+    skipped with a warning (never a crash); soft-deleted rows are removed for good."""
+    report = report or SyncReport()
+    owner = owner_id(client, report)
+    if not owner:
+        return {}
+    try:
+        rows = client.select("search_criteria", {"select": "*", "order": "id.asc", "user_id": f"neq.{owner}"})
+    except CloudError as exc:
+        report.warnings.append(f"other people's searches not read ({exc})")
+        return {}
+    found, purge = {}, []
+    for row in rows:
+        if row.get("deleted"):
+            purge.append(row["id"])
+            continue
+        if not row.get("enabled"):
+            continue
+        mine = found.setdefault(row["user_id"], [])
+        if len(mine) >= MAX_SEARCHES_PER_USER:
+            report.warnings.append(f"search {row['id']} of {row['user_id']} ignored (over {MAX_SEARCHES_PER_USER})")
+            continue
+        try:
+            criteria = SearchCriteria(**_criteria_values(row))
+        except (ValueError, TypeError, ArithmeticError) as exc:
+            report.warnings.append(f"search {row['id']} of {row['user_id']} ignored ({exc})")
+            continue
+        criteria.cloud_id = row["id"]
+        mine.append(criteria)
+    if purge:
+        client.delete("search_criteria", {"id": "in.(" + ",".join(str(i) for i in purge) + ")"})
+    return found
 
 
 def pull(client, report=None):

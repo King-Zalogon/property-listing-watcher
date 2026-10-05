@@ -21,7 +21,6 @@ EMAIL, PASSWORD = cloudstack.DEMO_VIEWER
 @pytest.fixture(scope="module")
 def cloud():
     with cloudstack.DemoCloud() as sb:
-        sb.users["stranger@example.com"] = "pw"  # can sign in, but isn't a viewer
         yield sb
 
 
@@ -48,6 +47,24 @@ def page(browser, cloud):
     yield pg
     ctx.close()
     assert not errors, f"JavaScript errors: {errors}"
+
+
+@pytest.fixture
+def open_as(browser, cloud):
+    """``open_as(email, password)``: a fresh browser session on the viewer, signed in as that person."""
+    contexts = []
+
+    def _open(email, password):
+        ctx = browser.new_context()
+        contexts.append(ctx)
+        pg = ctx.new_page()
+        pg.goto(cloud.url + "/")
+        _sign_in(pg, email, password)
+        return pg
+
+    yield _open
+    for ctx in contexts:
+        ctx.close()
 
 
 def _sign_in(page, email=EMAIL, password=PASSWORD):
@@ -175,11 +192,79 @@ def test_request_a_site(page, cloud):
     page.get_by_role("button", name="Request").click()
     page.wait_for_selector("text=agencia-test.com.ar")
     assert cloud.psql("select status from site_requests where url like '%agencia-test%'") == "pending"
+    page.wait_for_selector("text=Requested by you")                 # the submitter recognises their own request
+
+
+def test_a_site_already_requested_or_tracked_is_answered_before_asking(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/requests")
+    before = cloud.psql("select count(*) from site_requests")
+    page.fill("#req-url", "http://inmobiliaria-nueva.com.ar")       # pending in the demo data, written differently
+    page.get_by_role("button", name="Request").click()
+    page.wait_for_selector("text=Already requested")
+    tracked = cloud.psql("select base_url from sites order by id limit 1")
+    page.fill("#req-url", tracked)
+    page.get_by_role("button", name="Request").click()
+    page.wait_for_selector("text=Already tracked")
+    assert cloud.psql("select count(*) from site_requests") == before
+
+
+def test_an_address_the_crawler_would_not_use_is_refused_with_a_plain_message(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/requests")
+    page.fill("#req-url", "https://agencia-puerto.com.ar:8080/")
+    page.get_by_role("button", name="Request").click()
+    page.wait_for_selector("text=Only plain web addresses are accepted")
+    assert cloud.psql("select count(*) from site_requests where url like '%agencia-puerto%'") == "0"
 
 
 def test_stranger_sees_nothing(page):
     _sign_in(page, "stranger@example.com", "pw")
     page.wait_for_selector("text=No matches yet")
+
+
+def test_a_second_member_signs_in_and_a_stranger_is_still_locked_out(open_as):
+    ana = open_as(*cloudstack.DEMO_MEMBER)
+    ana.wait_for_selector("article.match")
+    # matches and triage are per person (#156, #160): Ana's one search (Coghlan) matches one listing, and
+    # nothing the owner dismissed or searched for is hers
+    assert ana.locator("article.match").count() == 1
+    assert "Estomba al 2600" in ana.locator("article.match").inner_text()
+    assert "Dismissed (0)" in ana.locator(".segmented[aria-label=Show]").inner_text()
+    stranger = open_as(*cloudstack.DEMO_STRANGER)
+    stranger.wait_for_selector("text=No matches yet")
+
+
+def test_back_to_zalonline_is_reachable_signed_out_and_signed_in_without_signing_out(page):
+    link = page.get_by_role("link", name="Back to Zalonline")             # the sign-in screen (Issue #106)
+    expect(link).to_be_visible()
+    assert link.get_attribute("href") == "https://zalonline.vercel.app/"
+    link.focus()
+    assert page.evaluate("document.activeElement.textContent") == "Back to Zalonline"   # keyboard reachable
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    header_link = page.locator("header.topbar").get_by_role("link", name="Back to Zalonline")
+    expect(header_link).to_be_visible()
+    assert header_link.get_attribute("href") == "https://zalonline.vercel.app/"
+    assert header_link.get_attribute("target") is None                     # same tab
+    assert page.locator("#sign-out").is_visible()                          # the link does not sign anyone out
+
+
+def test_a_member_sees_decisions_as_read_only_and_the_owner_keeps_the_buttons(open_as, cloud):
+    ana = open_as(*cloudstack.DEMO_MEMBER)
+    ana.wait_for_selector("article.match")
+    ana.goto(cloud.url + "/#/requests")
+    ana.wait_for_selector("text=Waiting for the owner to review it.")
+    assert ana.get_by_role("button", name="Approve").count() == 0
+    ana.goto(cloud.url + "/#/sites")
+    ana.wait_for_selector("text=The owner decides whether to use it.")
+    assert ana.get_by_role("button", name="Apply and resume").count() == 0
+    owner = open_as(*cloudstack.DEMO_VIEWER)
+    owner.wait_for_selector("article.match")
+    owner.goto(cloud.url + "/#/sites")
+    expect(owner.get_by_role("button", name="Apply and resume").first).to_be_visible()
 
 
 def test_sign_out(page):
@@ -313,6 +398,20 @@ def test_delete_a_search_is_a_soft_delete(page, cloud):
 
 
 # -- "Run now" (Issue #125) --------------------------------------------------------------------------
+
+def test_all_listings_page_and_the_no_neighborhood_filter(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/all")
+    page.wait_for_selector("#all-table tbody tr")
+    assert page.locator("h1").inner_text() == "All listings"
+    assert page.locator("#all-table tbody tr").count() == 10         # all demo listings, matching or not
+    page.select_option("select >> nth=0", value="__none__")
+    expect(page.locator("#all-table tbody tr")).to_have_count(1)
+    expect(page.locator("#all-table tbody tr")).to_contain_text("Cabildo al 3200")
+    expect(page.locator("#all-table tbody tr")).to_contain_text("none")
+    assert "null" not in page.locator("main").inner_text()
+
 
 def test_sites_page_shows_the_laptop_and_the_last_run(page, cloud):
     _sign_in(page)

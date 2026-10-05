@@ -81,11 +81,13 @@ Add to `.env` (see `.env.example`):
 PW_SUPABASE_URL=https://<ref>.supabase.co
 PW_SUPABASE_SERVICE_KEY=<secret / service_role key>   # stays on this laptop only
 PW_VIEWER_EMAILS=you@gmail.com                         # standalone fallback only
+PW_OWNER_EMAIL=you@gmail.com                           # whose filters/triage this laptop mirrors (default: first viewer)
 ```
 
-The service key stays on the laptop and is never added to Vercel. In shared
-mode, the portal app grant controls viewer access; `PW_VIEWER_EMAILS` is only
-used for a standalone project.
+The service key stays in the laptop's `.env` and the GitHub Actions
+`hosted-cycle` environment; never add it to Vercel. In shared mode, the portal
+app grant controls viewer access; `PW_VIEWER_EMAILS` is only used for a
+standalone project.
 
 Then install and run the watcher from the repository root. This PowerShell
 path uses standard Python 3.11 and does not require Conda; every command calls
@@ -106,7 +108,8 @@ $python = ".\.venv\Scripts\python.exe"
 & $python -m pip install -r requirements.lock
 & $python manage.py migrate
 & $python manage.py cloud_check
-& $python manage.py cycle            # first push; open the Vercel URL and sign in
+& $python manage.py cloud_state seed # one-time: upload this laptop's full private DB checkpoint
+& $python manage.py cycle --shared-state --trigger manual # first shared-state sync
 ```
 
 If you use Conda already, you can keep that environment; install with
@@ -115,22 +118,51 @@ same management commands with that environment's `python`.
 
 If `cloud_check` reports missing `PW_SUPABASE_URL` or
 `PW_SUPABASE_SERVICE_KEY`, re-open `.env` and add the values from the laptop
-section above. Until both are configured, `cycle` still runs the local crawl
-but skips the cloud push. Keep the service key only in this local `.env` file.
+section above. Plain `cycle` remains available for local-only use. After
+seeding shared state, use `cycle --shared-state` for both laptop and hosted
+runs so they continue from the same checkpoint.
 
-Task Scheduler already runs `scheduled_run.bat` for the Conda environment; it
-runs the whole `cycle` (pull web triage → process "Add a site" requests → crawl
-→ push). If you use `.venv`, set the scheduled task's **Program/script** to the
-full path to `.venv\Scripts\python.exe` (for example,
+### Hosted schedule and manual run
+
+1. Run the one-time `cloud_state seed` command above on the laptop with the
+   current, migrated database. It refuses to replace an existing checkpoint.
+2. In GitHub, open **Settings → Environments → New environment** and create
+   `hosted-cycle`. Restrict deployment branches to **Selected branches and
+   tags → main**. This keeps the database credentials unavailable to branch
+   runs.
+3. Add these **environment secrets** to `hosted-cycle`:
+
+   | Secret | Value |
+   |---|---|
+   | `PW_SUPABASE_URL` | The existing Supabase Project URL |
+   | `PW_SUPABASE_SERVICE_KEY` | The existing secret/service-role key |
+
+   These are the same values used in the laptop `.env`. Do not add them to
+   Vercel or paste them into chat. Without both secrets, the hosted workflow
+   skips with a notice. If the checkpoint has not been seeded, the run fails
+   safely before crawling.
+4. In **Actions → Hosted property cycle**, use **Run workflow** for an on-demand
+   run. Choose **requests-only** to process the pending queue without crawling
+   enabled sites; choose a request limit of 5 or 20. The scheduled run starts a
+   full cycle once per day at 12:00 UTC.
+
+GitHub Actions and the laptop use the same expiring Supabase lease. If one is
+already running, the other waits or reports that the state is busy instead of
+overwriting it. Pick one machine for routine scheduling to avoid redundant
+crawls; either can run manually when needed.
+
+Task Scheduler's `scheduled_run.bat` now uses `cycle --shared-state` for the
+Conda environment. If you use `.venv`, set **Program/script** to the full path
+to `.venv\Scripts\python.exe` (for example,
 `C:\path\to\property_watcher\.venv\Scripts\python.exe`), **Arguments** to
-`manage.py cycle --trigger scheduled`, and **Start in** to the full repository
-path. Twice a day is plenty; for an on-demand refresh, run
-`& $python manage.py cycle` in the PowerShell session where `$python` is set as
-above. For a large agency-list queue, process a bounded batch without crawling
-already-enabled sites:
+`manage.py cycle --shared-state --trigger scheduled`, and **Start in** to the
+full repository path. For an on-demand laptop refresh, run
+`& $python manage.py cycle --shared-state --trigger manual` in the PowerShell
+session where `$python` is set as above. To process a large agency-list queue
+without crawling enabled sites:
 
 ```powershell
-& $python manage.py cycle --no-crawl --request-limit 20
+& $python manage.py cycle --shared-state --no-crawl --request-limit 20 --trigger manual
 ```
 
 **The web "Run now" button** (Sites & runs) needs a second scheduled task, because a

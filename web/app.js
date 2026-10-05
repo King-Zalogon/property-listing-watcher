@@ -1,11 +1,12 @@
 // Property Watcher web viewer: hash-routed single page over the cloud copy.
 //   #/                 matches (filters in the hash query: show, sort, search, hide_seen)
 //   #/listing/<id>     one listing: price history, triage, note
+//   #/all              every active listing, matching or not (filter: no neighborhood)
 //   #/searches         the search criteria (filters): edit, add, delete; the laptop applies them
 //   #/sites            site health + recent runs + the Run now button
 //   #/requests         ask the laptop to start watching a new site
-import { api, ApiError, currentEmail, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
-import { missingAgencyUrls, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
+import { api, ApiError, currentEmail, currentUserId, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
+import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
 import { priceChart } from "./chart.js";
 import { add, ago, dec, el, fmtDate, money, mount, num, pct, safeUrl, toast } from "./ui.js";
 
@@ -47,6 +48,7 @@ async function route() {
   });
   try {
     if (path.startsWith("/listing/")) await renderListing(path.split("/")[2]);
+    else if (path === "/all") await renderAll(params);
     else if (path === "/searches") await renderSearches();
     else if (path === "/sites") await renderSites();
     else if (path === "/requests") await renderRequests();
@@ -316,6 +318,83 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
   return card;
 }
 
+// ---- all listings -------------------------------------------------------------------
+
+const NO_HOOD = "__none__";
+const ALL_PAGE = 200;
+const hasHood = (r) => Boolean((r.neighborhood || "").trim());
+
+async function renderAll(params) {
+  const [rows, fresh] = await Promise.all([api.allListings(), freshnessLine()]);
+  const hood = params.get("hood") || "";
+  const site = params.get("site") || "";
+  const match = ["yes", "no"].includes(params.get("match")) ? params.get("match") : "";
+  const sort = SORTS[params.get("sort")] ? params.get("sort") : "newest";
+  const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : SORTS[sort][2];
+  const limit = Math.max(ALL_PAGE, Number(params.get("limit")) || ALL_PAGE);
+
+  const counts = new Map();
+  for (const r of rows) if (hasHood(r)) counts.set(r.neighborhood.trim(), (counts.get(r.neighborhood.trim()) || 0) + 1);
+  const noHood = rows.filter((r) => !hasHood(r)).length;
+  const sites = new Map(rows.map((r) => [String(r.site_id), r.site ? r.site.name : String(r.site_id)]));
+
+  let visible = rows.filter((r) => {
+    if (hood === NO_HOOD ? hasHood(r) : hood && (r.neighborhood || "").trim().toLowerCase() !== hood.toLowerCase()) return false;
+    if (site && String(r.site_id) !== site) return false;
+    if (match === "yes" && !r.is_match) return false;
+    if (match === "no" && r.is_match) return false;
+    return true;
+  });
+  visible = sortRows(visible, sort, dir);
+
+  const update = (k, v) => {
+    const p = new URLSearchParams(params);
+    p.delete("limit");
+    if (v === null || v === "") p.delete(k); else p.set(k, v);
+    setParams(p);
+  };
+  const select = (label, key, value, options) => el("label", { class: "inline-field" }, label,
+    el("select", { onchange: (e) => update(key, e.target.value) },
+      options.map(([v, text]) => el("option", { value: v, selected: v === value }, text))));
+  const filters = el("div", { class: "filter-bar" },
+    select("Neighborhood", "hood", hood, [["", "Any"], [NO_HOOD, `(no neighborhood) · ${noHood}`],
+      ...[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([n, c]) => [n, `${n} · ${c}`])]),
+    select("Site", "site", site, [["", "Any"], ...[...sites].sort(([, a], [, b]) => a.localeCompare(b))]),
+    select("Matches a search", "match", match, [["", "Any"], ["yes", "Yes"], ["no", "No"]]),
+    select("Sort", "sort", sort, Object.entries(SORTS).map(([k, [label]]) => [k, label])),
+    select("Direction", "dir", dir, [["asc", "Ascending"], ["desc", "Descending"]]));
+
+  const shown = visible.slice(0, limit);
+  const body = shown.map((r) => el("tr", {},
+    el("td", { "data-label": "Neighborhood" }, hasHood(r) ? r.neighborhood : el("span", { class: "badge badge-muted",
+      title: "No neighborhood in the listing data, so it cannot match a neighborhood filter." }, "none")),
+    el("td", { "data-label": "Property" }, r.property_type || "—", r.status === "reserved"
+      ? el("span", { class: "badge badge-reserved" }, "RESERVED") : null),
+    el("td", { "data-label": "Address" }, el("a", { href: `#/listing/${r.id}` }, r.address_block || "(no address)")),
+    el("td", { class: "num", "data-label": "Price" }, r.usd_price ? money("USD", r.usd_price) : "—"),
+    el("td", { class: "num", "data-label": "Cost/m²" }, r.cost_per_m2 ? `USD ${num(r.cost_per_m2)}/m²` : "—"),
+    el("td", { class: "num", "data-label": "m²" }, r.m2 ? dec(r.m2) : "—"),
+    el("td", { class: "num", "data-label": "Rooms" }, r.rooms ?? "—"),
+    el("td", { "data-label": "Site" }, r.site ? r.site.name : ""),
+    el("td", { "data-label": "First seen" }, ago(r.first_seen)),
+    el("td", { "data-label": "Matches" }, r.is_match ? "yes" : el("span", { class: "muted" }, "no"))));
+  const table = el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "all-table" },
+    el("thead", {}, el("tr", {}, ["Neighborhood", "Property", "Address", "Price (USD)", "Cost/m²", "m²", "Rooms", "Site",
+      "First seen", "Matches"].map((h, i) => el("th", { class: [3, 4, 5, 6].includes(i) ? "num" : "" }, h)))),
+    el("tbody", {}, body)));
+  const more = visible.length > shown.length
+    ? el("button", { class: "btn", type: "button", onclick: () => {
+      const p = new URLSearchParams(params); p.set("limit", String(limit + ALL_PAGE)); setParams(p); } },
+    `Show more (${visible.length - shown.length} left)`) : null;
+
+  mount(main, el("h1", {}, "All listings"),
+    el("p", { class: "sub" }, `${rows.length} active listing(s), whether or not they match a search. A listing with no neighborhood can never match a neighborhood filter: pick "(no neighborhood)" to review those.`),
+    fresh, rows.length ? filters : null,
+    visible.length ? el("p", { class: "muted kind" }, `Showing ${shown.length} of ${visible.length}.`) : null,
+    visible.length ? table : el("p", { class: "empty" }, rows.length ? "No listings with these filters." : "No active listings yet."),
+    more);
+}
+
 // ---- listing ----------------------------------------------------------------------
 
 async function renderListing(id) {
@@ -376,7 +455,9 @@ async function renderListing(id) {
       catch (err) { toast(`Couldn't save: ${err.message}`); }
       finally { saveNote.disabled = false; }
     } },
-      el("h2", {}, el("label", { for: "note" }, "Your notes")), note,
+      el("h2", {}, el("label", { for: "note" }, "Your notes")),
+      el("p", { class: "kind" }, "Only you can read your notes. Please keep personal data (phone numbers, ID numbers) out of them."),
+      note,
       el("p", {}, saveNote, " ", el("span", { class: "kind" }, "Synced to your laptop on its next run."))));
 
   if (pts.length) {
@@ -461,12 +542,12 @@ async function runNowCard() {
 }
 
 async function renderSites() {
-  const [sites, runs, fresh, proposals, runCard] = await Promise.all([
-    api.sites(), api.runs(), freshnessLine(), api.proposals(), runNowCard()]);
+  const [sites, runs, fresh, proposals, runCard, admin] = await Promise.all([
+    api.sites(), api.runs(), freshnessLine(), api.proposals(), runNowCard(), api.isAdmin()]);
   const paused = sites.filter((s) => s.paused);
   mount(main, 
     el("h1", {}, "Sites & runs"), fresh, runCard,
-    paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id))),
+    paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id), admin)),
     el("div", { class: "table-wrap" }, el("table", { class: "stack" },
       el("thead", {}, el("tr", {}, ["Site", "Platform", "Status", "Last run", "Last success"].map((h) => el("th", {}, h)))),
       el("tbody", {}, sites.map((s) => el("tr", {},
@@ -489,7 +570,7 @@ async function renderSites() {
 
 // A paused site's banner: what the laptop's generated replacement config
 // found, with Apply / Dismiss (recorded here, carried out by the laptop).
-function pausedBanner(site, p) {
+function pausedBanner(site, p, admin) {
   const banner = el("div", { class: "banner bad" }, el("div", {}, `⚠ ${site.name} is paused (parse anomaly). `, site.note || ""));
   if (!p) {
     banner.append(el("div", { class: "banner-detail" }, "The laptop looks for a replacement scraper config on its next run."));
@@ -502,6 +583,10 @@ function pausedBanner(site, p) {
   const act = (label, decision, cls = "btn btn-small") => el("button", { class: cls, type: "button", onclick: async () => {
     try { await api.decideProposal(p.id, decision); route(); } catch (err) { toast(`Couldn't save: ${err.message}`); }
   } }, label);
+  if (!admin) {
+    banner.append(el("div", { class: "banner-detail" }, "The owner decides whether to use it."));
+    return banner;
+  }
   banner.append(p.decision
     ? el("div", { class: "request-decision" },
       el("span", {}, `${p.decision === "apply" ? "Apply" : "Dismiss"}: carried out on the laptop's next run.`),
@@ -516,14 +601,21 @@ function pausedBanner(site, p) {
 const REQUEST_BADGE = { pending: "badge-muted", processing: "badge-warn", onboarded: "badge-ok",
   needs_review: "badge-warn", rejected: "badge-muted", error: "badge-bad" };
 const REQUEST_LABEL = { pending: "waiting for the laptop", processing: "being checked", onboarded: "now watched",
-  needs_review: "needs your review", rejected: "can't be watched", error: "error" };
+  needs_review: "needs review", rejected: "can't be watched", error: "error" };
 
 const AGENCY_IMPORT_BATCH_SIZE = 50;
 const AGENCY_IMPORT_NOTE = "Imported from King-Zalogon/crumpled_paper_thrower agencies.txt";
 const AGENCY_LIST_MAX_CHARS = 1_000_000;
 
+// What the database says when a submission is refused, in plain words (Issue #161).
+function requestError(message) {
+  if (/duplicate key|site_requests_one_open_per_url/i.test(message)) return "Someone already requested this site and it is still being checked.";
+  if (/site_requests_plain_url/i.test(message)) return "Only plain web addresses are accepted: http or https, no login in the address, default port.";
+  return message;
+}
+
 async function renderRequests(notice = "", noticeKind = "ok") {
-  const rows = await api.requests();
+  const [rows, sites, admin] = await Promise.all([api.requests(), api.sites(), api.isAdmin()]);
   const url = el("input", { type: "url", id: "req-url", required: true, placeholder: "https://www.agency.com.ar/" });
   const note = el("input", { type: "text", id: "req-note", maxlength: 500, placeholder: "optional, e.g. saw a PH in Coghlan" });
   const submit = el("button", { class: "btn btn-primary", type: "submit" }, "Request");
@@ -541,13 +633,19 @@ async function renderRequests(notice = "", noticeKind = "ok") {
   }, "Import public agency list");
   const form = el("form", { class: "card", onsubmit: async (e) => {
     e.preventDefault();
+    const key = normalizeAgencyUrl(url.value.trim());
+    if (!key) return toast("That does not look like a website address (http or https, no login in it).");
+    const tracked = sites.find((s) => normalizeAgencyUrl(s.base_url) === key);
+    if (tracked) return toast(`Already tracked: ${tracked.name}.`);
+    const open = rows.find((r) => ["pending", "processing"].includes(r.status) && normalizeAgencyUrl(r.url) === key);
+    if (open) return toast("Already requested; it is waiting to be checked.");
     submit.disabled = true;
     try {
       await api.requestSite(url.value.trim(), note.value.trim());
       toast("Requested. The laptop checks it on its next run.");
       route();
     } catch (err) {
-      toast(`Couldn't request: ${err.message}`);
+      toast(`Couldn't request: ${requestError(err.message)}`);
       submit.disabled = false;
     }
   } },
@@ -571,7 +669,7 @@ async function renderRequests(notice = "", noticeKind = "ok") {
         el("td", { "data-label": "Status" }, el("span", { class: `badge ${REQUEST_BADGE[r.status] || "badge-muted"}` },
           REQUEST_LABEL[r.status] || r.status)),
         el("td", { "data-label": "Result" }, r.result || "—"),
-        el("td", { "data-label": "" }, requestActions(r))))))) : el("p", { class: "empty" }, "No requests yet."));
+        el("td", { "data-label": "" }, requestActions(r, admin))))))) : el("p", { class: "empty" }, "No requests yet."));
 }
 
 async function importPublicAgencyList(button, status) {
@@ -649,15 +747,21 @@ async function refreshRequestPage(message, kind, status) {
 // agencies it couldn't decide on by itself.
 function requestOrigin(r) {
   if (r.source === "roster") return el("div", { class: "kind" }, "Found by the laptop's agency sweep");
-  return r.note ? el("div", { class: "kind" }, r.note) : null;
+  const mine = r.requested_by && r.requested_by === currentUserId();
+  return [mine ? el("div", { class: "kind" }, "Requested by you") : null,
+    r.note ? el("div", { class: "kind" }, r.note) : null];
 }
 
-function requestActions(r) {
+function requestActions(r, admin) {
   const act = (label, fn, cls = "btn btn-small") => el("button", { class: cls, type: "button", onclick: async () => {
     try { await fn(); route(); } catch (err) { toast(`Couldn't save: ${err.message}`); }
   } }, label);
-  if (r.status === "pending") return act("Withdraw", () => api.withdrawRequest(r.id));
+  if (r.status === "pending") {
+    return admin || (r.requested_by && r.requested_by === currentUserId())
+      ? act("Withdraw", () => api.withdrawRequest(r.id)) : null;
+  }
   if (r.status !== "needs_review") return null;
+  if (!admin) return el("span", { class: "kind" }, "Waiting for the owner to review it.");
   if (r.decision) {
     return el("div", { class: "request-decision" },
       el("span", { class: "kind" }, `${r.decision === "approve" ? "Approved" : "Rejected"}: applied on the laptop's next run.`),
@@ -711,7 +815,7 @@ function searchCard(search) {
   const [rmaxField, rmax] = number("rooms_max", "Rooms max", search.rooms_max);
   const [hoodField, hoods] = text("neighborhoods", "Neighborhoods (comma-separated, e.g. Villa Urquiza, Belgrano)",
     listText(search.neighborhoods), { wide: true });
-  const [typeField, types] = text("property_types", "Property types (comma-separated; blank for any)",
+  const [typeField, types] = text("property_types", "Property types (comma-separated; blank for any; a minus excludes, e.g. -Local, -Fondo de comercio)",
     listText(search.property_types), { wide: true });
   const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
   const fail = (message) => { error.textContent = message; error.hidden = false; save.disabled = false; };
@@ -756,9 +860,14 @@ function searchCard(search) {
       } }, "Delete")));
 }
 
+const MAX_SEARCHES = 10;  // the database enforces the same cap per person (Issue #158)
+
 async function renderSearches() {
   const searches = await api.searches();
-  const add = el("button", { class: "btn btn-primary", type: "button", onclick: async (e) => {
+  const full = searches.length >= MAX_SEARCHES;
+  const add = el("button", { class: "btn btn-primary", type: "button", disabled: full,
+    title: full ? `You have the maximum of ${MAX_SEARCHES} searches. Delete one to add another.` : null,
+    onclick: async (e) => {
     e.target.disabled = true;
     try {
       // Like the laptop's own panel, a new search starts off so a half-edited one never changes Matches.
@@ -770,10 +879,13 @@ async function renderSearches() {
       e.target.disabled = false;
     }
   } }, "Add a search");
+  const limitNote = full
+    ? el("p", { class: "muted", role: "status" }, `You have the maximum of ${MAX_SEARCHES} searches. Delete one to add another.`)
+    : null;
   mount(main, el("h1", {}, "Searches"),
     el("p", { class: "muted" }, "A listing is a match if it fits any enabled search. Changes are applied by your laptop on its next sync, which also recomputes the matches."),
     searches.length ? searches.map(searchCard) : el("p", { class: "empty" }, "No searches yet. Add one; your laptop picks it up on its next sync."),
-    add);
+    limitNote, add);
 }
 
 route();

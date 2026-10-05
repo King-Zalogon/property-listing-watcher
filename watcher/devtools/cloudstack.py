@@ -56,6 +56,10 @@ $$;
 create function auth.role() returns text language sql stable as $$
   select auth.jwt() ->> 'role'
 $$;
+-- The slice of Supabase Auth's users table the app relies on (owner lookup, ON DELETE CASCADE).
+create table auth.users (
+  id uuid primary key, email text unique, created_at timestamptz not null default now()
+);
 """
 
 
@@ -109,12 +113,14 @@ def available():
 class LocalSupabase:
     """Context manager: ``with LocalSupabase() as sb: sb.url, sb.anon_key ...``"""
 
-    def __init__(self, users=None, serve_web=True, port=None, pre_migration_sql=None):
+    def __init__(self, users=None, serve_web=True, port=None, pre_migration_sql=None, before_migration=None):
         # email -> password for the fake auth endpoint.
         self.users = dict(users or {"viewer@example.com": "viewer-pass"})
         self.serve_web = serve_web
         self.port = port or _free_port()
         self.pre_migration_sql = pre_migration_sql
+        # {migration file name: SQL run just before that migration}, to seed rows a migration must backfill.
+        self.before_migration = dict(before_migration or {})
         self.url = f"http://127.0.0.1:{self.port}"
         self.anon_key = sign_jwt({"role": "anon", "iss": "local"}, ttl=10 * 365 * 86400)
         self.service_key = sign_jwt({"role": "service_role", "iss": "local"}, ttl=10 * 365 * 86400)
@@ -199,7 +205,11 @@ class LocalSupabase:
         self.psql(_BOOTSTRAP_SQL)
         if self.pre_migration_sql:
             self.psql(self.pre_migration_sql)
+        for email in self.users:
+            self.add_account(email)
         for path in sorted(MIGRATIONS.glob("*.sql")):
+            if path.name in self.before_migration:
+                self.psql(self.before_migration[path.name])
             self.psql(path.read_text(encoding="utf-8"))
 
     def _start_postgrest(self):
@@ -247,10 +257,23 @@ class LocalSupabase:
             time.sleep(0.1)
         raise RuntimeError(f"{name} did not start")
 
+    def add_account(self, email):
+        """Record ``email`` in ``auth.users`` (the fake sign-in only needs ``self.users``)."""
+        self.psql(f"insert into auth.users (id, email) values ('{_uuid_for(email)}', '{email.lower()}') "
+                  "on conflict do nothing;")
+
     # -- helpers for tests / dev ---------------------------------------------
     def session_for(self, email):
         return sign_jwt({"role": "authenticated", "email": email, "sub": _uuid_for(email),
                          "aud": "authenticated"})
+
+    def rest(self, email=None):
+        """An httpx client for PostgREST, signed in as ``email`` (a web viewer), or as ``service_role``
+        (the laptop) when ``email`` is None. Close it, or use it as a context manager."""
+        import httpx
+        token = self.session_for(email) if email else self.service_key
+        return httpx.Client(base_url=f"{self.url}/rest/v1",
+                            headers={"apikey": self.anon_key, "Authorization": f"Bearer {token}"})
 
     def config_js(self):
         return ("window.PW_CONFIG = " + json.dumps({"supabaseUrl": self.url, "anonKey": self.anon_key})
@@ -260,6 +283,11 @@ class LocalSupabase:
 def _uuid_for(email):
     h = hashlib.md5(email.lower().encode()).hexdigest()
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
+
+
+def user_id_for(email):
+    """The ``auth.uid()`` the emulator gives ``email`` (what per-user rows are keyed on)."""
+    return _uuid_for(email)
 
 
 class _GatewayHandler(BaseHTTPRequestHandler):
@@ -413,6 +441,10 @@ def _email_from_bearer(header):
 
 
 DEMO_VIEWER = ("demo@example.com", "demo-pass")
+# A second person with access (a viewer too), and someone who can sign in but has no access: the
+# multi-user tests need both to prove that people only see their own data.
+DEMO_MEMBER = ("ana@example.com", "ana-pass")
+DEMO_STRANGER = ("stranger@example.com", "pw")
 
 
 class DemoCloud:
@@ -425,7 +457,7 @@ class DemoCloud:
 
     def __init__(self, empty=False, port=None):
         self.empty = empty
-        self.stack = LocalSupabase(users=dict([DEMO_VIEWER]), port=port)
+        self.stack = LocalSupabase(users=dict([DEMO_VIEWER, DEMO_MEMBER, DEMO_STRANGER]), port=port)
         self._tmp = None
 
     def __enter__(self):
@@ -435,7 +467,7 @@ class DemoCloud:
             self._tmp = tempfile.mkdtemp(prefix="pw-webdemo-")
             env = {**os.environ, "PW_DB_PATH": str(Path(self._tmp) / "demo.sqlite3"),
                    "PW_SUPABASE_URL": sb.url, "PW_SUPABASE_SERVICE_KEY": sb.service_key,
-                   "PW_VIEWER_EMAILS": DEMO_VIEWER[0], "PW_NOTIFIER": "none"}
+                   "PW_VIEWER_EMAILS": f"{DEMO_VIEWER[0]},{DEMO_MEMBER[0]}", "PW_NOTIFIER": "none"}
             manage = [sys.executable, str(REPO / "manage.py")]
             def run(*args):
                 subprocess.run(manage + list(args), cwd=REPO, env=env, check=True,
@@ -458,7 +490,12 @@ class DemoCloud:
                         "'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'));"
                         "insert into run_requests (status, result, started_at, finished_at) values "
                         "('done', 'Hakim: 40 listings checked, 2 new, 1 price changes', "
-                        "now() - interval '65 minutes', now() - interval '1 hour');")
+                        "now() - interval '65 minutes', now() - interval '1 hour');"
+                        # The second member has her own search: Coghlan, up to USD 80k. Her matches differ
+                        # from the owner's (Villa Urquiza), the catalog is the same.
+                        "insert into search_criteria (user_id, name, neighborhoods, operation_type, "
+                        "price_currency, price_max) values "
+                        f"('{_uuid_for(DEMO_MEMBER[0])}', 'Ana: Coghlan', '{{Coghlan}}', 'sale', 'USD', 80000);")
             run("cloud_sync", "--push")
         except BaseException:
             self.__exit__(None, None, None)

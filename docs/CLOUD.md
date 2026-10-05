@@ -1,30 +1,74 @@
 # Cloud viewer architecture
 
 ```
- laptop (Windows, Task Scheduler 1-2x/day or on demand)        cloud
- ┌───────────────────────────────────────────────┐   push   ┌──────────────────────┐   read   ┌──────────────┐
- │ Django: crawl, onboard new sites, match, dedup │ ───────▶ │ Supabase Postgres    │ ◀─────── │ web viewer   │
- │ local UI at 127.0.0.1:8000                     │ ◀─────── │ (RLS: viewers only)  │ ───────▶ │ (Vercel)     │
- └───────────────────────────────────────────────┘  pull:   └──────────────────────┘  triage, └──────────────┘
-                                                    triage,                            site requests
-                                                    site requests
+ laptop (Windows)                     cloud
+ ┌─────────────────────────────┐      ┌──────────────────────────────────┐    ┌──────────────┐
+ │ SQLite + shared-state cycle │ ◀──▶ │ Supabase Postgres                │ ◀── │ web viewer   │
+ │ local UI / Task Scheduler   │      │ viewer copy + private DB state   │    │ (Vercel)     │
+ └─────────────────────────────┘      └──────────────────────────────────┘    └──────────────┘
+                                                    ▲
+                                                    │ restore / cycle / checkpoint
+                                      ┌────────────────────────────┐
+                                      │ GitHub Actions (opt-in)    │
+                                      │ scheduled or manual        │
+                                      └────────────────────────────┘
 ```
 
-- **The laptop is the source of truth** for everything it crawls. It pushes a
-  read copy (sites, listings with match data, price change points, runs) with
-  the Supabase **service_role** key, which never leaves the laptop's `.env`.
+- **Shared-state cycles** use the latest compressed SQLite checkpoint as the
+  canonical crawler state. The laptop or hosted runner restores it, runs the
+  existing cycle, then publishes a new version. A shared Supabase lease
+  serializes the two machines; a run cannot start from an empty database.
+- The viewer-facing copy (sites, listings with match data, price change points,
+  runs) remains separate from the private full-state checkpoint. The latter is
+  stored as versioned chunks in `crawler_state_*` tables, protected by
+  service-role-only grants and RLS. The current and previous checkpoint are
+  retained; SQLite data is not placed in a GitHub artifact, repository branch,
+  or client bundle.
+- The Supabase **service_role** key stays in the laptop's `.env` and the
+  GitHub Actions `hosted-cycle` environment. It is never added to Vercel.
 - **The web viewer** signs in with Supabase Auth and can only read, plus write
   its own triage (seen / dismissed / note), edit the search criteria (filters)
   and request a new site to watch. Its
   Add a site page can also import new URLs from the public
   `King-Zalogon/crumpled_paper_thrower` `agencies.txt` list into the pending
-  request queue. Importing queues candidates only; the laptop's next cycle
+  request queue. Importing queues candidates only; the next shared-state cycle
   performs the existing polite dry-run and quality checks.
 - **Row-level security** gates every table on the app's access check. When
   installed alongside Zalonline, the viewer uses `can_access_application` and
   the `property-listing-watcher` user/group grants. A standalone Supabase
   project keeps the `public.viewers` e-mail allowlist synced from
   `PW_VIEWER_EMAILS`.
+- **Per-person data** (Issue #156): the filters (`search_criteria`), the seen/dismissed/notes
+  (`triage`) and `user_state` belong to a person (`user_id = auth.uid()`); RLS lets each person read
+  and edit only their own rows, and the owner column cannot be chosen or changed from the web. The
+  catalog (sites, listings, price points, runs) stays shared. The laptop mirrors the **owner's** rows
+  (`PW_OWNER_EMAIL`, default the first viewer, resolved with the service-only `user_id_for_email`
+  function); if the owner has no account yet, triage and filters are skipped with a warning and
+  retried. The migration gives existing rows to the portal owner (else the earliest viewer with an
+  account) and refuses to run if rows exist and no owner can be found.
+- **Per-person matches** (Issue #160): `public.user_matches(user_id, listing_id, searches[])` holds which
+  listings match each person's searches; a person reads only their own rows and never writes them. Only
+  membership and the search names depend on the person: the new flag, price change and area comparison are
+  properties of the listing and are pushed for **every** active listing. The sync computes the owner's sets
+  from the local searches and everyone else's from their cloud searches (one `merge_matches` per person,
+  ~0.3 s for 21 people x 2 000 listings) and writes only the difference. `listings.is_match` / `searches`
+  are still pushed (the owner's) until a later migration drops them.
+- **Site submissions** (Issue #161): the crawler never fetches the local network. `fetch/netguard.py` refuses
+  non-http(s) URLs, logins in the URL, ports other than 80/443, local/internal names and any address that
+  is not public (loopback, private, link-local incl. 169.254.169.254, CGNAT, multicast, IPv4-mapped IPv6),
+  and the Fetcher from `build_fetcher()` re-checks every redirect hop. In the database a member may have 5
+  open requests and 20 per day, the same site cannot be open twice (normalised URL), a member withdraws only
+  her own pending requests, and `site_requests` URLs must be plain web addresses. The owner (and the
+  laptop's service_role) is exempt from the limits.
+- **Roles** (Issue #162): *member* (own filters, matches, triage; submits sites; reads the catalog) and *admin*
+  (decides sites that need review, applies or dismisses generated scraper configs, withdraws anyone's pending
+  request, exempt from the submission limits). `public.is_admin()` = a viewer who is the owner (the account the
+  laptop records in `sync_meta.owner_id` at every push, i.e. `PW_OWNER_EMAIL`) or, in the Zalonline project,
+  has portal role `owner` or `admin`. Enforced in RLS; the page only hides the controls from members.
+- **Search cap** (Issue #158): at most 10 live searches per person, enforced by a trigger (the laptop's
+  service_role is exempt). Other people's searches live only in the cloud; the sync reads them with
+  `other_users_searches` (tolerant parser, skip-with-warning on bad rows, soft-deleted rows purged) for
+  per-person matching (#160).
 - **Triage** syncs both ways; the side that changed most recently wins. Sync
   always pulls before pushing.
 - **Run now** (`run_requests`, Issue #125): the web inserts a pending request (one open
@@ -56,11 +100,17 @@ the portal's authenticated table grants after the legacy standalone migration
 and enables central app grants when the portal schema exists. Sync:
 `watcher/cloud/` (`python manage.py cloud_sync`).
 
+The hosted runner is opt-in. Seed its initial checkpoint from the existing
+laptop database with `python manage.py cloud_state seed`; local scheduled runs
+must then use `cycle --shared-state` too. The checkpoint tables are inaccessible
+to authenticated viewers and are not part of the web sync API.
+
 ## Web viewer (`web/`)
 
 A static, dependency-free single page (HTML + ES modules, no build step, no
 CDN) that talks to Supabase's `/auth/v1` and `/rest/v1` APIs with `fetch`:
-sign in, Matches (open/dismissed, search, sort, hide seen), a listing page
+sign in, Matches (open/dismissed, search, sort, hide seen), All listings (every active
+listing, with a neighborhood / site / matches filter, including "no neighborhood"), a listing page
 with the price-history chart and notes, Searches (the filters), Sites & runs, and
 "Add a site".
 Deployed on Vercel (`vercel.json`): the build step `web/build-config.mjs`
