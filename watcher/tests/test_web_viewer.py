@@ -237,6 +237,21 @@ def test_a_second_member_signs_in_and_a_stranger_is_still_locked_out(open_as):
     stranger.wait_for_selector("text=No matches yet")
 
 
+def test_back_to_zalonline_is_reachable_signed_out_and_signed_in_without_signing_out(page):
+    link = page.get_by_role("link", name="Back to Zalonline")             # the sign-in screen (Issue #106)
+    expect(link).to_be_visible()
+    assert link.get_attribute("href") == "https://zalonline.vercel.app/"
+    link.focus()
+    assert page.evaluate("document.activeElement.textContent") == "Back to Zalonline"   # keyboard reachable
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    header_link = page.locator("header.topbar").get_by_role("link", name="Back to Zalonline")
+    expect(header_link).to_be_visible()
+    assert header_link.get_attribute("href") == "https://zalonline.vercel.app/"
+    assert header_link.get_attribute("target") is None                     # same tab
+    assert page.locator("#sign-out").is_visible()                          # the link does not sign anyone out
+
+
 def test_sign_out(page):
     _sign_in(page)
     page.wait_for_selector("article.match")
