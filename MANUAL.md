@@ -96,6 +96,12 @@ bring the best relative deals to the top.
 
 **Which version is running:** the sidebar footer of the local app shows `v0.5.0 (commit)`; `python manage.py app_version` prints the same. The web viewer's footer shows `Viewer v0.5.0 (commit) · laptop v0.5.0 (commit)`: the first is what Vercel deployed (also at `/version.json`), the second is the version that last synced from your laptop (or the hosted runner). If they differ the footer says so: update the older one (`git pull` on the laptop, or redeploy Vercel).
 
+**E-mail digest for the people you invited:** each person can turn on, in the viewer's **Account** page, one e-mail per
+run with only the counts ("3 new matches, 1 price drop") and a link to the viewer. It is sent from your laptop with your
+`PW_SMTP_*` settings (the same Gmail app password as your own e-mail alerts) and needs `PW_WEB_URL` (the address of the
+viewer) to put the link in. Without SMTP nothing is sent. The **Matches** tab also shows how many matches are new since
+your previous visit.
+
 **All listings:** Matches only shows listings that satisfy one of your searches. **All listings**
 (sidebar; `#/all` on the web) shows every active listing, matching or not, with its neighborhood,
 price, cost/m², site and a *Matches* column. Filter by neighborhood, site or *Matches a search*.

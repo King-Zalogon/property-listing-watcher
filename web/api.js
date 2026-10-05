@@ -249,6 +249,12 @@ export const api = {
   },
   saveVisit: (fields) => rest("/user_state?on_conflict=user_id", {
     method: "POST", body: fields, prefer: "resolution=merge-duplicates,return=minimal" }),
+  // How many of my open matches are newer than `since` (the badge on the Matches tab, Issue #164).
+  newMatchesSince: async (since) => {
+    if (!since) return 0;
+    const n = await rest("/rpc/new_matches_since", { method: "POST", body: { p_since: since.toISOString() } });
+    return Number(n) || 0;
+  },
   // {listing_id: latest price drop time} among MY matches.
   priceDrops: async () => {
     const rows = await rest("/rpc/my_price_drops", { method: "POST", body: {} });

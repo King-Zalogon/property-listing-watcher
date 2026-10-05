@@ -80,6 +80,13 @@
 - **Run now** (Issue #165): admins only (RLS, not just the page), every request records who asked
   (`run_requests.requested_by`), and two requests cannot follow each other within 5 minutes (the laptop's
   service_role is exempt: it only moves requests along). One request is open at a time. A run refreshes everyone's data.
+- **Alerts per person** (Issue #164): the Matches tab shows how many of my open matches are new since my previous
+  visit (`new_matches_since`, a count in the database). By e-mail, opt-in on the Account page (`user_state.prefs`):
+  one digest per run, counts only (never an address, a price or a listing link), sent by the laptop (or the hosted
+  runner) with its own SMTP settings (`PW_SMTP_*`) to the person's account e-mail (read with the service-only
+  `email_for_user_id`). Someone who just opted in counts from that moment; nothing is sent when nothing is new; a
+  failed delivery is retried next run (`digest_sent_at`, never writable from the web). The owner keeps the
+  Windows toast / own e-mail alerts and is not in the digest.
 - **Search cap** (Issue #158): at most 10 live searches per person, enforced by a trigger (the laptop's
   service_role is exempt). Other people's searches live only in the cloud; the sync reads them with
   `other_users_searches` (tolerant parser, skip-with-warning on bad rows, soft-deleted rows purged) for

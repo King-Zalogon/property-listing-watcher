@@ -31,7 +31,7 @@ notes and alerts. Built on Supabase + Vercel, no new infrastructure.
 | 6 | SSO | Supabase Auth as an OAuth 2.1 / OIDC server, Zalonline as the identity provider, the viewer as a PKCE client (tokens are Supabase JWTs, so RLS is unchanged). Fallbacks: custom domain with a shared cookie, or a URL-fragment handoff. Needs a spike in the Zalonline project first (#155). | Proposed |
 | 7 | Roles | `member` (own data, submit sites, read shared data) and `admin` (approve sites, apply configs, disable sites, cancel runs), from Zalonline's grants; standalone: `PW_OWNER_EMAIL` is admin. Enforced in RLS, not only in the UI. | Proposed |
 | 8 | Alerts for others | In-app "new for me" counter plus an opt-in e-mail digest: one per run per user, counts only (same rule as #144), never listing details. The owner's Windows toast stays. | Proposed |
-| 9 | E-mail provider | Free-tier SMTP or API, secret only in the runner's store. | **Needs owner** |
+| 9 | E-mail provider | The laptop's own SMTP settings (`PW_SMTP_*`, already used for the owner's alerts): no new service or secret. Decided in #164. | Decided |
 | 10 | Zalonline changes | Authorization/consent page and client registration live in the Zalonline repo; I only see this repo. | **Needs owner** |
 | 11 | What admins can read | Admins do not read other people's notes or criteria through the UI. | Proposed |
 

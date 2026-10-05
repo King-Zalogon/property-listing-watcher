@@ -127,6 +127,8 @@ WATCHER = {
     # The person whose filters and triage this laptop mirrors (Issue #156): their e-mail in Supabase Auth.
     # Blank = the first of VIEWER_EMAILS.
     "OWNER_EMAIL": os.environ.get("PW_OWNER_EMAIL", "").strip().lower(),
+    # Where the people you invited open the web viewer (the link in their e-mail digest, Issue #164).
+    "WEB_URL": os.environ.get("PW_WEB_URL", "").rstrip("/"),
     # Base URL of the local UI, for "open in the app" links in alerts.
     "APP_URL": os.environ.get("PW_APP_URL", "http://127.0.0.1:8000").rstrip("/"),
     # Operational/health alerting thresholds.

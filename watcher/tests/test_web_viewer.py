@@ -435,6 +435,54 @@ def test_the_run_now_card_says_who_asked_and_when_the_next_run_can_be_asked_for(
         cloud.psql(recent)
 
 
+def test_the_account_page_saves_the_digest_choice_and_keeps_other_preferences(page, cloud):
+    owner = cloudstack.user_id_for(cloudstack.DEMO_VIEWER[0])
+    cloud.psql(f"delete from user_state where user_id = '{owner}'; "
+               f"insert into user_state (user_id, last_visit_at, prefs) values ('{owner}', now(), '{{\"lang\": \"es\"}}');")
+    try:
+        _sign_in(page)
+        page.wait_for_selector("article.match")
+        page.goto(cloud.url + "/#/account")
+        page.wait_for_selector("#pref-digest")
+        assert not page.locator("#pref-digest").is_checked()               # off by default
+        assert page.locator("#pref-drops").is_checked()                    # drops included by default
+        page.locator("#pref-digest").check()
+        page.locator("#pref-drops").uncheck()
+        page.get_by_role("button", name="Save").click()
+        expect(page.locator("#account-status")).to_contain_text("one e-mail per run")
+        prefs = cloud.psql(f"select prefs::text from user_state where user_id = '{owner}'")
+        assert '"digest": true' in prefs and '"digest_drops": false' in prefs and '"lang": "es"' in prefs
+        page.reload()
+        page.wait_for_selector("#pref-digest")
+        assert page.locator("#pref-digest").is_checked() and not page.locator("#pref-drops").is_checked()
+        assert "Signed in as" in page.locator("main").inner_text()
+    finally:
+        cloud.psql(f"delete from user_state where user_id = '{owner}'")
+
+
+def test_the_matches_tab_shows_how_many_new_matches_there_are_since_the_previous_visit(page, cloud):
+    owner = cloudstack.user_id_for(cloudstack.DEMO_VIEWER[0])
+    cloud.psql(
+        "insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, status, first_seen) "
+        "values (9101, (select min(id) from sites), 'badge1', 'Villa Urquiza', 'Departamento', 'Badge Street 1', 'active', "
+        "now() - interval '10 minutes');"
+        f"insert into user_matches (user_id, listing_id, searches) values ('{owner}', 9101, '{{vu}}');"
+        # the previous visit was an hour ago and the last one just now: the same visit, so the baseline stays
+        f"delete from user_state where user_id = '{owner}'; "
+        f"insert into user_state (user_id, last_visit_at, previous_visit_at) values ('{owner}', now(), now() - interval '1 hour');")
+    try:
+        _sign_in(page)
+        page.wait_for_selector("article.match")
+        badge = page.locator("#nav-new")
+        expect(badge).to_have_text("1")
+        assert "1 new since your last visit" in badge.get_attribute("title")
+        page.goto(cloud.url + "/#/account")
+        page.wait_for_selector("#pref-digest")
+        expect(page.locator("#nav-new")).to_have_text("1")                      # on every page, not just Matches
+    finally:
+        cloud.psql(f"delete from listings where id = 9101; delete from user_state where user_id = '{owner}'")
+
+
 def test_sign_out(page):
     _sign_in(page)
     page.wait_for_selector("article.match")
