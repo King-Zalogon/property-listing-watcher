@@ -376,7 +376,7 @@ def test_the_run_now_card_says_who_asked_and_when_the_next_run_can_be_asked_for(
         assert "limited to admins" in page.locator("section.run-now").inner_text()
         page.get_by_role("button", name="Run now").click()
         expect(page.locator("section.run-now")).to_contain_text("(asked by you)")
-        cloud.psql("update run_requests set status = 'done', finished_at = now(), result = 'ok'")
+        cloud.psql("update run_requests set status = 'done', finished_at = now(), result = 'ok' where status = 'pending'")
         page.reload()
         page.wait_for_selector("section.run-now")
         expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")
@@ -560,7 +560,8 @@ def test_run_now_leaves_a_request_the_laptop_can_finish(page, cloud):
     page.reload()
     expect(page.locator("section.run-now")).to_contain_text("Last run finished just now (asked by you): Hakim: 42 listings checked")
     expect(page.get_by_role("button", name="Run now")).to_be_disabled()      # runs cannot follow each other within 5 min
-    cloud.psql("update run_requests set requested_at = now() - interval '1 hour', finished_at = now() - interval '1 hour'")
+    cloud.psql("update run_requests set requested_at = now() - interval '1 hour', finished_at = now() - interval '1 hour' "
+               "where result like 'Hakim: 42 listings%'")
     page.reload()
     expect(page.get_by_role("button", name="Run now")).to_be_enabled()
 
