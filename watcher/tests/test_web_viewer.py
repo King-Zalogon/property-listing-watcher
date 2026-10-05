@@ -367,7 +367,8 @@ def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, c
 def test_the_run_now_card_says_who_asked_and_when_the_next_run_can_be_asked_for(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
-    recent = "delete from run_requests where requested_at > now() - interval '30 minutes'"   # keep the demo's old run
+    # keep the demo's old run (finished 1 h ago; its requested_at is just the time the demo was built)
+    recent = "delete from run_requests where coalesce(finished_at, requested_at) > now() - interval '30 minutes'"
     cloud.psql(recent)
     try:
         page.goto(cloud.url + "/#/sites")
