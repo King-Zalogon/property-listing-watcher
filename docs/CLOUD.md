@@ -77,6 +77,9 @@
   counts the open matches that are new or whose price dropped after the baseline (`my_price_drops()`, from the price
   change points) and offers "show only these". A dismissed listing comes back among the open ones when its price
   drops after the dismissal.
+- **Run now** (Issue #165): admins only (RLS, not just the page), every request records who asked
+  (`run_requests.requested_by`), and two requests cannot follow each other within 5 minutes (the laptop's
+  service_role is exempt: it only moves requests along). One request is open at a time. A run refreshes everyone's data.
 - **Search cap** (Issue #158): at most 10 live searches per person, enforced by a trigger (the laptop's
   service_role is exempt). Other people's searches live only in the cloud; the sync reads them with
   `other_users_searches` (tolerant parser, skip-with-warning on bad rows, soft-deleted rows purged) for
