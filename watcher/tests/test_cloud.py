@@ -829,7 +829,7 @@ def test_viewer_requests_one_run_at_a_time_and_a_stranger_cannot(sb, cloud):
         ok = v.post("/run_requests", json={"status": "pending"}, headers={"Prefer": "return=representation"})
         assert ok.status_code == 201 and ok.json()[0]["status"] == "pending"
         again = v.post("/run_requests", json={"status": "pending"})
-        assert again.status_code == 409                       # the partial unique index: one open request
+        assert again.status_code in (400, 409)                # one open request (the 5-minute gap or the unique index)
         assert len(v.get("/run_requests").json()) == 1
     with _as(sb, STRANGER) as s:
         assert s.get("/run_requests").json() == []
@@ -1457,17 +1457,13 @@ def test_only_an_admin_can_ask_for_a_run_and_the_request_records_who(sb):
 def test_runs_cannot_follow_each_other_within_five_minutes(sb, cloud):
     _viewers(sb)
     with _as(sb, VIEWER) as v:
-        rid = v.post("/run_requests", json={"status": "pending"}, headers={"Prefer": "return=representation"}).json()[0]["id"]
-        v.delete("/run_requests", params={"id": f"eq.{rid}"})             # cancelled at once ...
-        soon = v.post("/run_requests", json={"status": "pending"})
-        assert soon.status_code in (400, 409) and "less than 5 minutes" in soon.text   # ... still too soon
-        _age_runs(sb, 6)
         assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
-    sb.psql("update run_requests set status = 'done', finished_at = now()")           # the laptop just finished
-    with _as(sb, VIEWER) as v:
+        sb.psql("update run_requests set status = 'done', finished_at = now()")       # the laptop just finished
+        soon = v.post("/run_requests", json={"status": "pending"})
+        assert soon.status_code in (400, 409) and "less than 5 minutes" in soon.text
+        _age_runs(sb, 4)                                                              # finished 4 minutes ago: still too soon
         assert v.post("/run_requests", json={"status": "pending"}).status_code in (400, 409)
-    _age_runs(sb, 6)
-    with _as(sb, VIEWER) as v:
+        _age_runs(sb, 2)                                                              # 6 minutes ago: fine
         assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
 
 

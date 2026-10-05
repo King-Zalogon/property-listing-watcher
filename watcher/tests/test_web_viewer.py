@@ -367,7 +367,8 @@ def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, c
 def test_the_run_now_card_says_who_asked_and_when_the_next_run_can_be_asked_for(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
-    cloud.psql("delete from run_requests")
+    recent = "delete from run_requests where requested_at > now() - interval '30 minutes'"   # keep the demo's old run
+    cloud.psql(recent)
     try:
         page.goto(cloud.url + "/#/sites")
         page.wait_for_selector("section.run-now")
@@ -380,7 +381,7 @@ def test_the_run_now_card_says_who_asked_and_when_the_next_run_can_be_asked_for(
         expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")
         assert page.get_by_role("button", name="Run now").is_disabled()
     finally:
-        cloud.psql("delete from run_requests")
+        cloud.psql(recent)
 
 
 def test_sign_out(page):
