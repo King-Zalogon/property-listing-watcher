@@ -312,6 +312,58 @@ def test_the_footer_shows_the_viewer_and_laptop_versions_and_warns_when_they_dif
         cloud.psql("update sync_meta set value = '" + original.replace("'", "''") + "' where key = 'app_version'")
 
 
+def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, cloud):
+    import json
+    cloud.psql("insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, "
+               "status, first_seen) select 1000 + g, (select min(id) from sites), 'bulk' || g, 'Palermo', "
+               "'Departamento', 'Bulk ' || g, 'active', now() - (g || ' minutes')::interval "
+               "from generate_series(1, 130) g;")
+    try:
+        calls = []
+        page.on("request", lambda r: calls.append((r.method, r.url, r.post_data)))
+        _sign_in(page)
+        page.wait_for_selector("article.match")
+        page.goto(cloud.url + "/#/all")
+        page.wait_for_selector("#all-table tbody tr")
+        rows = lambda: page.locator("#all-table tbody tr").count()  # noqa: E731
+        pager = page.locator("#all-pager")
+        assert rows() == 50                                              # 50 by default
+        expect(page.locator("#all-range")).to_have_text("Showing 1–50 of 140.")
+        expect(pager).to_contain_text("Page 1 of 3")
+        pager.get_by_role("button", name="Next ›").click()
+        expect(pager).to_contain_text("Page 2 of 3")
+        assert rows() == 50 and "page=2" in page.url
+        pager.get_by_role("button", name="3", exact=True).click()
+        expect(pager).to_contain_text("Page 3 of 3")
+        expect(page.locator("#all-range")).to_have_text("Showing 101–140 of 140.")
+        assert rows() == 40 and pager.get_by_role("button", name="Next ›").is_disabled()
+
+        page.get_by_label("Per page").select_option("25")                # a new size goes back to page 1
+        expect(pager).to_contain_text("Page 1 of 6")
+        assert rows() == 25
+        page.goto(cloud.url + "/#/all")                                  # remembered in this browser
+        page.wait_for_selector("#all-table tbody tr")
+        assert page.get_by_label("Per page").input_value() == "25"
+        page.get_by_label("Per page").select_option("100")
+        expect(pager).to_contain_text("Page 1 of 2")
+        assert rows() == 100
+
+        page.locator(".filter-bar select").nth(0).select_option("Palermo")       # filters keep working and recount the pages
+        expect(page.locator("#all-range")).to_have_text("Showing 1–100 of 130.")
+        expect(pager).to_contain_text("Page 1 of 2")
+        page.locator(".filter-bar select").nth(0).select_option("__none__")
+        expect(page.locator("#all-table tbody tr")).to_have_count(1)
+        expect(page.locator("#all-pager")).to_contain_text("Page 1 of 1")
+
+        # Only pages crossed the network: never the whole catalogue (the page used to download all of it).
+        listing_calls = [c for c in calls if "/rest/v1/listings" in c[1]]
+        assert listing_calls == [], listing_calls
+        paged = [json.loads(c[2]) for c in calls if "/rpc/all_listings_page" in c[1]]
+        assert paged and all(body["p_limit"] in (25, 50, 100) for body in paged)
+    finally:
+        cloud.psql("delete from listings where publication_id like 'bulk%'")
+
+
 def test_sign_out(page):
     _sign_in(page)
     page.wait_for_selector("article.match")

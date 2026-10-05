@@ -8,6 +8,7 @@
 import { api, ApiError, currentEmail, currentUserId, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
 import { priceChart } from "./chart.js";
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES, pageCount, pageWindow } from "./pager.js";
 import { add, ago, dec, el, fmtDate, money, mount, num, pct, safeUrl, toast } from "./ui.js";
 
 const main = document.getElementById("main");
@@ -347,52 +348,87 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
 // ---- all listings -------------------------------------------------------------------
 
 const NO_HOOD = "__none__";
-const ALL_PAGE = 200;
-const hasHood = (r) => Boolean((r.neighborhood || "").trim());
+// Server-side sorts (Issue #182): key -> [label, default direction]. The database orders; text sorts use its
+// plain collation, and missing values always come last.
+const ALL_SORTS = {
+  newest: ["First seen", "desc"], price: ["Price", "asc"], cost_m2: ["Cost/m²", "asc"], vs_area: ["Cheapest vs area", "asc"],
+  m2: ["m²", "desc"], rooms: ["Rooms", "asc"], neighborhood: ["Neighborhood", "asc"], address: ["Address", "asc"],
+};
+const PAGE_SIZE_KEY = "pw.allPageSize";
+function loadPageSize() {
+  try {
+    const saved = Number(localStorage.getItem(PAGE_SIZE_KEY));
+    return PAGE_SIZES.includes(saved) ? saved : DEFAULT_PAGE_SIZE;
+  } catch { return DEFAULT_PAGE_SIZE; }
+}
+function savePageSize(size) {
+  try { localStorage.setItem(PAGE_SIZE_KEY, String(size)); } catch { /* storage blocked: stay per-URL */ }
+}
+let facetsCache = { at: 0, rows: null };
+async function listingFacets() {
+  if (!facetsCache.rows || Date.now() - facetsCache.at > 60000) {
+    facetsCache = { at: Date.now(), rows: await api.listingFacets() };
+  }
+  return facetsCache.rows;
+}
 
 async function renderAll(params) {
-  const [rows, fresh] = await Promise.all([api.allListings(), freshnessLine()]);
   const hood = params.get("hood") || "";
   const site = params.get("site") || "";
   const match = ["yes", "no"].includes(params.get("match")) ? params.get("match") : "";
-  const sort = SORTS[params.get("sort")] ? params.get("sort") : "newest";
-  const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : SORTS[sort][2];
-  const limit = Math.max(ALL_PAGE, Number(params.get("limit")) || ALL_PAGE);
+  const sort = ALL_SORTS[params.get("sort")] ? params.get("sort") : "newest";
+  const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : ALL_SORTS[sort][1];
+  const size = PAGE_SIZES.includes(Number(params.get("size"))) ? Number(params.get("size")) : loadPageSize();
+  const page = Math.max(1, parseInt(params.get("page"), 10) || 1);
 
+  // Only the page asked for crosses the network, plus one small request for the filter lists.
+  const [facets, rows, fresh] = await Promise.all([
+    listingFacets(),
+    api.allListingsPage({ hood, site, match, sort, dir, limit: size, offset: (page - 1) * size }),
+    freshnessLine()]);
   const counts = new Map();
-  for (const r of rows) if (hasHood(r)) counts.set(r.neighborhood.trim(), (counts.get(r.neighborhood.trim()) || 0) + 1);
-  const noHood = rows.filter((r) => !hasHood(r)).length;
-  const sites = new Map(rows.map((r) => [String(r.site_id), r.site ? r.site.name : String(r.site_id)]));
+  const sites = new Map();
+  let noHood = 0;
+  let everything = 0;
+  for (const f of facets) {
+    const n = Number(f.n);
+    everything += n;
+    if (f.neighborhood) counts.set(f.neighborhood, (counts.get(f.neighborhood) || 0) + n); else noHood += n;
+    sites.set(String(f.site_id), f.site_name || String(f.site_id));
+  }
+  const total = rows.length ? Number(rows[0].total) : 0;
+  const pages = pageCount(total, size);
 
-  let visible = rows.filter((r) => {
-    if (hood === NO_HOOD ? hasHood(r) : hood && (r.neighborhood || "").trim().toLowerCase() !== hood.toLowerCase()) return false;
-    if (site && String(r.site_id) !== site) return false;
-    if (match === "yes" && !r.is_match) return false;
-    if (match === "no" && r.is_match) return false;
-    return true;
-  });
-  visible = sortRows(visible, sort, dir);
-
+  // Changing a filter, the sort or the page size goes back to page 1.
   const update = (k, v) => {
     const p = new URLSearchParams(params);
-    p.delete("limit");
+    p.delete("page");
     if (v === null || v === "") p.delete(k); else p.set(k, v);
     setParams(p);
   };
-  const select = (label, key, value, options) => el("label", { class: "inline-field" }, label,
-    el("select", { onchange: (e) => update(key, e.target.value) },
-      options.map(([v, text]) => el("option", { value: v, selected: v === value }, text))));
+  const goto = (n) => {
+    const p = new URLSearchParams(params);
+    if (n <= 1) p.delete("page"); else p.set("page", String(n));
+    setParams(p);
+    window.scrollTo({ top: 0 });
+  };
+  const select = (label, key, value, options, onchange = (e) => update(key, e.target.value)) =>
+    el("label", { class: "inline-field" }, label,
+      el("select", { onchange }, options.map(([v, text]) => el("option", { value: v, selected: v === value }, text))));
   const filters = el("div", { class: "filter-bar" },
     select("Neighborhood", "hood", hood, [["", "Any"], [NO_HOOD, `(no neighborhood) · ${noHood}`],
       ...[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([n, c]) => [n, `${n} · ${c}`])]),
     select("Site", "site", site, [["", "Any"], ...[...sites].sort(([, a], [, b]) => a.localeCompare(b))]),
     select("Matches a search", "match", match, [["", "Any"], ["yes", "Yes"], ["no", "No"]]),
-    select("Sort", "sort", sort, Object.entries(SORTS).map(([k, [label]]) => [k, label])),
-    select("Direction", "dir", dir, [["asc", "Ascending"], ["desc", "Descending"]]));
+    select("Sort", "sort", sort, Object.entries(ALL_SORTS).map(([k, [label]]) => [k, label])),
+    select("Direction", "dir", dir, [["asc", "Ascending"], ["desc", "Descending"]]),
+    select("Per page", "size", String(size), PAGE_SIZES.map((n) => [String(n), String(n)]), (e) => {
+      savePageSize(Number(e.target.value));
+      update("size", e.target.value);
+    }));
 
-  const shown = visible.slice(0, limit);
-  const body = shown.map((r) => el("tr", {},
-    el("td", { "data-label": "Neighborhood" }, hasHood(r) ? r.neighborhood : el("span", { class: "badge badge-muted",
+  const body = rows.map((r) => el("tr", {},
+    el("td", { "data-label": "Neighborhood" }, r.neighborhood ? r.neighborhood : el("span", { class: "badge badge-muted",
       title: "No neighborhood in the listing data, so it cannot match a neighborhood filter." }, "none")),
     el("td", { "data-label": "Property" }, r.property_type || "—", r.status === "reserved"
       ? el("span", { class: "badge badge-reserved" }, "RESERVED") : null),
@@ -401,24 +437,34 @@ async function renderAll(params) {
     el("td", { class: "num", "data-label": "Cost/m²" }, r.cost_per_m2 ? `USD ${num(r.cost_per_m2)}/m²` : "—"),
     el("td", { class: "num", "data-label": "m²" }, r.m2 ? dec(r.m2) : "—"),
     el("td", { class: "num", "data-label": "Rooms" }, r.rooms ?? "—"),
-    el("td", { "data-label": "Site" }, r.site ? r.site.name : ""),
+    el("td", { "data-label": "Site" }, r.site_name || ""),
     el("td", { "data-label": "First seen" }, ago(r.first_seen)),
     el("td", { "data-label": "Matches" }, r.is_match ? "yes" : el("span", { class: "muted" }, "no"))));
   const table = el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "all-table" },
     el("thead", {}, el("tr", {}, ["Neighborhood", "Property", "Address", "Price (USD)", "Cost/m²", "m²", "Rooms", "Site",
       "First seen", "Matches"].map((h, i) => el("th", { class: [3, 4, 5, 6].includes(i) ? "num" : "" }, h)))),
     el("tbody", {}, body)));
-  const more = visible.length > shown.length
-    ? el("button", { class: "btn", type: "button", onclick: () => {
-      const p = new URLSearchParams(params); p.set("limit", String(limit + ALL_PAGE)); setParams(p); } },
-    `Show more (${visible.length - shown.length} left)`) : null;
+
+  const first = (page - 1) * size + 1;
+  const range = el("p", { class: "muted kind", id: "all-range" }, rows.length
+    ? `Showing ${first}–${first + rows.length - 1} of ${total}.` : "");
+  const pageButton = (label, n, extra = {}) => el("button", { type: "button", class: "btn btn-small page-btn", ...extra,
+    onclick: () => goto(n) }, label);
+  const pager = rows.length ? el("nav", { class: "pager", "aria-label": "Pagination", id: "all-pager" },
+    pageButton("‹ Previous", page - 1, { disabled: page <= 1 }),
+    pageWindow(page, pages).map((n) => n === "…" ? el("span", { class: "pager-gap", "aria-hidden": "true" }, "…")
+      : pageButton(String(n), n, n === page ? { "aria-current": "page", class: "btn btn-small page-btn on" } : {})),
+    pageButton("Next ›", page + 1, { disabled: page >= pages }),
+    el("span", { class: "muted kind pager-count" }, `Page ${page} of ${pages}`)) : null;
 
   mount(main, el("h1", {}, "All listings"),
-    el("p", { class: "sub" }, `${rows.length} active listing(s), whether or not they match a search. A listing with no neighborhood can never match a neighborhood filter: pick "(no neighborhood)" to review those.`),
-    fresh, rows.length ? filters : null,
-    visible.length ? el("p", { class: "muted kind" }, `Showing ${shown.length} of ${visible.length}.`) : null,
-    visible.length ? table : el("p", { class: "empty" }, rows.length ? "No listings with these filters." : "No active listings yet."),
-    more);
+    el("p", { class: "sub" }, `${everything} active listing(s), whether or not they match a search. A listing with no neighborhood can never match a neighborhood filter: pick "(no neighborhood)" to review those.`),
+    fresh, everything ? filters : null,
+    range,
+    rows.length ? table : el("p", { class: "empty" }, page > 1 ? "There is nothing on this page." : everything
+      ? "No listings with these filters." : "No active listings yet."),
+    page > 1 && !rows.length ? el("p", {}, el("button", { class: "btn", type: "button", onclick: () => goto(1) }, "Back to page 1")) : null,
+    pager);
 }
 
 // ---- listing ----------------------------------------------------------------------

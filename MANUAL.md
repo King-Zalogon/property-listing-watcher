@@ -101,7 +101,9 @@ bring the best relative deals to the top.
 price, cost/m², site and a *Matches* column. Filter by neighborhood, site or *Matches a search*.
 Some sites publish no neighborhood (Antar, Bercovich, Daniel Cohen): those can never match a
 neighborhood filter, so choose **(no neighborhood)** in the Neighborhood filter to review them
-by hand.
+by hand. The table shows 50 rows at a time (choose 25, 50 or 100 in *Per page*; it is remembered) with
+the page numbers and "Page x of N" underneath. On the web the database sends only the page you look
+at, so it opens fast even with thousands of listings.
 
 **Trying the integration version:** `run_integration.cmd` (kept out of git, so it survives branch switches;
 if it is missing, ask for it again) unpacks `origin/integration` into `.integration/app` and runs it on

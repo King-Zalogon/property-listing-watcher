@@ -97,13 +97,54 @@ def test_unknown_params_fall_back_to_defaults(admin_client, world):
     assert resp.status_code == 200 and len(resp.context["rows"]) == 4
 
 
-def test_pagination(admin_client, world, monkeypatch):
-    monkeypatch.setattr(all_listings, "PAGE_SIZE", 3)
-    first = admin_client.get("/all/")
-    assert len(first.context["rows"]) == 3 and first.context["next_url"] and not first.context["prev_url"]
+def _many(site, count):
+    for i in range(count):
+        _listing(site, f"bulk{i}", "Palermo", street=f"Bulk{i:03d}")
+
+
+def test_fifty_rows_per_page_by_default_with_the_page_count(admin_client, world):
+    _many(world["match"].site, 56)                       # 60 active in all (4 from the fixture + 56)
+    resp = admin_client.get("/all/")
+    assert resp.context["size"] == 50 and len(resp.context["rows"]) == 50
+    assert resp.context["pages"] == 2 and b"Page 1 of 2" in resp.content
     second = admin_client.get("/all/", {"page": "2"})
-    assert len(second.context["rows"]) == 1 and second.context["prev_url"] and not second.context["next_url"]
-    assert admin_client.get("/all/", {"page": "99"}).context["first"] == 4  # clamped to the last page
+    assert len(second.context["rows"]) == 10 and b"Page 2 of 2" in second.content
+    assert not second.context["next_url"] and second.context["prev_url"]
+
+
+@pytest.mark.parametrize("size, pages, first_page_rows", [(25, 3, 25), (50, 2, 50), (100, 1, 60)])
+def test_the_page_size_can_be_25_50_or_100(admin_client, world, size, pages, first_page_rows):
+    _many(world["match"].site, 56)
+    resp = admin_client.get("/all/", {"size": size})
+    assert resp.context["size"] == size and resp.context["pages"] == pages
+    assert len(resp.context["rows"]) == first_page_rows
+    assert f"Page 1 of {pages}".encode() in resp.content
+
+
+def test_the_chosen_page_size_is_remembered_and_odd_sizes_are_ignored(admin_client, world):
+    _many(world["match"].site, 56)
+    admin_client.get("/all/", {"size": "25"})
+    assert admin_client.get("/all/").context["size"] == 25                 # remembered for the session
+    assert admin_client.get("/all/", {"size": "7"}).context["size"] == 25  # not an offered size: ignored
+    assert admin_client.get("/all/", {"size": "abc"}).context["size"] == 25
+
+
+def test_the_page_links_keep_the_filters_and_the_size_and_a_past_the_end_page_is_clamped(admin_client, world):
+    _many(world["match"].site, 56)
+    resp = admin_client.get("/all/", {"size": "25", "hood": "Palermo", "sort": "price"})
+    assert resp.context["pages"] == 3
+    html = resp.content.decode()
+    assert "hood=Palermo" in html and "size=25" in html and "sort=price" in html and "page=2" in html
+    last = admin_client.get("/all/", {"size": "25", "hood": "Palermo", "page": "99"})
+    assert last.context["page"] == 3 and len(last.context["rows"]) == 56 - 50
+
+
+def test_page_window_matches_the_web_pager():
+    assert all_listings.page_window(1, 1) == [1]
+    assert all_listings.page_window(1, 5) == [1, 2, 3, None, 5]
+    assert all_listings.page_window(6, 120) == [1, None, 4, 5, 6, 7, 8, None, 120]
+    assert all_listings.page_window(120, 120) == [1, None, 118, 119, 120]
+    assert all_listings.page_count(0, 50) == 1 and all_listings.page_count(51, 50) == 2
 
 
 def test_empty_database(admin_client, db):
