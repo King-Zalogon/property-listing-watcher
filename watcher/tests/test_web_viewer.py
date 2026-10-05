@@ -364,6 +364,53 @@ def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, c
         cloud.psql("delete from listings where publication_id like 'bulk%'")
 
 
+def test_since_your_last_visit_is_per_person_and_a_price_drop_brings_a_dismissed_listing_back(page, cloud, open_as):
+    owner = cloudstack.user_id_for(cloudstack.DEMO_VIEWER[0])
+    ana = cloudstack.user_id_for(cloudstack.DEMO_MEMBER[0])
+    ids = "(9001, 9002, 9003)"
+    cloud.psql(
+        "insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, usd_price, "
+        "m2, status, first_seen) select v.id, (select min(id) from sites), 'visit' || v.id, 'Villa Urquiza', "
+        "'Departamento', v.address, 70000, 50, 'active', v.seen from (values "
+        "(9001, 'Visit New 1', now() - interval '10 minutes'), (9002, 'Visit Dropped 2', now() - interval '10 days'), "
+        "(9003, 'Visit Quiet 3', now() - interval '10 days')) as v(id, address, seen);"
+        f"insert into user_matches (user_id, listing_id, searches) values ('{owner}', 9001, '{{vu}}'), "
+        f"('{owner}', 9002, '{{vu}}'), ('{owner}', 9003, '{{vu}}');"
+        "insert into price_points (listing_id, at, price, currency) values (9002, now() - interval '5 days', 100000, 'USD'), "
+        "(9002, now() - interval '5 minutes', 90000, 'USD');"
+        f"insert into triage (listing_id, user_id, dismissed_at) values (9002, '{owner}', now() - interval '2 hours'), "
+        f"(9003, '{owner}', now() - interval '2 hours');"
+        f"delete from user_state where user_id in ('{owner}', '{ana}');")
+    try:
+        _sign_in(page)
+        page.wait_for_selector("article.match")
+        assert page.locator("#since-strip").count() == 0                       # the very first visit: nothing to compare with
+        assert cloud.psql(f"select count(*) from user_state where user_id = '{owner}' and previous_visit_at is null") == "1"
+
+        # "31 minutes ago" was the last visit: this load is a new visit and that moment is the baseline.
+        cloud.psql(f"update user_state set last_visit_at = now() - interval '31 minutes' where user_id = '{owner}'")
+        page.reload()
+        page.wait_for_selector("#since-strip")
+        strip = page.locator("#since-strip")
+        expect(strip).to_contain_text("1 new")
+        expect(strip).to_contain_text("1 price drop")
+        page.get_by_role("link", name="show only these").click()
+        expect(page.locator("article.match")).to_have_count(2)
+        text = page.locator("main").inner_text()
+        assert "Visit New 1" in text and "Visit Dropped 2" in text and "Visit Quiet 3" not in text
+        assert "BACK: PRICE DROPPED" in text        # dismissed before its price fell: it is back among the open ones
+
+        page.reload()                                # within 30 minutes it is the same visit: same baseline
+        page.wait_for_selector("#since-strip")
+        expect(page.locator("#since-strip")).to_contain_text("1 new")
+
+        other = open_as(*cloudstack.DEMO_MEMBER)     # nothing of this is Ana's
+        other.wait_for_selector("article.match")
+        assert other.locator("#since-strip").count() == 0 and "Visit" not in other.locator("main").inner_text()
+    finally:
+        cloud.psql(f"delete from listings where id in {ids}; delete from user_state where user_id in ('{owner}', '{ana}');")
+
+
 def test_sign_out(page):
     _sign_in(page)
     page.wait_for_selector("article.match")

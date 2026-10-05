@@ -72,6 +72,11 @@
 - **Sites & runs page** (Issue #184): everyone sees the list of sites (name and address link to the agency) and when
   the laptop last synced; the Run now card, the paused-site banners and the run history are shown to admins only
   (and are not even requested for members). This is hiding in the page, not a database restriction.
+- **Since your last visit** (Issue #159): per person, in `user_state` (`last_visit_at`, and `previous_visit_at` = the
+  baseline: when the previous visit began; a load within 30 minutes of the last is the same visit). The Matches page
+  counts the open matches that are new or whose price dropped after the baseline (`my_price_drops()`, from the price
+  change points) and offers "show only these". A dismissed listing comes back among the open ones when its price
+  drops after the dismissal.
 - **Search cap** (Issue #158): at most 10 live searches per person, enforced by a trigger (the laptop's
   service_role is exempt). Other people's searches live only in the cloud; the sync reads them with
   `other_users_searches` (tolerant parser, skip-with-warning on bad rows, soft-deleted rows purged) for

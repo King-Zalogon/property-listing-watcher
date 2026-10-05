@@ -169,6 +169,36 @@ function vsArea(listing) {
     `${pct0(value)} vs area`);
 }
 
+// ---- since your last visit (Issue #159) -------------------------------------------------
+
+const VISIT_GAP_MS = 30 * 60 * 1000;   // a load this soon after the last one is the same visit
+const VISIT_WRITE_EVERY_MS = 60 * 1000;
+
+// Records this visit and returns the baseline to compare against (the visit before this one), or null on
+// the first visit ever. Stored per person in user_state, so it follows them across browsers.
+async function trackVisit() {
+  const state = await api.userState().catch(() => null);
+  const now = Date.now();
+  const last = state && state.last_visit_at ? new Date(state.last_visit_at).getTime() : null;
+  let baseline = state && state.previous_visit_at ? new Date(state.previous_visit_at).getTime() : null;
+  if (last === null || now - last > VISIT_GAP_MS) {          // a new visit: the previous one becomes the baseline
+    baseline = last;
+    await api.saveVisit({ previous_visit_at: last === null ? null : new Date(last).toISOString(),
+      last_visit_at: new Date(now).toISOString() }).catch(() => {});
+  } else if (now - last > VISIT_WRITE_EVERY_MS) {            // same visit: just keep "last" fresh
+    await api.saveVisit({ last_visit_at: new Date(now).toISOString() }).catch(() => {});
+  }
+  return baseline === null ? null : new Date(baseline);
+}
+
+// A dismissed listing comes back once its price drops again after the dismissal (as in the local app).
+function isDismissed(listing, drops) {
+  const t = triageOf(listing);
+  if (!t.dismissed_at) return false;
+  const dropped = drops.get(listing.id);
+  return !(dropped && new Date(dropped) > new Date(t.dismissed_at));
+}
+
 function badges(listing) {
   const out = [];
   if (listing.is_new) out.push(el("span", { class: "badge badge-new" }, "NEW"));
@@ -178,7 +208,9 @@ function badges(listing) {
     out.push(el("span", { class: `badge ${down ? "badge-down" : "badge-up"}` },
       `${down ? "down" : "up"} ${pct(listing.price_change_pct, 0)}`));
   }
-  if (triageOf(listing).dismissed_at) out.push(el("span", { class: "badge badge-muted" }, "DISMISSED"));
+  const dismissed = listing.eff_dismissed !== undefined ? listing.eff_dismissed : Boolean(triageOf(listing).dismissed_at);
+  if (dismissed) out.push(el("span", { class: "badge badge-muted" }, "DISMISSED"));
+  else if (listing.restored_by_drop) out.push(el("span", { class: "badge badge-down" }, "BACK: PRICE DROPPED"));
   return out;
 }
 
@@ -224,7 +256,11 @@ function saveHideSeen(on) {
 }
 
 async function renderMatches(params) {
-  const [rows, fresh] = await Promise.all([api.matches(), freshnessLine()]);
+  const [rows, fresh, drops, baseline] = await Promise.all([api.matches(), freshnessLine(), api.priceDrops(), trackVisit()]);
+  for (const r of rows) {
+    r.eff_dismissed = isDismissed(r, drops);
+    r.restored_by_drop = Boolean(triageOf(r).dismissed_at) && !r.eff_dismissed;
+  }
   const show = params.get("show") || "open";
   const sort = SORTS[params.get("sort")] ? params.get("sort") : "cost_m2";
   // "Hide seen" is remembered per browser (Issue #46): an explicit 0/1 in the hash wins,
@@ -234,8 +270,14 @@ async function renderMatches(params) {
   const searches = [...new Set(rows.flatMap((r) => r.searches || []))].sort();
 
   const scoped = rows.filter((r) => !search || (r.searches || []).includes(search));
-  const dismissed = scoped.filter((r) => triageOf(r).dismissed_at);
-  let visible = show === "dismissed" ? dismissed : scoped.filter((r) => !triageOf(r).dismissed_at);
+  const dismissed = scoped.filter((r) => r.eff_dismissed);
+  let visible = show === "dismissed" ? dismissed : scoped.filter((r) => !r.eff_dismissed);
+  // New / price-dropped since the previous visit (open listings only), for the strip and "show only these".
+  const sinceNew = baseline ? scoped.filter((r) => !r.eff_dismissed && new Date(r.first_seen) > baseline) : [];
+  const sinceDrops = baseline ? scoped.filter((r) => !r.eff_dismissed && !sinceNew.includes(r)
+    && drops.get(r.id) && new Date(drops.get(r.id)) > baseline) : [];
+  const changedOnly = params.get("changed") === "1";
+  if (changedOnly) visible = visible.filter((r) => sinceNew.includes(r) || sinceDrops.includes(r));
   const seenCount = visible.filter((r) => triageOf(r).seen).length;  // what the toggle would hide
   if (hideSeen) visible = visible.filter((r) => !triageOf(r).seen);
   const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : SORTS[sort][2];
@@ -279,6 +321,16 @@ async function renderMatches(params) {
     el("label", { class: "inline-field" }, "Sort", sortSelect), dirButton,
     el("div", { class: "segmented", role: "group", "aria-label": "Seen listings" }, hideSeenBtn));
 
+  const strip = baseline && (sinceNew.length || sinceDrops.length)
+    ? el("div", { class: "since-strip", id: "since-strip", role: "status" },
+      el("span", {}, "Since your last visit ", el("span", { class: "muted", title: fmtDate(baseline, true) }, `(${ago(baseline)})`), ": "),
+      sinceNew.length ? el("strong", {}, `${sinceNew.length} new`) : null,
+      sinceNew.length && sinceDrops.length ? " · " : null,
+      sinceDrops.length ? el("strong", {}, `${sinceDrops.length} price drop${sinceDrops.length === 1 ? "" : "s"}`) : null,
+      changedOnly ? el("a", { href: "#/", onclick: (e) => { e.preventDefault(); update("changed", null); } }, "show all matches")
+        : el("a", { href: "#/", onclick: (e) => { e.preventDefault(); update("changed", "1"); } }, "show only these"))
+    : (baseline ? el("p", { class: "muted kind", id: "since-strip" }, `Nothing new since your last visit (${ago(baseline)}).`) : null);
+
   const list = visible.length
     ? el("div", { class: "matches" }, visible.map((m) => matchCard(m, searches.length > 1, onSeenChange)))
     : el("p", { class: "empty" }, rows.length
@@ -288,7 +340,7 @@ async function renderMatches(params) {
   mount(main, 
     el("h1", {}, "Matches"),
     el("p", { class: "sub" }, `${rows.length} listing(s) match your searches${dismissed.length ? `, ${dismissed.length} dismissed` : ""}.`),
-    fresh, rows.length ? filters : null, list);
+    fresh, strip, rows.length ? filters : null, list);
 }
 
 function matchCard(m, showSearches, onSeenChange = () => {}) {
@@ -310,7 +362,7 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
       seen.disabled = false;
     }
   });
-  const dismissed = Boolean(t.dismissed_at);
+  const dismissed = m.eff_dismissed !== undefined ? m.eff_dismissed : Boolean(t.dismissed_at);
   const dismissBtn = el("button", { class: "btn btn-small", type: "button",
     title: dismissed ? "Back to open matches" : "Not interested: hide from open matches (comes back if the price drops)" },
     dismissed ? "↺ Restore" : "✕ Dismiss");
