@@ -11,7 +11,8 @@ from ..normalize import compute_cost_per_m2
 from .matching import _candidates, all_matches
 
 NO_NEIGHBORHOOD = "__none__"  # the filter value for "listings with no neighborhood"
-PAGE_SIZE = 200
+PAGE_SIZES = (25, 50, 100)   # rows per page the person can choose (Issue #182)
+DEFAULT_PAGE_SIZE = 50
 
 # key -> (label, value fn (None = missing, sorted last in both directions), default direction)
 SORTS = {
@@ -83,6 +84,24 @@ def filter_rows(rows, neighborhood="", site=None, matching=""):
         if matching == "no" and r.is_match:
             continue
         out.append(r)
+    return out
+
+
+def page_count(total, size):
+    """Pages for ``total`` rows at ``size`` per page (at least 1)."""
+    return max(1, -(-max(0, total) // size))
+
+
+def page_window(current, total, around=2):
+    """The page numbers to link under the table, with None for a gap: page_window(6, 120) ->
+    [1, None, 4, 5, 6, 7, 8, None, 120]. Same rule as web/pager.js."""
+    out, last = [], 0
+    for n in range(1, total + 1):
+        if n in (1, total) or abs(n - current) <= around:
+            if n - last > 1:
+                out.append(None)
+            out.append(n)
+            last = n
     return out
 
 

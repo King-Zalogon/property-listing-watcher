@@ -165,11 +165,24 @@ def all_listings_view(request):
         page = max(1, int(request.GET.get("page", "1")))
     except ValueError:
         page = 1
-    size = all_listings.PAGE_SIZE
-    page = min(page, max(1, -(-len(filtered) // size)))
+    # Rows per page: the request's choice, else the last one this session picked, else 50.
+    try:
+        asked = int(request.GET.get("size", ""))
+    except ValueError:
+        asked = None
+    if asked in all_listings.PAGE_SIZES:
+        request.session["all_listings_size"] = asked
+    size = request.session.get("all_listings_size", all_listings.DEFAULT_PAGE_SIZE)
+    if size not in all_listings.PAGE_SIZES:
+        size = all_listings.DEFAULT_PAGE_SIZE
+    pages = all_listings.page_count(len(filtered), size)
+    page = min(page, pages)
     keep = {k: v for k, v in (("hood", neighborhood), ("site", site), ("match", matching),
-                              ("sort", sort), ("dir", direction)) if v not in ("", None)}
+                              ("sort", sort), ("dir", direction), ("size", size)) if v not in ("", None)}
     return render(request, "watcher/all_listings.html", {
+        "size": size, "sizes": all_listings.PAGE_SIZES, "page": page, "pages": pages,
+        "page_links": [(n, "?" + urlencode({**keep, "page": n}) if n else None)
+                       for n in all_listings.page_window(page, pages)],
         "active": "all", "rows": filtered[(page - 1) * size:page * size], "total": len(rows),
         "count": len(filtered), "first": (page - 1) * size + 1, "last": min(page * size, len(filtered)),
         "hoods": hoods, "no_hood_count": missing, "no_hood": all_listings.NO_NEIGHBORHOOD,

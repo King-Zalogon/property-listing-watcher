@@ -36,6 +36,9 @@
       <select name="dir"><option value="asc"{% if dir == "asc" %} selected{% endif %}>Ascending</option>
         <option value="desc"{% if dir == "desc" %} selected{% endif %}>Descending</option></select>
     </label>
+    <label class="inline-field">Per page
+      <select name="size">{% for n in sizes %}<option value="{{ n }}"{% if size == n %} selected{% endif %}>{{ n }}</option>{% endfor %}</select>
+    </label>
     <button class="btn" type="submit">Apply</button>
   </form>
 
@@ -65,11 +68,16 @@
       </tbody>
     </table>
     </div>
-    {% if prev_url or next_url %}
-      <p class="pager">{% if prev_url %}<a href="{{ prev_url }}">← Previous</a>{% endif %}
-        {% if prev_url and next_url %} · {% endif %}
-        {% if next_url %}<a href="{{ next_url }}">Next →</a>{% endif %}</p>
-    {% endif %}
+    <nav class="pager" aria-label="Pagination" id="all-pager">
+      {% if prev_url %}<a class="btn btn-small" href="{{ prev_url }}">‹ Previous</a>{% endif %}
+      {% for n, url in page_links %}
+        {% if n is None %}<span class="pager-gap" aria-hidden="true">…</span>
+        {% elif n == page %}<span class="btn btn-small page-btn on" aria-current="page">{{ n }}</span>
+        {% else %}<a class="btn btn-small page-btn" href="{{ url }}">{{ n }}</a>{% endif %}
+      {% endfor %}
+      {% if next_url %}<a class="btn btn-small" href="{{ next_url }}">Next ›</a>{% endif %}
+      <span class="muted kind pager-count">Page {{ page }} of {{ pages }}</span>
+    </nav>
   {% else %}
     <p class="empty">{% if total %}No listings with these filters.{% else %}No active listings yet.{% endif %}</p>
   {% endif %}

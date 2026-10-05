@@ -1322,3 +1322,107 @@ def test_portal_roles_make_admins_in_the_shared_project(shared_stack):
     assert _is_admin(sb, PORTAL_DIRECT) is True            # a portal admin
     assert _is_admin(sb, PORTAL_GROUP) is False            # has access, but only as a member
     assert _is_admin(sb, PORTAL_STRANGER) is False         # no access to this app at all
+
+
+# -- All listings, one page at a time (Issue #182) ---------------------------------------------------------
+
+def _seed_listings(sb):
+    sb.psql("insert into sites (id, name) values (1, 'Hakim'), (2, 'Mandia');")
+    sb.psql("insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, "
+            "usd_price, cost_per_m2, m2, rooms, status, first_seen) "
+            "select g, 1 + g % 2, 'p' || g, case g % 3 when 0 then 'Palermo' when 1 then 'Belgrano' else '' end, "
+            "'Departamento', 'Calle ' || g, case when g % 10 = 0 then null else g * 1000 end, "
+            "case when g % 10 = 0 then null else g * 20 end, 50, 2, case when g > 125 then 'delisted' else 'active' end, "
+            "now() - (g || ' hours')::interval from generate_series(1, 130) g;")
+    _viewers(sb)
+
+
+def _rows(client, **kw):
+    resp = client.post("/rpc/all_listings_page", json=kw)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def test_a_page_has_only_the_asked_rows_and_every_row_carries_the_total(sb):
+    _seed_listings(sb)
+    with _as(sb, VIEWER) as v:
+        page = _rows(v, p_limit=50, p_offset=0)
+        assert len(page) == 50 and {r["total"] for r in page} == {125}      # delisted listings are not counted
+        assert [r["id"] for r in _rows(v, p_limit=50, p_offset=100)] == [r["id"] for r in _rows(v, p_limit=50, p_offset=100)]
+        assert len(_rows(v, p_limit=50, p_offset=100)) == 25                  # the last page
+        assert _rows(v, p_limit=50, p_offset=500) == []                       # past the end
+        assert len(_rows(v, p_limit=100000)) == 100                           # the page size is capped
+        assert len(_rows(v, p_limit=0)) == 1 and len(_rows(v, p_limit=-5)) == 1
+        assert len(_rows(v)) == 50                                            # defaults: 50 per page
+
+
+def test_pages_do_not_overlap_and_cover_everything_once(sb):
+    _seed_listings(sb)
+    with _as(sb, VIEWER) as v:
+        ids = [r["id"] for off in (0, 25, 50, 75, 100) for r in _rows(v, p_limit=25, p_offset=off)]
+    assert len(ids) == 125 and len(set(ids)) == 125
+
+
+def test_sorting_puts_missing_values_last_whatever_the_direction(sb):
+    _seed_listings(sb)
+    with _as(sb, VIEWER) as v:
+        asc = _rows(v, p_sort="price", p_dir="asc", p_limit=100)
+        desc = _rows(v, p_sort="price", p_dir="desc", p_limit=100)
+        prices_asc = [r["usd_price"] for r in asc]
+        assert prices_asc[:3] == [1000, 2000, 3000] and prices_asc[-1] is None
+        assert desc[0]["usd_price"] == 125000 and desc[-1]["usd_price"] is None
+        newest = _rows(v, p_limit=3)
+        assert [r["id"] for r in newest] == [1, 2, 3]                         # first seen: 1 hour ago is the newest
+        assert [r["id"] for r in _rows(v, p_sort="newest", p_dir="asc", p_limit=2)] == [125, 124]
+        assert [r["address_block"] for r in _rows(v, p_sort="address", p_dir="asc", p_limit=2)] == ["Calle 1", "Calle 10"]
+
+
+def test_an_unknown_sort_or_a_hostile_one_falls_back_and_changes_nothing(sb):
+    _seed_listings(sb)
+    with _as(sb, VIEWER) as v:
+        plain = [r["id"] for r in _rows(v, p_limit=5)]
+        for hostile in ("nope", "usd_price; drop table public.listings; --", "1; select pg_sleep(5)", ""):
+            assert [r["id"] for r in _rows(v, p_sort=hostile, p_limit=5, p_dir="sideways; drop table x")] == plain
+    assert sb.psql("select count(*) from listings") == "130"
+
+
+def test_filters_by_neighborhood_none_site_and_match(sb):
+    _seed_listings(sb)
+    ana, owner = cloudstack.user_id_for(ANA), cloudstack.user_id_for(VIEWER)
+    sb.psql(f"insert into user_matches (user_id, listing_id, searches) values "
+            f"('{owner}', 3, '{{vu}}'), ('{owner}', 4, '{{vu}}'), ('{ana}', 5, '{{a}}');")
+    none = int(sb.psql("select count(*) from listings where status = 'active' and neighborhood = ''"))
+    with _as(sb, VIEWER) as v, _as(sb, ANA) as a:
+        assert {r["neighborhood"] for r in _rows(v, p_hood="Palermo", p_limit=100)} == {"Palermo"}
+        assert _rows(v, p_hood="Palermo")[0]["total"] == 41
+        flat = _rows(v, p_no_hood=True, p_limit=100)
+        assert len(flat) == none and {r["neighborhood"] for r in flat} == {""}
+        assert {r["site_name"] for r in _rows(v, p_site=2, p_limit=100)} == {"Mandia"}
+        assert sorted(r["id"] for r in _rows(v, p_match="yes")) == [3, 4]      # MY matches, not Ana's
+        assert [r["id"] for r in _rows(a, p_match="yes")] == [5]
+        assert len(_rows(v, p_match="no", p_limit=100)) == 100 and _rows(v, p_match="no")[0]["total"] == 123
+        flags = {r["id"]: r["is_match"] for r in _rows(v, p_limit=100)}
+        assert flags[3] is True and flags[4] is True and flags[5] is False
+        both = _rows(v, p_hood="Palermo", p_site=1, p_match="no", p_limit=100)  # filters combine
+        assert all(r["neighborhood"] == "Palermo" and r["site_id"] == 1 and r["is_match"] is False for r in both)
+
+
+def test_the_facets_count_neighborhoods_and_sites_for_the_filter_lists(sb):
+    _seed_listings(sb)
+    with _as(sb, VIEWER) as v:
+        resp = v.post("/rpc/listing_facets", json={})
+        assert resp.status_code == 200, resp.text
+        facets = resp.json()
+    assert sum(f["n"] for f in facets) == 125
+    assert {f["site_name"] for f in facets} == {"Hakim", "Mandia"}
+    assert sum(f["n"] for f in facets if f["neighborhood"] == "") == int(
+        sb.psql("select count(*) from listings where status = 'active' and neighborhood = ''"))
+
+
+def test_a_stranger_and_an_anonymous_caller_get_no_listings(sb):
+    _seed_listings(sb)
+    with _as(sb, STRANGER) as s:
+        assert _rows(s) == []
+        assert s.post("/rpc/listing_facets", json={}).json() == []
+    anon = httpx.post(f"{sb.url}/rest/v1/rpc/all_listings_page", json={}, headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403)

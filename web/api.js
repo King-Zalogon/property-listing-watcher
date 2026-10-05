@@ -132,7 +132,7 @@ export async function rest(path, { method = "GET", body, prefer } = {}) {
 
 const LISTING_COLS = "*,site:sites(name,base_url),triage(seen,dismissed_at,note,updated_at)";
 const SITE_REQUEST_PAGE_SIZE = 1000;
-const LISTING_PAGE_SIZE = 1000;
+const NO_HOOD_FILTER = "__none__";
 
 // Triage is per person (Issue #156): each listing carries at most one row for the signed-in user, but
 // PostgREST embeds a to-many relation as an array. Keep the object shape the views use.
@@ -161,20 +161,21 @@ export const api = {
     const listings = ownTriage(rows.map((r) => r.listing));
     return rows.map((r, i) => ({ ...listings[i], searches: r.searches || [], is_match: true }));
   },
-  // Every active/reserved listing (Issue #137), paged because PostgREST caps a response.
-  allListings: async () => {
-    const out = [];
-    for (let offset = 0; ; offset += LISTING_PAGE_SIZE) {
-      const rows = await rest(`/listings?select=*,site:sites(name,base_url)&status=in.(active,reserved)`
-        + `&order=id.asc&offset=${offset}&limit=${LISTING_PAGE_SIZE}`);
-      if (!Array.isArray(rows)) throw new ApiError("Could not read the listings", 500);
-      out.push(...rows);
-      if (rows.length < LISTING_PAGE_SIZE) break;
-    }
-    const mine = new Set((await restAll("/user_matches?select=listing_id&order=listing_id.asc"))
-      .map((r) => r.listing_id));
-    for (const row of out) row.is_match = mine.has(row.id);   // "matches MY searches", not the owner's
-    return out;
+  // One page of the All listings table (Issue #182): the database filters, sorts and counts; every row
+  // carries `total`, the number of rows matching the filters. `is_match` is "matches MY searches".
+  allListingsPage: async ({ hood, site, match, sort, dir, limit, offset }) => {
+    const rows = await rest("/rpc/all_listings_page", { method: "POST", body: {
+      p_hood: hood && hood !== NO_HOOD_FILTER ? hood : null, p_no_hood: hood === NO_HOOD_FILTER,
+      p_site: site ? Number(site) : null, p_match: match || "", p_sort: sort, p_dir: dir,
+      p_limit: limit, p_offset: offset } });
+    if (!Array.isArray(rows)) throw new ApiError("Could not read the listings", 500);
+    return rows;
+  },
+  // Neighborhood x site counts for the filter lists (one small request).
+  listingFacets: async () => {
+    const rows = await rest("/rpc/listing_facets", { method: "POST", body: {} });
+    if (!Array.isArray(rows)) throw new ApiError("Could not read the filters", 500);
+    return rows;
   },
   listing: async (id) => {
     const rows = ownTriage(await rest(`/listings?select=${LISTING_COLS}&id=eq.${encodeURIComponent(id)}`));
