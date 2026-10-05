@@ -817,6 +817,12 @@ def test_web_delete_removes_the_local_search_and_a_local_delete_removes_the_clou
 
 # -- "Run now" requests (Issue #125) -----------------------------------------------------------------
 
+def _age_runs(sb, minutes=60):
+    """Make every run request look `minutes` old, so the 5-minute gap (Issue #165) does not apply."""
+    sb.psql(f"update run_requests set requested_at = requested_at - interval '{minutes} minutes', "
+            f"finished_at = finished_at - interval '{minutes} minutes';")
+
+
 def test_viewer_requests_one_run_at_a_time_and_a_stranger_cannot(sb, cloud):
     push(cloud)
     with _as(sb, VIEWER) as v:
@@ -848,6 +854,7 @@ def test_viewer_cancels_a_pending_request_but_not_a_running_one(sb, cloud):
                      headers={"Prefer": "return=representation"}).json()[0]["id"]
         v.delete("/run_requests", params={"id": f"eq.{rid}"})
         assert sb.psql("select count(*) from run_requests") == "0"
+        _age_runs(sb)
         rid = v.post("/run_requests", json={"status": "pending"},
                      headers={"Prefer": "return=representation"}).json()[0]["id"]
     sb.psql(f"update run_requests set status = 'running' where id = {rid}")
@@ -870,6 +877,7 @@ def test_the_laptop_picks_up_a_web_request_and_reports_back(sb, cloud):
     assert seen == ["running"]
     assert sb.psql("select status, result from run_requests") == "done|Hakim: 40 listings checked, 2 new, 1 price changes"
     assert sb.psql("select count(*) from sync_meta where key = 'last_poll_at'") == "1"
+    _age_runs(sb)                                             # 5 minutes after it finished
     with _as(sb, VIEWER) as v:                                # the button is available again
         assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
 
@@ -879,6 +887,7 @@ def test_a_request_left_running_by_a_dead_laptop_is_closed_and_a_new_one_can_be_
     sb.psql("insert into run_requests (status, started_at) values ('running', now() - interval '5 hours')")
     run_requests.process(cloud, runner=lambda: "unused")
     assert sb.psql("select status, result from run_requests") == "error|The laptop stopped before this run finished."
+    _age_runs(sb)
     with _as(sb, VIEWER) as v:
         assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
 
@@ -1430,3 +1439,46 @@ def test_a_stranger_and_an_anonymous_caller_get_no_listings(sb):
         assert s.post("/rpc/listing_facets", json={}).json() == []
     anon = httpx.post(f"{sb.url}/rest/v1/rpc/all_listings_page", json={}, headers={"apikey": sb.anon_key})
     assert anon.status_code in (401, 403)
+
+
+# -- Run now in a shared project (Issue #165) ----------------------------------------------------------------
+
+def test_only_an_admin_can_ask_for_a_run_and_the_request_records_who(sb):
+    _viewers(sb)
+    with _as(sb, ANA) as a:                                           # a member: refused by the database
+        assert a.post("/run_requests", json={"status": "pending"}).status_code in (401, 403)
+    assert sb.psql("select count(*) from run_requests") == "0"
+    with _as(sb, VIEWER) as v:
+        made = v.post("/run_requests", json={"status": "pending"}, headers={"Prefer": "return=representation"})
+        assert made.status_code == 201
+        assert made.json()[0]["requested_by"] == cloudstack.user_id_for(VIEWER)
+
+
+def test_runs_cannot_follow_each_other_within_five_minutes(sb, cloud):
+    _viewers(sb)
+    with _as(sb, VIEWER) as v:
+        rid = v.post("/run_requests", json={"status": "pending"}, headers={"Prefer": "return=representation"}).json()[0]["id"]
+        v.delete("/run_requests", params={"id": f"eq.{rid}"})             # cancelled at once ...
+        soon = v.post("/run_requests", json={"status": "pending"})
+        assert soon.status_code in (400, 409) and "less than 5 minutes" in soon.text   # ... still too soon
+        _age_runs(sb, 6)
+        assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
+    sb.psql("update run_requests set status = 'done', finished_at = now()")           # the laptop just finished
+    with _as(sb, VIEWER) as v:
+        assert v.post("/run_requests", json={"status": "pending"}).status_code in (400, 409)
+    _age_runs(sb, 6)
+    with _as(sb, VIEWER) as v:
+        assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
+
+
+def test_the_laptop_is_exempt_from_the_gap_and_a_member_cannot_cancel(sb, cloud):
+    _viewers(sb)
+    with _as(sb, VIEWER) as v:
+        rid = v.post("/run_requests", json={"status": "pending"}, headers={"Prefer": "return=representation"}).json()[0]["id"]
+    with _as(sb, ANA) as a:
+        a.delete("/run_requests", params={"id": f"eq.{rid}"})
+    assert sb.psql("select count(*) from run_requests") == "1"           # a member cannot cancel it
+    sb.psql(f"update run_requests set status = 'done', finished_at = now() where id = {rid}")
+    cloud.insert("run_requests", [{"status": "pending"}])                 # service_role: no gap
+    assert sb.psql("select count(*) from run_requests") == "2"
+

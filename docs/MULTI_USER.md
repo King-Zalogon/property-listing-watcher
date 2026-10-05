@@ -89,7 +89,7 @@ the migration must be safe when that user does not exist yet). Per-user rows ref
 - [x] Per-user ownership with `on delete cascade` (#156)
 - [ ] SSO with PKCE and `state` (#155)
 - [x] SSRF protection on submitted URLs (#161)
-- [x] Quotas in the database: searches (#158), submissions (#161); [ ] Run now (#165)
+- [x] Quotas in the database: searches (#158), submissions (#161); [x] Run now (#165)
 - [x] Admin-only actions in RLS (#162)
 - [x] Notes rendered as text, length-capped (2 000), UI asks not to enter personal data
 - [x] `SECRET_KEY` from the environment (`PW_SECRET_KEY`, `cloud_check` warns); [ ] secret scanning / push protection (needs GitHub Advanced Security on a private repo: owner); [ ] service_role rotated if in doubt (owner)

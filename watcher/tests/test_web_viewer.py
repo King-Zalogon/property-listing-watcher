@@ -364,6 +364,25 @@ def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, c
         cloud.psql("delete from listings where publication_id like 'bulk%'")
 
 
+def test_the_run_now_card_says_who_asked_and_when_the_next_run_can_be_asked_for(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    cloud.psql("delete from run_requests")
+    try:
+        page.goto(cloud.url + "/#/sites")
+        page.wait_for_selector("section.run-now")
+        assert "limited to admins" in page.locator("section.run-now").inner_text()
+        page.get_by_role("button", name="Run now").click()
+        expect(page.locator("section.run-now")).to_contain_text("(asked by you)")
+        cloud.psql("update run_requests set status = 'done', finished_at = now(), result = 'ok'")
+        page.reload()
+        page.wait_for_selector("section.run-now")
+        expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")
+        assert page.get_by_role("button", name="Run now").is_disabled()
+    finally:
+        cloud.psql("delete from run_requests")
+
+
 def test_sign_out(page):
     _sign_in(page)
     page.wait_for_selector("article.match")
@@ -537,18 +556,22 @@ def test_run_now_leaves_a_request_the_laptop_can_finish(page, cloud):
     cloud.psql("update run_requests set status = 'done', finished_at = now(), "
                "result = 'Hakim: 42 listings checked, 2 new, 0 price changes' where status = 'running'")
     page.reload()
-    expect(page.locator("section.run-now")).to_contain_text("Last run finished just now: Hakim: 42 listings checked")
+    expect(page.locator("section.run-now")).to_contain_text("Last run finished just now (asked by you): Hakim: 42 listings checked")
+    expect(page.get_by_role("button", name="Run now")).to_be_disabled()      # runs cannot follow each other within 5 min
+    cloud.psql("update run_requests set requested_at = now() - interval '1 hour', finished_at = now() - interval '1 hour'")
+    page.reload()
     expect(page.get_by_role("button", name="Run now")).to_be_enabled()
 
 
 def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
-    cloud.psql("insert into run_requests (status, result, finished_at) values "
-               "('error', 'The laptop stopped before this run finished.', now())")
+    cloud.psql("insert into run_requests (status, result, requested_at, finished_at) values "
+               "('error', 'The laptop stopped before this run finished.', now() - interval '11 minutes', "
+               "now() - interval '10 minutes')")
     page.goto(cloud.url + "/#/sites")
     page.reload()
-    expect(page.locator("section.run-now")).to_contain_text("Last run failed just now: The laptop stopped")
+    expect(page.locator("section.run-now")).to_contain_text("Last run failed 10 min ago: The laptop stopped")
     page.get_by_role("button", name="Run now").click()
     page.get_by_role("button", name="Cancel").click()
     expect(page.locator("section.run-now").get_by_role("button", name="Run now")).to_be_enabled()

@@ -569,14 +569,30 @@ function laptopLine(seen) {
     : { text, warn: false };
 }
 
+const RUN_GAP_MINUTES = 5;  // the database refuses a new request sooner than this after the last (Issue #165)
+
+// Who asked: "you" or "another admin" (the id of the person is never shown).
+function runAsker(req) {
+  if (!req || !req.requested_by) return "";
+  return req.requested_by === currentUserId() ? " (asked by you)" : " (asked by another admin)";
+}
+
 function runStateLine(req) {
   if (!req) return "No run requested yet.";
-  if (req.status === "pending") return "Requested. Waiting for the laptop to pick it up…";
-  if (req.status === "running") return `Running on the laptop since ${ago(req.started_at)}…`;
+  if (req.status === "pending") return `Requested${runAsker(req)}. Waiting for the laptop to pick it up…`;
+  if (req.status === "running") return `Running on the laptop since ${ago(req.started_at)}${runAsker(req)}…`;
   const when = ago(req.finished_at || req.updated_at);
   return req.status === "done"
-    ? `Last run finished ${when}: ${req.result || "done"}`
-    : `Last run failed ${when}: ${req.result || "unknown error"}`;
+    ? `Last run finished ${when}${runAsker(req)}: ${req.result || "done"}`
+    : `Last run failed ${when}${runAsker(req)}: ${req.result || "unknown error"}`;
+}
+
+// When a new run may be asked for again: RUN_GAP_MINUTES after the last one was asked for or finished.
+function nextRunAt(req) {
+  if (!req) return null;
+  const last = new Date(req.finished_at || req.requested_at).getTime();
+  const next = last + RUN_GAP_MINUTES * 60000;
+  return next > Date.now() ? new Date(next) : null;
 }
 
 async function runNowCard() {
@@ -585,13 +601,16 @@ async function runNowCard() {
   // A cycle can outlast the 5-minute poll, which then skips its check-ins: while a run is in
   // progress the laptop is obviously alive, so don't warn that it went quiet.
   const laptop = req && req.status === "running" ? { text: "The laptop is working on it.", warn: false } : laptopLine(seen);
-  const button = el("button", { class: "btn btn-primary", type: "button", disabled: Boolean(open), onclick: async () => {
+  const waitUntil = open ? null : nextRunAt(req);
+  const button = el("button", { class: "btn btn-primary", type: "button", disabled: Boolean(open || waitUntil), onclick: async () => {
     button.disabled = true;
     try {
       await api.requestRun();
       toast("Requested. Your laptop starts it within a few minutes.");
     } catch (err) {
-      toast(err.status === 409 ? "A run is already waiting or running." : `Couldn't request: ${err.message}`);
+      toast(err.status === 409 ? "A run is already waiting or running."
+        : /less than 5 minutes/.test(err.message) ? "A run was asked for or finished a moment ago: try again in a few minutes."
+          : `Couldn't request: ${err.message}`);
     }
     route();
   } }, open ? "Run requested" : "Run now");
@@ -607,9 +626,11 @@ async function runNowCard() {
   }
   return el("section", { class: "card run-now" },
     el("h2", {}, "Run now"),
-    el("p", { class: "muted" }, "Ask your laptop for a full cycle: apply your filter edits, check requested sites, crawl, and publish the results here."),
+    el("p", { class: "muted" }, "Ask your laptop for a full cycle: apply your filter edits, check requested sites, crawl, and publish the results here. A run refreshes everyone's data, so it is limited to admins and runs cannot follow each other within 5 minutes."),
     el("div", { class: `banner ${laptop.warn ? "warn" : "ok"}` }, laptop.text),
     state,
+    waitUntil ? el("p", { class: "muted kind", id: "next-run" },
+      `The next run can be asked for at ${waitUntil.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`) : null,
     el("div", { class: "run-actions" }, button, cancel));
 }
 
