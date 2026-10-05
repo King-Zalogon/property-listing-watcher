@@ -1441,6 +1441,61 @@ def test_a_stranger_and_an_anonymous_caller_get_no_listings(sb):
     assert anon.status_code in (401, 403)
 
 
+# -- since your last visit, per person (Issue #159) ---------------------------------------------------------
+
+def _price_world(sb):
+    """Listings 1 and 2 match the owner, 3 matches Ana; 1 and 3 dropped in price, 2 went up."""
+    sb.psql("insert into sites (id, name) values (1, 'Hakim');")
+    sb.psql("insert into listings (id, site_id, publication_id, status) select g, 1, 'p' || g, 'active' "
+            "from generate_series(1, 4) g;")
+    sb.psql("insert into price_points (listing_id, at, price, currency) values "
+            "(1, now() - interval '5 days', 100000, 'USD'), (1, now() - interval '2 hours', 90000, 'USD'), "
+            "(2, now() - interval '5 days', 100000, 'USD'), (2, now() - interval '2 hours', 110000, 'USD'), "
+            "(3, now() - interval '5 days', 100000, 'USD'), (3, now() - interval '1 hour', 80000, 'USD'), "
+            "(4, now() - interval '5 days', 100000, 'USD'), (4, now() - interval '1 hour', 70000, 'USD');")
+    owner, ana = cloudstack.user_id_for(VIEWER), cloudstack.user_id_for(ANA)
+    sb.psql(f"insert into user_matches (user_id, listing_id, searches) values "
+            f"('{owner}', 1, '{{vu}}'), ('{owner}', 2, '{{vu}}'), ('{ana}', 3, '{{a}}');")
+    _viewers(sb)
+
+
+def test_each_person_sees_the_price_drops_of_their_own_matches_only(sb):
+    _price_world(sb)
+    with _as(sb, VIEWER) as v, _as(sb, ANA) as a, _as(sb, STRANGER) as s:
+        mine = v.post("/rpc/my_price_drops", json={}).json()
+        assert [r["listing_id"] for r in mine] == [1]                     # 2 went up, 3 and 4 are not theirs
+        assert [r["listing_id"] for r in a.post("/rpc/my_price_drops", json={}).json()] == [3]
+        assert s.post("/rpc/my_price_drops", json={}).json() == []
+    anon = httpx.post(f"{sb.url}/rest/v1/rpc/my_price_drops", json={}, headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403)
+
+
+def test_the_drop_time_is_the_latest_one(sb):
+    _price_world(sb)
+    sb.psql("insert into price_points (listing_id, at, price, currency) values (1, now() - interval '30 minutes', 85000, 'USD');")
+    with _as(sb, VIEWER) as v:
+        [row] = v.post("/rpc/my_price_drops", json={}).json()
+    assert row["listing_id"] == 1
+    assert sb.psql("select (now() - interval '35 minutes') < '" + row["dropped_at"] + "'::timestamptz") == "t"
+
+
+def test_a_person_keeps_their_own_visit_times_and_cannot_touch_anyone_elses(sb):
+    from .cloud_helpers import assert_cannot_touch, assert_rows_isolated
+    _viewers(sb)
+    with _as(sb, ANA) as a, _as(sb, VIEWER) as v:
+        for client, when in ((a, "2026-10-01T10:00:00Z"), (v, "2026-10-02T10:00:00Z")):
+            saved = client.post("/user_state", params={"on_conflict": "user_id"},
+                                json={"previous_visit_at": when, "last_visit_at": when},
+                                headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
+            assert saved.status_code in (200, 201, 204), saved.text
+        again = a.post("/user_state", params={"on_conflict": "user_id"}, json={"last_visit_at": "2026-10-03T10:00:00Z"},
+                       headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
+        assert again.status_code in (200, 201, 204)                      # a later load only moves "last"
+    assert sb.psql(f"select previous_visit_at::date from user_state where user_id = '{cloudstack.user_id_for(ANA)}'") == "2026-10-01"
+    assert_rows_isolated(sb, "user_state", [VIEWER, ANA])
+    assert_cannot_touch(sb, "user_state", ANA, VIEWER, {"previous_visit_at": "2000-01-01T00:00:00Z"})
+
+
 # -- Run now in a shared project (Issue #165) ----------------------------------------------------------------
 
 def test_only_an_admin_can_ask_for_a_run_and_the_request_records_who(sb):

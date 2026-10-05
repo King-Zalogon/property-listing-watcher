@@ -213,3 +213,9 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
 .pager .page-btn[disabled] { opacity:.5; cursor:default; }
 .pager-gap { color:var(--text-2); padding:0 var(--space-1); }
 .pager-count { margin-left:auto; }
+
+/* "Since your last visit" under the Matches heading (Issue #159). */
+.since-strip { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2); padding:var(--space-2) var(--space-3);
+               margin:var(--space-2) 0; border-radius:var(--radius); background:var(--accent-bg); color:var(--text-0); font-size:.92rem; }
+.since-strip strong { color:var(--accent-ink); }
+

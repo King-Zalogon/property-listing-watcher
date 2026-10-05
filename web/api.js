@@ -242,6 +242,18 @@ export const api = {
   }),
   // Admin = the owner or a portal admin (Issue #162). The database enforces it; this only hides controls.
   isAdmin: async () => (await rest("/rpc/is_admin", { method: "POST", body: {} })) === true,
+  // The signed-in person's visit state (Issue #159): when they last opened Matches and the baseline before it.
+  userState: async () => {
+    const rows = await rest("/user_state?select=last_visit_at,previous_visit_at,prefs");
+    return rows[0] || null;
+  },
+  saveVisit: (fields) => rest("/user_state?on_conflict=user_id", {
+    method: "POST", body: fields, prefer: "resolution=merge-duplicates,return=minimal" }),
+  // {listing_id: latest price drop time} among MY matches.
+  priceDrops: async () => {
+    const rows = await rest("/rpc/my_price_drops", { method: "POST", body: {} });
+    return new Map((Array.isArray(rows) ? rows : []).map((r) => [r.listing_id, r.dropped_at]));
+  },
   proposals: () => rest("/config_proposals?status=eq.pending&order=created_at.desc"),
   decideProposal: (id, decision) => rest(`/config_proposals?id=eq.${encodeURIComponent(id)}`, {
     method: "PATCH", body: { decision, decided_at: decision ? new Date().toISOString() : null },
