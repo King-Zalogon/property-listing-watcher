@@ -489,9 +489,9 @@ class DemoCloud:
                         "insert into sync_meta (key, value) values ('last_poll_at', "
                         "to_char(now() at time zone 'utc' - interval '1 minute', "
                         "'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'));"
-                        "insert into run_requests (status, result, started_at, finished_at) values "
+                        "insert into run_requests (status, result, requested_at, started_at, finished_at) values "
                         "('done', 'Hakim: 40 listings checked, 2 new, 1 price changes', "
-                        "now() - interval '65 minutes', now() - interval '1 hour');"
+                        "now() - interval '66 minutes', now() - interval '65 minutes', now() - interval '1 hour');"
                         # The second member has her own search: Coghlan, up to USD 80k. Her matches differ
                         # from the owner's (Villa Urquiza), the catalog is the same.
                         "insert into search_criteria (user_id, name, neighborhoods, operation_type, "

@@ -590,7 +590,8 @@ function runStateLine(req) {
 // When a new run may be asked for again: RUN_GAP_MINUTES after the last one was asked for or finished.
 function nextRunAt(req) {
   if (!req) return null;
-  const last = new Date(req.finished_at || req.requested_at).getTime();
+  // As in the database: 5 minutes after the later of "asked for" and "finished".
+  const last = Math.max(new Date(req.requested_at).getTime(), req.finished_at ? new Date(req.finished_at).getTime() : 0);
   const next = last + RUN_GAP_MINUTES * 60000;
   return next > Date.now() ? new Date(next) : null;
 }
