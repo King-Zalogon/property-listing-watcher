@@ -72,6 +72,9 @@
 - **Sites & runs page** (Issue #184): everyone sees the list of sites (name and address link to the agency) and when
   the laptop last synced; the Run now card, the paused-site banners and the run history are shown to admins only
   (and are not even requested for members). This is hiding in the page, not a database restriction.
+- **Run now** (Issue #165): admins only (RLS, not just the page), every request records who asked
+  (`run_requests.requested_by`), and two requests cannot follow each other within 5 minutes (the laptop's
+  service_role is exempt: it only moves requests along). One request is open at a time. A run refreshes everyone's data.
 - **Search cap** (Issue #158): at most 10 live searches per person, enforced by a trigger (the laptop's
   service_role is exempt). Other people's searches live only in the cloud; the sync reads them with
   `other_users_searches` (tolerant parser, skip-with-warning on bad rows, soft-deleted rows purged) for
