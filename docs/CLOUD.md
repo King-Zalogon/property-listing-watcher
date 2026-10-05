@@ -69,6 +69,9 @@
   functions `all_listings_page(...)` (filters, whitelisted sort, 25/50/100 rows, total, "matches my searches")
   and `listing_facets()` (neighborhood x site counts for the filter lists) run as the caller, so RLS still
   decides what each person sees.
+- **Sites & runs page** (Issue #184): everyone sees the list of sites (name and address link to the agency) and when
+  the laptop last synced; the Run now card, the paused-site banners and the run history are shown to admins only
+  (and are not even requested for members). This is hiding in the page, not a database restriction.
 - **Search cap** (Issue #158): at most 10 live searches per person, enforced by a trigger (the laptop's
   service_role is exempt). Other people's searches live only in the cloud; the sync reads them with
   `other_users_searches` (tolerant parser, skip-with-warning on bad rows, soft-deleted rows purged) for

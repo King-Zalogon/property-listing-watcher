@@ -613,36 +613,51 @@ async function runNowCard() {
     el("div", { class: "run-actions" }, button, cancel));
 }
 
+// A site's name and address as links to the agency's own page (Issue #184). Only http(s) URLs become links.
+function siteLinks(site) {
+  const href = safeUrl(site.base_url);
+  const host = (site.base_url || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const link = (text) => href
+    ? el("a", { href, target: "_blank", rel: "noopener noreferrer", title: `Open ${host} in a new tab` }, text) : text;
+  const sameAsName = host.replace(/^www\./, "") === (site.name || "").replace(/^www\./, "");
+  return el("div", {}, link(site.name),
+    host && !sameAsName ? el("div", { class: "kind" }, link(host)) : null);
+}
+
 async function renderSites() {
-  const [sites, runs, fresh, proposals, runCard, admin] = await Promise.all([
-    api.sites(), api.runs(), freshnessLine(), api.proposals(), runNowCard(), api.isAdmin()]);
+  // Members see the list of sites and when the laptop last synced; the Run now card, the paused-site
+  // banners and the run history are the admin's (Issue #184), and are not even requested for members.
+  const admin = await api.isAdmin();
+  const [sites, fresh, runs, proposals, runCard] = await Promise.all([
+    api.sites(), freshnessLine(),
+    admin ? api.runs() : [], admin ? api.proposals() : [], admin ? runNowCard() : null]);
   const paused = sites.filter((s) => s.paused);
-  mount(main, 
+  mount(main,
     el("h1", {}, "Sites & runs"), fresh, runCard,
-    paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id), admin)),
-    el("div", { class: "table-wrap" }, el("table", { class: "stack" },
+    admin ? paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id))) : null,
+    el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "sites-table" },
       el("thead", {}, el("tr", {}, ["Site", "Platform", "Status", "Last run", "Last success"].map((h) => el("th", {}, h)))),
       el("tbody", {}, sites.map((s) => el("tr", {},
-        el("td", { "data-label": "Site" }, s.name),
+        el("td", { "data-label": "Site" }, siteLinks(s)),
         el("td", { "data-label": "Platform" }, s.platform || "—"),
         el("td", { "data-label": "Status" }, s.paused ? el("span", { class: "badge badge-bad" }, "paused")
           : s.enabled ? el("span", { class: "badge badge-ok" }, "on") : el("span", { class: "badge badge-muted" }, "off")),
         el("td", { "data-label": "Last run" }, ago(s.last_run_at)),
         el("td", { "data-label": "Last success" }, ago(s.last_success_at))))))),
-    el("h2", {}, "Recent runs"),
-    runs.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
+    admin ? el("h2", {}, "Recent runs") : null,
+    admin ? (runs.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
       el("thead", {}, el("tr", {}, ["Started", "Trigger", "Status", "Summary"].map((h) => el("th", {}, h)))),
       el("tbody", {}, runs.map((r) => el("tr", {},
         el("td", { "data-label": "Started" }, `${fmtDate(r.started_at, true)} · ${ago(r.started_at)}`),
         el("td", { "data-label": "Trigger" }, r.trigger),
         el("td", { "data-label": "Status" }, el("span", {
           class: `badge ${r.status === "ok" ? "badge-ok" : r.status === "failed" ? "badge-bad" : "badge-warn"}` }, r.status)),
-        el("td", { "data-label": "Summary" }, r.summary)))))) : el("p", { class: "empty" }, "No runs synced yet."));
+        el("td", { "data-label": "Summary" }, r.summary)))))) : el("p", { class: "empty" }, "No runs synced yet.")) : null);
 }
 
 // A paused site's banner: what the laptop's generated replacement config
 // found, with Apply / Dismiss (recorded here, carried out by the laptop).
-function pausedBanner(site, p, admin) {
+function pausedBanner(site, p) {
   const banner = el("div", { class: "banner bad" }, el("div", {}, `⚠ ${site.name} is paused (parse anomaly). `, site.note || ""));
   if (!p) {
     banner.append(el("div", { class: "banner-detail" }, "The laptop looks for a replacement scraper config on its next run."));
@@ -655,10 +670,6 @@ function pausedBanner(site, p, admin) {
   const act = (label, decision, cls = "btn btn-small") => el("button", { class: cls, type: "button", onclick: async () => {
     try { await api.decideProposal(p.id, decision); route(); } catch (err) { toast(`Couldn't save: ${err.message}`); }
   } }, label);
-  if (!admin) {
-    banner.append(el("div", { class: "banner-detail" }, "The owner decides whether to use it."));
-    return banner;
-  }
   banner.append(p.decision
     ? el("div", { class: "request-decision" },
       el("span", {}, `${p.decision === "apply" ? "Apply" : "Dismiss"}: carried out on the laptop's next run.`),

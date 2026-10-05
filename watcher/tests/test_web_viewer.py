@@ -258,13 +258,36 @@ def test_a_member_sees_decisions_as_read_only_and_the_owner_keeps_the_buttons(op
     ana.goto(cloud.url + "/#/requests")
     ana.wait_for_selector("text=Waiting for the owner to review it.")
     assert ana.get_by_role("button", name="Approve").count() == 0
-    ana.goto(cloud.url + "/#/sites")
-    ana.wait_for_selector("text=The owner decides whether to use it.")
-    assert ana.get_by_role("button", name="Apply and resume").count() == 0
     owner = open_as(*cloudstack.DEMO_VIEWER)
     owner.wait_for_selector("article.match")
     owner.goto(cloud.url + "/#/sites")
     expect(owner.get_by_role("button", name="Apply and resume").first).to_be_visible()
+
+
+def test_members_see_only_the_site_list_and_everyone_gets_links_to_the_agencies(open_as, cloud):
+    ana = open_as(*cloudstack.DEMO_MEMBER)
+    ana.wait_for_selector("article.match")
+    ana.goto(cloud.url + "/#/sites")
+    ana.wait_for_selector("#sites-table tbody tr")
+    text = ana.locator("main").inner_text()
+    assert "Last synced from the laptop" in text                       # the indicator of the last run stays
+    for hidden in ("Run now", "Recent runs", "is paused", "Apply and resume", "replacement scraper"):
+        assert hidden not in text, hidden
+    assert ana.locator("main").get_by_role("button").count() == 0        # no Run now, no Cancel, no Apply
+    bases = [r.split("|") for r in cloud.psql("select name || '|' || base_url from sites order by name").splitlines()]
+    links = ana.locator("#sites-table tbody tr td:first-child a[href]")
+    assert links.count() >= len(bases)
+    hrefs = {links.nth(i).get_attribute("href").rstrip("/") for i in range(links.count())}
+    assert {base.rstrip("/") for _name, base in bases} <= hrefs
+    first = links.first
+    assert first.get_attribute("target") == "_blank" and "noopener" in first.get_attribute("rel")
+    owner = open_as(*cloudstack.DEMO_VIEWER)                              # the owner keeps everything, links included
+    owner.wait_for_selector("article.match")
+    owner.goto(cloud.url + "/#/sites")
+    owner.wait_for_selector("#sites-table tbody tr")
+    assert owner.get_by_role("heading", name="Recent runs").count() == 1
+    assert owner.locator("section.run-now").count() == 1
+    assert owner.locator("#sites-table tbody tr td:first-child a[href]").count() == links.count()
 
 
 def test_the_footer_shows_the_viewer_and_laptop_versions_and_warns_when_they_differ(page, cloud):
