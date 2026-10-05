@@ -325,10 +325,10 @@ def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, c
         expect(pager).to_contain_text("Page 1 of 2")
         assert rows() == 100
 
-        page.get_by_label("Neighborhood").select_option("Palermo")       # filters keep working and recount the pages
+        page.get_by_label("Neighborhood", exact=True).select_option("Palermo")       # filters keep working and recount the pages
         expect(page.locator("#all-range")).to_have_text("Showing 1–100 of 130.")
         expect(pager).to_contain_text("Page 1 of 2")
-        page.get_by_label("Neighborhood").select_option("__none__")
+        page.get_by_label("Neighborhood", exact=True).select_option("__none__")
         expect(page.locator("#all-table tbody tr")).to_have_count(1)
         expect(page.locator("#all-pager")).to_contain_text("Page 1 of 1")
 

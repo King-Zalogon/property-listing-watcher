@@ -1368,9 +1368,13 @@ def test_sorting_puts_missing_values_last_whatever_the_direction(sb):
     with _as(sb, VIEWER) as v:
         asc = _rows(v, p_sort="price", p_dir="asc", p_limit=100)
         desc = _rows(v, p_sort="price", p_dir="desc", p_limit=100)
-        prices_asc = [r["usd_price"] for r in asc]
-        assert prices_asc[:3] == [1000, 2000, 3000] and prices_asc[-1] is None
-        assert desc[0]["usd_price"] == 125000 and desc[-1]["usd_price"] is None
+        assert [r["usd_price"] for r in asc][:3] == [1000, 2000, 3000]
+        assert desc[0]["usd_price"] == 125000
+        # 125 active listings, 12 of them without a price: those are the last 12 whatever the direction
+        for direction in ("asc", "desc"):
+            tail = _rows(v, p_sort="price", p_dir=direction, p_limit=100, p_offset=100)
+            assert len(tail) == 25 and [r["usd_price"] for r in tail][-12:] == [None] * 12
+            assert None not in [r["usd_price"] for r in tail][:13]
         newest = _rows(v, p_limit=3)
         assert [r["id"] for r in newest] == [1, 2, 3]                         # first seen: 1 hour ago is the newest
         assert [r["id"] for r in _rows(v, p_sort="newest", p_dir="asc", p_limit=2)] == [125, 124]
