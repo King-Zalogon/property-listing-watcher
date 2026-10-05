@@ -233,6 +233,8 @@ export const api = {
     method: "PATCH", body: { decision, decided_at: decision ? new Date().toISOString() : null },
     prefer: "return=minimal",
   }),
+  // Admin = the owner or a portal admin (Issue #162). The database enforces it; this only hides controls.
+  isAdmin: async () => (await rest("/rpc/is_admin", { method: "POST", body: {} })) === true,
   proposals: () => rest("/config_proposals?status=eq.pending&order=created_at.desc"),
   decideProposal: (id, decision) => rest(`/config_proposals?id=eq.${encodeURIComponent(id)}`, {
     method: "PATCH", body: { decision, decided_at: decision ? new Date().toISOString() : null },

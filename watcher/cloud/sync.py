@@ -306,6 +306,8 @@ def push(client, report=None):
     report.pushed["runs"] = client.upsert("runs", list(run_rows()))
     owner = owner_id(client, report)
     if owner:
+        # The database needs to know who runs the laptop: that person is an admin (Issue #162).
+        client.upsert("sync_meta", [_row(key="owner_id", value=owner, updated_at=started)], on_conflict="key")
         report.pushed["triage"] = client.upsert(
             "triage", triage_rows(_get("triage_pushed_at"), owner), on_conflict="listing_id,user_id")
     criteria_ok = owner is not None

@@ -1254,3 +1254,71 @@ def test_service_only_functions_are_not_executable_by_members_or_anonymous(any_s
     for role in ("anon", "authenticated"):
         assert any_stack.psql(
             f"select has_function_privilege('{role}', 'public.user_id_for_email(text)', 'execute');") == "f"
+
+
+# -- roles: member vs admin (Issue #162) --------------------------------------------------------------
+
+def _is_admin(sb, email):
+    with _as(sb, email) as client:
+        resp = client.post("/rpc/is_admin", json={})
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+
+def test_the_owner_is_an_admin_members_and_strangers_are_not(sb):
+    _viewers(sb)
+    assert _is_admin(sb, VIEWER) is True
+    assert _is_admin(sb, ANA) is False
+    assert _is_admin(sb, STRANGER) is False
+
+
+def test_the_owner_the_laptop_recorded_decides_who_is_admin(sb, cloud, match_world):
+    _viewers(sb)
+    assert _is_admin(sb, ANA) is False
+    sb.psql(f"insert into sync_meta (key, value) values ('owner_id', '{cloudstack.user_id_for(ANA)}');")
+    assert _is_admin(sb, ANA) is True and _is_admin(sb, VIEWER) is False
+
+
+def test_the_laptop_records_its_owner_at_every_push(sb, cloud, match_world):
+    push(cloud)
+    assert sb.psql("select value from sync_meta where key = 'owner_id'") == cloudstack.user_id_for(VIEWER)
+
+
+def test_members_cannot_decide_sites_or_configs_but_admins_can(sb):
+    _viewers(sb)
+    sb.psql("insert into site_requests (url, status, source, requested_by) values "
+            f"('https://review.example.com/', 'needs_review', 'web', '{cloudstack.user_id_for(ANA)}');"
+            "delete from config_proposals where id = 9162;"
+            "insert into config_proposals (id, site_id, listings, with_price, known, found_again, complete, "
+            "status, created_at) values (9162, 1, 10, 8, 5, 5, true, 'pending', now());")
+    with _as(sb, ANA) as a:
+        a.patch("/site_requests", params={"url": "eq.https://review.example.com/"},
+                json={"decision": "approve", "decided_at": timezone.now().isoformat()})
+        a.patch("/config_proposals", params={"id": "eq.9162"},
+                json={"decision": "apply", "decided_at": timezone.now().isoformat()})
+    assert sb.psql("select coalesce(decision, '-') from site_requests") == "-"
+    assert sb.psql("select coalesce(decision, '-') from config_proposals where id = 9162") == "-"
+    with _as(sb, VIEWER) as v:
+        v.patch("/site_requests", params={"url": "eq.https://review.example.com/"},
+                json={"decision": "approve", "decided_at": timezone.now().isoformat()})
+        v.patch("/config_proposals", params={"id": "eq.9162"},
+                json={"decision": "dismiss", "decided_at": timezone.now().isoformat()})
+    assert sb.psql("select decision from site_requests") == "approve"
+    assert sb.psql("select decision from config_proposals where id = 9162") == "dismiss"
+
+
+def test_portal_roles_make_admins_in_the_shared_project(shared_stack):
+    sb = shared_stack
+    app_id = "00000000-0000-0000-0000-000000000001"
+    sb.psql(f"""
+      insert into public.applications values ('{app_id}', 'property-listing-watcher', true) on conflict do nothing;
+      insert into public.portal_profiles values ('{cloudstack._uuid_for(PORTAL_OWNER)}', 'owner') on conflict do nothing;
+      insert into public.portal_profiles values ('{cloudstack._uuid_for(PORTAL_DIRECT)}', 'admin') on conflict do nothing;
+      insert into public.portal_profiles values ('{cloudstack._uuid_for(PORTAL_GROUP)}', 'member') on conflict do nothing;
+      insert into public.user_app_access values ('{app_id}', '{cloudstack._uuid_for(PORTAL_DIRECT)}');
+      insert into public.user_app_access values ('{app_id}', '{cloudstack._uuid_for(PORTAL_GROUP)}');
+    """)
+    assert _is_admin(sb, PORTAL_OWNER) is True
+    assert _is_admin(sb, PORTAL_DIRECT) is True            # a portal admin
+    assert _is_admin(sb, PORTAL_GROUP) is False            # has access, but only as a member
+    assert _is_admin(sb, PORTAL_STRANGER) is False         # no access to this app at all

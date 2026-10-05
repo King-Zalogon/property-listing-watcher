@@ -252,6 +252,21 @@ def test_back_to_zalonline_is_reachable_signed_out_and_signed_in_without_signing
     assert page.locator("#sign-out").is_visible()                          # the link does not sign anyone out
 
 
+def test_a_member_sees_decisions_as_read_only_and_the_owner_keeps_the_buttons(open_as, cloud):
+    ana = open_as(*cloudstack.DEMO_MEMBER)
+    ana.wait_for_selector("article.match")
+    ana.goto(cloud.url + "/#/requests")
+    ana.wait_for_selector("text=Waiting for the owner to review it.")
+    assert ana.get_by_role("button", name="Approve").count() == 0
+    ana.goto(cloud.url + "/#/sites")
+    ana.wait_for_selector("text=The owner decides whether to use it.")
+    assert ana.get_by_role("button", name="Apply and resume").count() == 0
+    owner = open_as(*cloudstack.DEMO_VIEWER)
+    owner.wait_for_selector("article.match")
+    owner.goto(cloud.url + "/#/sites")
+    expect(owner.get_by_role("button", name="Apply and resume").first).to_be_visible()
+
+
 def test_sign_out(page):
     _sign_in(page)
     page.wait_for_selector("article.match")
