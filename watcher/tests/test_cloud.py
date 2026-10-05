@@ -1533,3 +1533,55 @@ def test_the_laptop_is_exempt_from_the_gap_and_a_member_cannot_cancel(sb, cloud)
     cloud.insert("run_requests", [{"status": "pending"}])                 # service_role: no gap
     assert sb.psql("select count(*) from run_requests") == "2"
 
+
+# -- alerts per person (Issue #164) ----------------------------------------------------------------------------
+
+def test_only_the_laptop_can_read_an_account_email(sb, cloud):
+    _viewers(sb)
+    assert cloud.rpc("email_for_user_id", {"p_user": cloudstack.user_id_for(VIEWER)}) == VIEWER
+    assert cloud.rpc("email_for_user_id", {"p_user": "00000000-0000-0000-0000-00000000dead"}) is None
+    with _as(sb, ANA) as a:
+        assert a.post("/rpc/email_for_user_id", json={"p_user": cloudstack.user_id_for(VIEWER)}).status_code in (401, 403)
+    anon = httpx.post(f"{sb.url}/rest/v1/rpc/email_for_user_id", json={"p_user": cloudstack.user_id_for(VIEWER)},
+                      headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403)
+
+
+def test_a_person_sets_their_own_digest_choice_but_not_when_the_laptop_last_sent(sb):
+    _viewers(sb)
+    with _as(sb, ANA) as a:
+        saved = a.post("/user_state", params={"on_conflict": "user_id"}, json={"prefs": {"digest": True}},
+                       headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
+        assert saved.status_code in (200, 201, 204), saved.text
+        forged = a.post("/user_state", params={"on_conflict": "user_id"},
+                        json={"digest_sent_at": "2000-01-01T00:00:00Z"},
+                        headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
+        assert forged.status_code in (400, 401, 403)                      # no column privilege on digest_sent_at
+        moved = a.patch("/user_state", params={"user_id": f"eq.{cloudstack.user_id_for(ANA)}"},
+                        json={"digest_sent_at": "2000-01-01T00:00:00Z"})
+        assert moved.status_code in (400, 401, 403)
+    assert sb.psql(f"select prefs->>'digest' from user_state where user_id = '{cloudstack.user_id_for(ANA)}'") == "true"
+    assert sb.psql("select count(*) from user_state where digest_sent_at is not null") == "0"
+
+
+def test_the_badge_counts_my_new_open_matches_since_a_moment(sb):
+    sb.psql("insert into sites (id, name) values (1, 'Hakim');")
+    sb.psql("insert into listings (id, site_id, publication_id, status, first_seen) values "
+            "(1, 1, 'a', 'active', now() - interval '30 minutes'), (2, 1, 'b', 'active', now() - interval '20 minutes'), "
+            "(3, 1, 'c', 'active', now() - interval '5 days'), (4, 1, 'd', 'delisted', now() - interval '10 minutes'), "
+            "(5, 1, 'e', 'active', now() - interval '10 minutes');")
+    owner, ana = cloudstack.user_id_for(VIEWER), cloudstack.user_id_for(ANA)
+    sb.psql(f"insert into user_matches (user_id, listing_id, searches) values ('{owner}', 1, '{{x}}'), ('{owner}', 2, '{{x}}'), "
+            f"('{owner}', 3, '{{x}}'), ('{owner}', 4, '{{x}}'), ('{ana}', 5, '{{x}}');")
+    sb.psql(f"insert into triage (listing_id, user_id, dismissed_at) values (2, '{owner}', now());")   # dismissed: not counted
+    _viewers(sb)
+    with _as(sb, VIEWER) as v, _as(sb, ANA) as a, _as(sb, STRANGER) as s:
+        two_hours = "(select now() - interval '2 hours')"
+        since = sb.psql(f"select to_char({two_hours} at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+        assert v.post("/rpc/new_matches_since", json={"p_since": since}).json() == 1       # 1 yes; 2 dismissed; 3 old; 4 delisted
+        assert a.post("/rpc/new_matches_since", json={"p_since": since}).json() == 1       # listing 5 is Ana's
+        assert v.post("/rpc/new_matches_since", json={"p_since": None}).json() == 0        # no baseline, no badge
+        assert s.post("/rpc/new_matches_since", json={"p_since": since}).json() == 0
+    anon = httpx.post(f"{sb.url}/rest/v1/rpc/new_matches_since", json={"p_since": since}, headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403)
+

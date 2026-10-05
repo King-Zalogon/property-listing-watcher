@@ -37,6 +37,7 @@ function setParams(params) {
 
 async function route() {
   renderVersion();
+  renderNewBadge();
   if (!isConfigured()) return renderUnconfigured();
   if (!isSignedIn()) return renderLogin();
   topbar.hidden = false;
@@ -51,6 +52,7 @@ async function route() {
   try {
     if (path.startsWith("/listing/")) await renderListing(path.split("/")[2]);
     else if (path === "/all") await renderAll(params);
+    else if (path === "/account") await renderAccount();
     else if (path === "/searches") await renderSearches();
     else if (path === "/sites") await renderSites();
     else if (path === "/requests") await renderRequests();
@@ -64,6 +66,28 @@ async function route() {
 }
 
 window.addEventListener("hashchange", route);
+
+// ---- new matches badge (Issue #164) ---------------------------------------------------------
+
+let newBadgeCache = { at: 0, count: 0 };
+// The number of new matches since the previous visit, on the Matches tab. Cheap (one count in the database) and
+// cached for 30 s; `force` after the Matches page has just moved the baseline.
+async function renderNewBadge(force = false) {
+  const slot = document.getElementById("nav-new");
+  if (!slot) return;
+  if (!isSignedIn()) { slot.hidden = true; return; }
+  if (force || Date.now() - newBadgeCache.at > 30000) {
+    try {
+      const state = await api.userState();
+      const baseline = state && state.previous_visit_at ? new Date(state.previous_visit_at) : null;
+      newBadgeCache = { at: Date.now(), count: await api.newMatchesSince(baseline) };
+    } catch { newBadgeCache = { at: Date.now(), count: 0 }; }
+  }
+  const n = newBadgeCache.count;
+  slot.hidden = n <= 0;
+  slot.textContent = n > 0 ? String(n) : "";
+  slot.title = n > 0 ? `${n} new since your last visit` : "";
+}
 
 // ---- version ------------------------------------------------------------------------
 
@@ -321,6 +345,7 @@ async function renderMatches(params) {
     el("label", { class: "inline-field" }, "Sort", sortSelect), dirButton,
     el("div", { class: "segmented", role: "group", "aria-label": "Seen listings" }, hideSeenBtn));
 
+  renderNewBadge(true);
   const strip = baseline && (sinceNew.length || sinceDrops.length)
     ? el("div", { class: "since-strip", id: "since-strip", role: "status" },
       el("span", {}, "Since your last visit ", el("span", { class: "muted", title: fmtDate(baseline, true) }, `(${ago(baseline)})`), ": "),
@@ -927,6 +952,42 @@ function requestActions(r, admin) {
   return el("div", { class: "request-decision" },
     act("✓ Approve", () => api.decideRequest(r.id, "approve"), "btn btn-small btn-primary"),
     act("✕ Reject", () => api.decideRequest(r.id, "reject")));
+}
+
+// ---- account (Issue #164) -------------------------------------------------------------
+
+// The person's own settings, kept in user_state.prefs. More sections land here (language, delete my data).
+async function renderAccount() {
+  const state = await api.userState().catch(() => null);
+  const prefs = (state && state.prefs) || {};
+  const digest = el("input", { type: "checkbox", id: "pref-digest", checked: prefs.digest === true });
+  const drops = el("input", { type: "checkbox", id: "pref-drops", checked: prefs.digest_drops !== false });
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
+  const status = el("p", { class: "muted kind", role: "status", id: "account-status" });
+  const form = el("form", { class: "card", onsubmit: async (e) => {
+    e.preventDefault();
+    save.disabled = true;
+    try {
+      // Keep any other preference already stored: only these two keys change.
+      const fresh = await api.userState().catch(() => null);
+      const merged = { ...((fresh && fresh.prefs) || {}), digest: digest.checked, digest_drops: drops.checked };
+      await api.saveVisit({ prefs: merged });
+      status.textContent = digest.checked
+        ? "Saved. You will get one e-mail per run when something new matches your searches."
+        : "Saved. No e-mails.";
+    } catch (err) {
+      status.textContent = `Couldn't save: ${err.message}`;
+    }
+    save.disabled = false;
+  } },
+    el("h2", {}, "E-mail digest"),
+    el("p", { class: "muted" }, `One e-mail per run to ${currentEmail() || "your address"}, only when something new matches your searches. It says how many, never which listings or prices. Off by default.`),
+    el("label", { class: "seen-toggle" }, digest, "Send me the digest"),
+    el("label", { class: "seen-toggle" }, drops, "Include price drops"),
+    el("p", {}, save), status);
+  mount(main, el("h1", {}, "Account"),
+    el("p", { class: "muted" }, `Signed in as ${currentEmail() || "you"}. Your account itself is managed in Zalonline.`),
+    form);
 }
 
 // ---- searches (the filters) -------------------------------------------------------
