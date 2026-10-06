@@ -46,8 +46,10 @@ function neighborhoodCounts(facets) {
   return [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
 }
 
-export async function renderStart(main) {
+// `isCurrent` (from the router) is false once a newer navigation has started: then don't paint (Issue #202).
+export async function renderStart(main, isCurrent = () => true) {
   const facets = await api.listingFacets().catch(() => []);
+  if (!isCurrent()) return;
   const hoods = neighborhoodCounts(facets);
 
   const error = el("div", { class: "banner bad", role: "alert", hidden: true });
