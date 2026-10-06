@@ -242,6 +242,10 @@ export const api = {
   }),
   // Admin = the owner or a portal admin (Issue #162). The database enforces it; this only hides controls.
   isAdmin: async () => (await rest("/rpc/is_admin", { method: "POST", body: {} })) === true,
+  // The owner's searches and notes mirror the laptop, so "Delete my data" is for members only (Issue #166).
+  isOwner: async () => (await rest("/rpc/is_pw_owner", { method: "POST", body: {} })) === true,
+  // Removes my triage, searches, matches and state; detaches my site requests. Returns the counts.
+  deleteMyData: () => rest("/rpc/delete_my_data", { method: "POST", body: {} }),
   // The signed-in person's visit state (Issue #159): when they last opened Matches and the baseline before it.
   userState: async () => {
     const rows = await rest("/user_state?select=last_visit_at,previous_visit_at,prefs");

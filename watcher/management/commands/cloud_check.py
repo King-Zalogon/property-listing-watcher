@@ -29,6 +29,15 @@ def _jwt_role(key):
         return None
 
 
+# Supabase free tier: 500 MB of database (Issue #166). Warn well before it, so there is time to prune.
+FREE_TIER_DB_BYTES = 500 * 1024 * 1024
+USAGE_WARN_FRACTION = 0.8
+
+
+def _mb(n):
+    return f"{n / (1024 * 1024):.0f} MB"
+
+
 class Command(BaseCommand):
     help = "Diagnose the cloud (Supabase) configuration used by cloud_sync / cycle."
 
@@ -108,6 +117,7 @@ class Command(BaseCommand):
                             "  --   private checkpoint not seeded: run `python manage.py cloud_state seed` "
                             "before shared-state cycles"
                         )
+                    self._usage(client, ok)
             except CloudError as exc:
                 hint = ("apply the SQL in supabase/migrations (GitHub Action 'Supabase migrations' "
                         "or the Supabase SQL editor)") if "404" in str(exc) or "PGRST205" in str(exc) \
@@ -119,3 +129,22 @@ class Command(BaseCommand):
         if problems:
             raise CommandError(f"{len(problems)} problem(s); see above. Setup guide: docs/SETUP_CLOUD.md")
         self.stdout.write(self.style.SUCCESS("Cloud setup looks good."))
+
+    def _usage(self, client, ok):
+        """Database size against the free tier (``cloud_usage()``, service-only; Issue #166)."""
+        try:
+            usage = client.rpc("cloud_usage") or {}
+        except CloudError:
+            self.stdout.write("  --   database size unknown: apply the latest supabase/migrations to see it here")
+            return
+        size = int(usage.get("database_bytes") or 0)
+        biggest = ", ".join(f"{t['table']} {_mb(int(t['bytes']))}" for t in (usage.get("tables") or [])[:3])
+        line = f"database {_mb(size)} of {_mb(FREE_TIER_DB_BYTES)} (free tier)"
+        if biggest:
+            line += f"; largest: {biggest}"
+        if size >= USAGE_WARN_FRACTION * FREE_TIER_DB_BYTES:
+            self.stdout.write(self.style.WARNING(
+                f"  warn {line}\n       -> over {USAGE_WARN_FRACTION:.0%} of the free tier: look at the largest tables "
+                "above and plan pruning or an upgrade (docs/MULTI_USER.md)"))
+        else:
+            ok(line)
