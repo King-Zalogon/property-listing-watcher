@@ -200,6 +200,24 @@ After the merge, verify on GitHub:
 
 The task is not complete until this is verified.
 
+### Integration branch and promotion to `main`
+
+Feature work currently lands on the long-lived `integration` branch first: branch from
+the latest `origin/integration` and open the PR against `integration`. GitHub only
+auto-closes Issues for PRs merged into the default branch, so after the merge comment
+"Merged into integration via PR #n; open until integration reaches main" and leave
+the Issue open.
+
+A **promotion PR** (`integration` → `main`) must:
+
+- bump `VERSION`: patch for fixes only, minor if any feature is promoted, major for a
+  breaking schema or data change (see `CLAUDE.md`, "Version");
+- list every promoted Issue as `Fixes #n` (one per line), so the merge closes them;
+- pass the full CI like any other PR.
+
+After the merge, check that each listed Issue closed. Close any that were missed,
+with a comment naming the promotion PR.
+
 ## 13. Reporting
 
 If you must end a turn before the merge is verified, title the message
