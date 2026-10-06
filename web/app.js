@@ -73,7 +73,7 @@ async function route() {
     if (path.startsWith("/listing/")) await renderListing(path.split("/")[2]);
     else if (path === "/all") await renderAll(params);
     else if (path === "/account") await renderAccount();
-    else if (path === "/start") await renderStart(main);
+    else if (path === "/start") await renderStart(main, () => seq === routeSeq);
     else if (path === "/welcome") renderWelcomePage(main);
     else if (path === "/searches") await renderSearches();
     else if (path === "/sites") await renderSites();
