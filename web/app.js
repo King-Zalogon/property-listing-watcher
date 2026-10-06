@@ -45,7 +45,15 @@ if (langToggle) {
   });
 }
 
+// Every navigation bumps this. A render that awaited data checks it before drawing, so a slower,
+// older render (e.g. the previous page size still loading) can't paint over a newer one (Issue #202).
+let routeSeq = 0;
+function paintRoute(seq, ...kids) {
+  if (seq === routeSeq) mount(main, ...kids);
+}
+
 async function route() {
+  const seq = ++routeSeq;
   if (langToggle) langToggle.textContent = getLang() === "es" ? "EN" : "ES";   // the language you would switch to
   document.documentElement.lang = getLang();
   renderVersion();
@@ -73,7 +81,7 @@ async function route() {
     else await renderMatches(params);
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return renderLogin("Your session ended. Please sign in again.");
-    mount(main, el("h1", {}, "Something went wrong"),
+    paintRoute(seq, el("h1", {}, "Something went wrong"),
       el("div", { class: "banner bad", role: "alert" }, err.message || String(err)),
       el("button", { class: "btn", type: "button", onclick: route }, "Try again"));
   }
@@ -295,6 +303,7 @@ function saveHideSeen(on) {
 }
 
 async function renderMatches(params) {
+  const seq = routeSeq;
   const [rows, fresh, drops, baseline] = await Promise.all([api.matches(), freshnessLine(), api.priceDrops(), trackVisit()]);
   for (const r of rows) {
     r.eff_dismissed = isDismissed(r, drops);
@@ -379,7 +388,7 @@ async function renderMatches(params) {
         ? "No listings in this view."
         : "No matches yet. They appear here after the laptop's next sync.");
 
-  mount(main, 
+  paintRoute(seq, 
     el("h1", {}, "Matches"),
     el("p", { class: "sub" }, `${rows.length} listing(s) match your searches${dismissed.length ? `, ${dismissed.length} dismissed` : ""}.`),
     fresh, strip, rows.length ? filters : null, list);
@@ -467,6 +476,7 @@ async function listingFacets() {
 }
 
 async function renderAll(params) {
+  const seq = routeSeq;
   const hood = params.get("hood") || "";
   const site = params.get("site") || "";
   const match = ["yes", "no"].includes(params.get("match")) ? params.get("match") : "";
@@ -551,7 +561,7 @@ async function renderAll(params) {
     pageButton("Next ›", page + 1, { disabled: page >= pages }),
     el("span", { class: "muted kind pager-count" }, `Page ${page} of ${pages}`)) : null;
 
-  mount(main, el("h1", {}, "All listings"),
+  paintRoute(seq, el("h1", {}, "All listings"),
     el("p", { class: "sub" }, `${everything} active listing(s), whether or not they match a search. A listing with no neighborhood can never match a neighborhood filter: pick "(no neighborhood)" to review those.`),
     fresh, mine && mine.length === 0 ? noSearchBanner() : null, everything ? filters : null,
     range,
@@ -564,9 +574,10 @@ async function renderAll(params) {
 // ---- listing ----------------------------------------------------------------------
 
 async function renderListing(id) {
+  const seq = routeSeq;
   const [m, points] = await Promise.all([api.listing(id), api.pricePoints(id)]);
   if (!m) {
-    mount(main, el("p", { class: "crumbs" }, el("a", { href: "#/" }, "← Matches")),
+    paintRoute(seq, el("p", { class: "crumbs" }, el("a", { href: "#/" }, "← Matches")),
       el("h1", {}, "Listing not found"), el("p", { class: "muted" }, "It may not have been synced yet."));
     return;
   }
@@ -597,7 +608,7 @@ async function renderListing(id) {
 
   const chartBox = el("div");
   const card = el("div", { class: "card" }, el("h2", {}, "Price history"), chartBox);
-  mount(main, 
+  paintRoute(seq, 
     el("p", { class: "crumbs" }, el("a", { href: "#/" }, "← Matches")),
     el("h1", {}, `${m.property_type || "Listing"} · ${m.address_block || "(no address)"}`),
     el("p", { class: "sub" }, [m.neighborhood, m.site && m.site.name].filter(Boolean).join(" · "), " · ",
@@ -741,6 +752,7 @@ function siteLinks(site) {
 }
 
 async function renderSites() {
+  const seq = routeSeq;
   // Members see the list of sites and when the laptop last synced; the Run now card, the paused-site
   // banners and the run history are the admin's (Issue #184), and are not even requested for members.
   const admin = await api.isAdmin();
@@ -748,7 +760,7 @@ async function renderSites() {
     api.sites(), freshnessLine(),
     admin ? api.runs() : [], admin ? api.proposals() : [], admin ? runNowCard() : null]);
   const paused = sites.filter((s) => s.paused);
-  mount(main,
+  paintRoute(seq,
     el("h1", {}, "Sites & runs"), fresh, runCard,
     admin ? paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id))) : null,
     el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "sites-table" },
@@ -814,6 +826,7 @@ function requestError(message) {
 }
 
 async function renderRequests(notice = "", noticeKind = "ok") {
+  const seq = routeSeq;
   const [rows, sites, admin] = await Promise.all([api.requests(), api.sites(), api.isAdmin()]);
   const url = el("input", { type: "url", id: "req-url", required: true, placeholder: "https://www.agency.com.ar/" });
   const note = el("input", { type: "text", id: "req-note", maxlength: 500, placeholder: "optional, e.g. saw a PH in Coghlan" });
@@ -858,7 +871,7 @@ async function renderRequests(notice = "", noticeKind = "ok") {
     el("p", { class: "muted" }, "Fetches the latest agencies.txt from your public GitHub repo and queues only URLs the viewer does not already know. The laptop checks queued sites on its next run; this page does not crawl them."),
     importButton,
     importStatus);
-  mount(main, el("h1", {}, "Add a site"), form, importer,
+  paintRoute(seq, el("h1", {}, "Add a site"), form, importer,
     el("h2", {}, "Requests"),
     rows.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
       el("thead", {}, el("tr", {}, ["Site", "Added", "Status", "Result", ""].map((h) => el("th", {}, h)))),
@@ -975,6 +988,7 @@ function requestActions(r, admin) {
 
 // The person's own settings, kept in user_state.prefs. More sections land here (language, delete my data).
 async function renderAccount() {
+  const seq = routeSeq;
   const state = await api.userState().catch(() => null);
   const prefs = (state && state.prefs) || {};
   const email = currentEmail() || "";
@@ -1009,7 +1023,7 @@ async function renderAccount() {
     el("label", { class: "seen-toggle" }, digest, t("account.digest.on")),
     el("label", { class: "seen-toggle" }, drops, t("account.digest.drops")),
     el("p", {}, save), status);
-  mount(main, el("h1", {}, t("account.title")),
+  paintRoute(seq, el("h1", {}, t("account.title")),
     el("p", { class: "muted" }, t("account.signed", { email: email || "—" })),
     el("section", { class: "card" }, el("label", { class: "field", for: "pref-lang" }, el("span", {}, t("account.lang")), language)),
     form,
@@ -1107,6 +1121,7 @@ function searchCard(search) {
 const MAX_SEARCHES = 10;  // the database enforces the same cap per person (Issue #158)
 
 async function renderSearches() {
+  const seq = routeSeq;
   const searches = await api.searches();
   const full = searches.length >= MAX_SEARCHES;
   const add = el("button", { class: "btn btn-primary", type: "button", disabled: full,
@@ -1126,7 +1141,7 @@ async function renderSearches() {
   const limitNote = full
     ? el("p", { class: "muted", role: "status" }, `You have the maximum of ${MAX_SEARCHES} searches. Delete one to add another.`)
     : null;
-  mount(main, el("h1", {}, "Searches"),
+  paintRoute(seq, el("h1", {}, "Searches"),
     el("p", { class: "muted" }, "A listing is a match if it fits any enabled search. Changes are applied by your laptop on its next sync, which also recomputes the matches."),
     searches.length ? searches.map(searchCard) : welcomeCard(),
     limitNote, add);

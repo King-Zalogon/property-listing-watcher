@@ -332,28 +332,30 @@ def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, c
         page.wait_for_selector("article.match")
         page.goto(cloud.url + "/#/all")
         page.wait_for_selector("#all-table tbody tr")
-        rows = lambda: page.locator("#all-table tbody tr").count()  # noqa: E731
+        rows = page.locator("#all-table tbody tr")   # expect(...).to_have_count waits for the re-render (#202)
         pager = page.locator("#all-pager")
-        assert rows() == 50                                              # 50 by default
+        expect(rows).to_have_count(50)                                   # 50 by default
         expect(page.locator("#all-range")).to_have_text("Showing 1–50 of 140.")
         expect(pager).to_contain_text("Page 1 of 3")
         pager.get_by_role("button", name="Next ›").click()
         expect(pager).to_contain_text("Page 2 of 3")
-        assert rows() == 50 and "page=2" in page.url
+        expect(rows).to_have_count(50)
+        assert "page=2" in page.url
         pager.get_by_role("button", name="3", exact=True).click()
         expect(pager).to_contain_text("Page 3 of 3")
         expect(page.locator("#all-range")).to_have_text("Showing 101–140 of 140.")
-        assert rows() == 40 and pager.get_by_role("button", name="Next ›").is_disabled()
+        expect(rows).to_have_count(40)
+        expect(pager.get_by_role("button", name="Next ›")).to_be_disabled()
 
         page.get_by_label("Per page").select_option("25")                # a new size goes back to page 1
         expect(pager).to_contain_text("Page 1 of 6")
-        assert rows() == 25
+        expect(rows).to_have_count(25)
         page.goto(cloud.url + "/#/all")                                  # remembered in this browser
         page.wait_for_selector("#all-table tbody tr")
         assert page.get_by_label("Per page").input_value() == "25"
         page.get_by_label("Per page").select_option("100")
         expect(pager).to_contain_text("Page 1 of 2")
-        assert rows() == 100
+        expect(rows).to_have_count(100)
 
         page.locator(".filter-bar select").nth(0).select_option("Palermo")       # filters keep working and recount the pages
         expect(page.locator("#all-range")).to_have_text("Showing 1–100 of 130.")
