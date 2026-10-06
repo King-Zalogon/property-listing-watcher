@@ -272,7 +272,7 @@ class BatchFetcher:
     def __init__(self, robots, pages):
         self.user_agent, self.robots, self.pages, self.posts = "PropertyWatcher/test", robots, pages, []
 
-    def get(self, url, headers=None, check_robots=True):
+    def get(self, url, headers=None, check_robots=True, redirect_guard=None):
         if url.endswith("/robots.txt"):
             return FakeResponse(self.robots, 200 if self.robots else 404)
         return FakeResponse("<html><body>Antar Propiedades</body></html>")

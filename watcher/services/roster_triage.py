@@ -79,11 +79,13 @@ class _BudgetFetcher:
     def start(self, deadline):
         self.deadline, self.tripped = deadline, False
 
-    def get(self, url, headers=None, check_robots=True):
+    def get(self, url, headers=None, check_robots=True, redirect_guard=None):
         if self.deadline is not None and _clock() >= self.deadline:
             self.tripped = True
             raise TriageBudgetExceeded(url)
-        return self._fetcher.get(url, headers=headers, check_robots=check_robots)
+        return self._fetcher.get(
+            url, headers=headers, check_robots=check_robots, redirect_guard=redirect_guard
+        )
 
     def __getattr__(self, name):  # user_agent, delay, close, ...
         return getattr(self._fetcher, name)
