@@ -184,3 +184,16 @@ in. Hosted runs without the laptop are tracked separately.
 
 The limit defaults to five and cannot exceed 20; repeat the command to process
 the next batch.
+
+## 5. Inviting and removing people (owner)
+
+- **Invite:** grant the `property-listing-watcher` app to the person in Zalonline. They sign in, get the welcome page
+  and create their first search; the next laptop sync computes their matches.
+- **Remove:** revoke that grant in Zalonline (access ends at once). To erase them too, delete the account in
+  Zalonline / Supabase Auth: their searches, matches, marks, notes and preferences cascade away; sites they suggested
+  stay, without their name.
+- **A person can erase their own data** from the Account page ("Delete my data"). For the owner the page explains
+  that their searches and notes live on the laptop.
+- **Watch the free tier:** `python manage.py cloud_check` shows the database size against 500 MB and warns past 80%.
+
+Details: `docs/MULTI_USER.md`, "Privacy".

@@ -134,7 +134,8 @@ CDN) that talks to Supabase's `/auth/v1` and `/rest/v1` APIs with `fetch`:
 sign in, Matches (open/dismissed, search, sort, hide seen), All listings (every active
 listing, with a neighborhood / site / matches filter, including "no neighborhood"), a listing page
 with the price-history chart and notes, Searches (the filters), Sites & runs, and
-"Add a site".
+"Add a site", and the Account page (preferences, digest, and "Delete my data": the `delete_my_data()` RPC,
+members only, see `docs/MULTI_USER.md`, "Privacy").
 Deployed on Vercel (`vercel.json`): the build step `web/build-config.mjs`
 writes `config.js` from `SUPABASE_URL` + `SUPABASE_ANON_KEY` and refuses a
 service_role key. Strict security headers (CSP without inline scripts,
