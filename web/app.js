@@ -94,19 +94,27 @@ window.addEventListener("hashchange", route);
 
 // ---- new matches badge (Issue #164) ---------------------------------------------------------
 
-let newBadgeCache = { at: 0, count: 0 };
+const EMPTY_BADGE = { at: 0, count: 0, user: null };
+let newBadgeCache = EMPTY_BADGE;
+let newBadgeSeq = 0;
 // The number of new matches since the previous visit, on the Matches tab. Cheap (one count in the database) and
-// cached for 30 s; `force` after the Matches page has just moved the baseline.
+// cached for 30 s per signed-in person; `force` after the Matches page has just moved the baseline. Only the latest
+// request may write the badge, so a slower one computed from the old baseline can't win (Issue #210).
 async function renderNewBadge(force = false) {
   const slot = document.getElementById("nav-new");
   if (!slot) return;
   if (!isSignedIn()) { slot.hidden = true; return; }
-  if (force || Date.now() - newBadgeCache.at > 30000) {
+  const user = currentUserId();
+  if (force || newBadgeCache.user !== user || Date.now() - newBadgeCache.at > 30000) {
+    const seq = ++newBadgeSeq;
+    let count = 0;
     try {
       const state = await api.userState();
       const baseline = state && state.previous_visit_at ? new Date(state.previous_visit_at) : null;
-      newBadgeCache = { at: Date.now(), count: await api.newMatchesSince(baseline) };
-    } catch { newBadgeCache = { at: Date.now(), count: 0 }; }
+      count = await api.newMatchesSince(baseline);
+    } catch { count = 0; }
+    if (seq !== newBadgeSeq) return;                 // a newer request owns the badge
+    newBadgeCache = { at: Date.now(), count, user };
   }
   const n = newBadgeCache.count;
   slot.hidden = n <= 0;
@@ -181,6 +189,8 @@ function renderLogin(message) {
 
 document.getElementById("sign-out").addEventListener("click", async () => {
   await signOut();
+  newBadgeCache = EMPTY_BADGE;                        // never show the next person this one's count (Issue #210)
+  newBadgeSeq += 1;
   location.hash = "#/";
   renderLogin();
 });

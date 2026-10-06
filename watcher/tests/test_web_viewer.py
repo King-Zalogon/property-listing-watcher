@@ -815,6 +815,33 @@ def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
     assert cloud.psql("select count(*) from run_requests where status = 'pending'") == "0"
 
 
+def test_the_new_matches_badge_is_never_carried_over_to_the_next_person(page, cloud):
+    """Issue #210: sign out, and someone else signs in within the 30 s cache: they don't see the first count."""
+    owner = cloudstack.user_id_for(cloudstack.DEMO_VIEWER[0])
+    cloud.psql(
+        "insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, status, first_seen) "
+        "values (9102, (select min(id) from sites), 'badge2', 'Villa Urquiza', 'Departamento', 'Badge Street 2', 'active', "
+        "now() - interval '10 minutes');"
+        f"insert into user_matches (user_id, listing_id, searches) values ('{owner}', 9102, '{{vu}}');"
+        f"delete from user_state where user_id = '{owner}'; "
+        f"insert into user_state (user_id, last_visit_at, previous_visit_at) values ('{owner}', now(), now() - interval '1 hour');")
+    try:
+        _sign_in(page)
+        page.wait_for_selector("article.match")
+        expect(page.locator("#nav-new")).to_have_text("1")
+        page.locator("#sign-out").click()
+        page.wait_for_selector("#email")
+        # Ana signs in within seconds (the old count is still cached) and lands on a page other than Matches,
+        # which is the one that forces a fresh count.
+        page.evaluate("history.replaceState(null, '', '#/account')")
+        _sign_in(page, *cloudstack.DEMO_MEMBER)
+        page.wait_for_selector("#pref-digest")
+        expect(page.locator("[data-nav=matches]")).to_be_visible()
+        expect(page.locator("#nav-new")).to_be_hidden()                  # not the owner's "1"
+    finally:
+        cloud.psql(f"delete from listings where id = 9102; delete from user_state where user_id = '{owner}'")
+
+
 def test_a_member_deletes_her_data_from_the_account_page_and_the_owner_is_sent_to_the_laptop(open_as, cloud):
     """Issue #166: typed confirmation, then only her rows go; the owner's card explains where to delete."""
     ana = cloudstack.user_id_for(cloudstack.DEMO_MEMBER[0])
