@@ -3,8 +3,9 @@
 One e-mail per person per run, counts only: "3 new matches, 1 price drop", a link to the viewer and how to
 switch it off. Never an address, a price or a link to a listing. The owner has the Windows toast / own e-mail
 alerts and is left out. Nothing is sent when nothing is new; a person who has just opted in starts counting from
-that moment (no flood of old matches). Delivery uses the laptop's own SMTP settings (PW_SMTP_*): no extra service
-and no extra secret. A failed or impossible delivery is retried on the next run (digest_sent_at stays put).
+that moment (no flood of old matches), and so does one who switches it off and on again (Issue #209). Delivery
+uses the laptop's own SMTP settings (PW_SMTP_*): no extra service and no extra secret. A failed or impossible
+delivery is retried on the next run (digest_sent_at stays put).
 """
 import logging
 from datetime import datetime
@@ -21,14 +22,17 @@ from .client import CloudError
 log = logging.getLogger(__name__)
 
 
-def count_changes(listing_ids, since, with_drops=True):
+def count_changes(listing_ids, since, with_drops=True, dismissed=frozenset()):
     """(new, drops): of these listings, how many first appeared after ``since`` and how many had a price
-    drop after it (a point lower than the one before it, in the same currency)."""
+    drop after it (a point lower than the one before it, in the same currency). A listing the person dismissed
+    is not "new" for them (the badge, ``new_matches_since``, agrees), but its price drop still counts: a drop
+    brings a dismissed listing back (Issue #159, #209)."""
     new = drops = 0
     live = [ListingStatus.ACTIVE, ListingStatus.RESERVED]
     for listing in Listing.objects.filter(id__in=listing_ids, status__in=live):
         if listing.first_seen and listing.first_seen > since:
-            new += 1
+            if listing.id not in dismissed:
+                new += 1
             continue
         if not with_drops:
             continue
@@ -79,14 +83,20 @@ def send_digests(client, report, sets, owner, now=None, sender=send_mail):
     sent = 0
     for state in states:
         user_id, prefs = state["user_id"], state.get("prefs") or {}
-        if user_id == owner or prefs.get("digest") is not True:
+        if user_id == owner:
+            continue
+        if prefs.get("digest") is not True:
+            # Opted out: forget the baseline, so opting in again starts from that moment (Issue #209).
+            if state.get("digest_sent_at"):
+                _set_baseline(client, report, user_id, None)
             continue
         since = _as_datetime(state.get("digest_sent_at"))
         if since is None:                       # just opted in: count from now on, send nothing yet
-            client.update("user_state", {"user_id": f"eq.{user_id}"}, {"digest_sent_at": now.isoformat()})
+            _set_baseline(client, report, user_id, now.isoformat())
             continue
         with_drops = prefs.get("digest_drops", True) is not False
-        new, drops = count_changes(list(sets.get(user_id, {})), since, with_drops=with_drops)
+        new, drops = count_changes(list(sets.get(user_id, {})), since, with_drops=with_drops,
+                                   dismissed=_dismissed(client, user_id))
         if not (new or drops):
             continue
         try:
@@ -101,6 +111,25 @@ def send_digests(client, report, sets, owner, now=None, sender=send_mail):
         if not delivered:
             report.warnings.append("digests not sent: SMTP is not configured (PW_SMTP_* in .env)")
             return sent
-        client.update("user_state", {"user_id": f"eq.{user_id}"}, {"digest_sent_at": now.isoformat()})
         sent += 1
+        _set_baseline(client, report, user_id, now.isoformat())
     return sent
+
+
+def _set_baseline(client, report, user_id, value):
+    """Move (or clear) a person's digest baseline. A cloud error here must not abort the rest of the sync after
+    an e-mail has gone out (Issue #209): warn instead; at worst the same counts are sent once more."""
+    try:
+        client.update("user_state", {"user_id": f"eq.{user_id}"}, {"digest_sent_at": value})
+    except CloudError as exc:
+        report.warnings.append(f"digest baseline for {user_id} not saved ({exc})")
+
+
+def _dismissed(client, user_id):
+    """The listings this person dismissed on the web (their own triage rows)."""
+    try:
+        rows = client.select("triage", {"select": "listing_id", "user_id": f"eq.{user_id}",
+                                        "dismissed_at": "not.is.null"})
+    except CloudError:
+        return frozenset()
+    return frozenset(r["listing_id"] for r in rows)
