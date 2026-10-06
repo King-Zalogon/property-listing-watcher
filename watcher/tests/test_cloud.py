@@ -820,7 +820,9 @@ def test_web_delete_removes_the_local_search_and_a_local_delete_removes_the_clou
 def _age_runs(sb, minutes=60):
     """Make every run request look `minutes` old, so the 5-minute gap (Issue #165) does not apply."""
     sb.psql(f"update run_requests set requested_at = requested_at - interval '{minutes} minutes', "
-            f"finished_at = finished_at - interval '{minutes} minutes';")
+            f"finished_at = finished_at - interval '{minutes} minutes';"
+            f"update sync_meta set value = (value::timestamptz - interval '{minutes} minutes')::text "
+            "where key = 'last_cancelled_run_request_at';")
 
 
 def test_viewer_requests_one_run_at_a_time_and_a_stranger_cannot(sb, cloud):
@@ -829,7 +831,9 @@ def test_viewer_requests_one_run_at_a_time_and_a_stranger_cannot(sb, cloud):
         ok = v.post("/run_requests", json={"status": "pending"}, headers={"Prefer": "return=representation"})
         assert ok.status_code == 201 and ok.json()[0]["status"] == "pending"
         again = v.post("/run_requests", json={"status": "pending"})
-        assert again.status_code in (400, 409)                # one open request (the 5-minute gap or the unique index)
+        assert again.status_code == 409 and "already waiting or running" in again.text   # Issue #213
+        _age_runs(sb)                                          # past the gap: still one open request at a time
+        assert v.post("/run_requests", json={"status": "pending"}).status_code == 409
         assert len(v.get("/run_requests").json()) == 1
     with _as(sb, STRANGER) as s:
         assert s.get("/run_requests").json() == []
@@ -861,6 +865,26 @@ def test_viewer_cancels_a_pending_request_but_not_a_running_one(sb, cloud):
     with _as(sb, VIEWER) as v:
         v.delete("/run_requests", params={"id": f"eq.{rid}"})
     assert sb.psql("select count(*) from run_requests") == "1"           # RLS: only pending can be cancelled
+
+
+def test_cancelling_does_not_skip_the_five_minute_gap(sb, cloud):
+    """Issue #213: request -> cancel -> request again at once is refused; after the gap it works."""
+    push(cloud)
+    with _as(sb, VIEWER) as v:
+        rid = v.post("/run_requests", json={"status": "pending"},
+                     headers={"Prefer": "return=representation"}).json()[0]["id"]
+        assert v.delete("/run_requests", params={"id": f"eq.{rid}"}).status_code in (200, 204)
+        again = v.post("/run_requests", json={"status": "pending"})
+        assert again.status_code == 400 and "less than 5 minutes" in again.text
+        _age_runs(sb)
+        assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
+
+
+def test_members_cannot_write_the_cancel_moment(sb, cloud):
+    push(cloud)
+    with _as(sb, VIEWER) as v:
+        forged = v.post("/sync_meta", json={"key": "last_cancelled_run_request_at", "value": "2000-01-01"})
+        assert forged.status_code in (401, 403)
 
 
 def test_the_laptop_picks_up_a_web_request_and_reports_back(sb, cloud):

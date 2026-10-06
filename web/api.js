@@ -214,6 +214,11 @@ export const api = {
     const rows = await rest("/run_requests?order=requested_at.desc&limit=1");
     return rows[0] || null;
   },
+  // When a pending request was last cancelled: it still counts towards the 5-minute gap (Issue #213).
+  lastCancelledRunAt: async () => {
+    const rows = await rest("/sync_meta?key=eq.last_cancelled_run_request_at&select=value");
+    return rows[0] && rows[0].value ? rows[0].value : null;
+  },
   laptopLastSeen: async () => {
     const rows = await rest("/sync_meta?key=eq.last_poll_at&select=value");
     return rows[0] ? rows[0].value : null;

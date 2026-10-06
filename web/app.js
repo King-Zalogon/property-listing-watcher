@@ -681,22 +681,23 @@ function runStateLine(req) {
     : `Last run failed ${when}${runAsker(req)}: ${req.result || "unknown error"}`;
 }
 
-// When a new run may be asked for again: RUN_GAP_MINUTES after the last one was asked for or finished.
-function nextRunAt(req) {
-  if (!req) return null;
-  // As in the database: 5 minutes after the later of "asked for" and "finished".
-  const last = Math.max(new Date(req.requested_at).getTime(), req.finished_at ? new Date(req.finished_at).getTime() : 0);
-  const next = last + RUN_GAP_MINUTES * 60000;
-  return next > Date.now() ? new Date(next) : null;
+// When a new run may be asked for again: RUN_GAP_MINUTES after the last one was asked for or finished, or after
+// the last cancelled request was asked for (a cancel doesn't reset the gap, Issue #213). As in the database.
+function nextRunAt(req, cancelledAt = null) {
+  const times = [cancelledAt ? new Date(cancelledAt).getTime() : 0];
+  if (req) times.push(new Date(req.requested_at).getTime(), req.finished_at ? new Date(req.finished_at).getTime() : 0);
+  const next = Math.max(...times) + RUN_GAP_MINUTES * 60000;
+  return Math.max(...times) > 0 && next > Date.now() ? new Date(next) : null;
 }
 
 async function runNowCard() {
-  const [req, seen] = await Promise.all([api.lastRunRequest(), api.laptopLastSeen()]);
+  const [req, seen, cancelledAt] = await Promise.all([api.lastRunRequest(), api.laptopLastSeen(),
+    api.lastCancelledRunAt().catch(() => null)]);
   const open = req && (req.status === "pending" || req.status === "running");
   // A cycle can outlast the 5-minute poll, which then skips its check-ins: while a run is in
   // progress the laptop is obviously alive, so don't warn that it went quiet.
   const laptop = req && req.status === "running" ? { text: "The laptop is working on it.", warn: false } : laptopLine(seen);
-  const waitUntil = open ? null : nextRunAt(req);
+  const waitUntil = open ? null : nextRunAt(req, cancelledAt);
   const button = el("button", { class: "btn btn-primary", type: "button", disabled: Boolean(open || waitUntil), onclick: async () => {
     button.disabled = true;
     try {
@@ -718,6 +719,8 @@ async function runNowCard() {
   clearTimeout(runCardTimer);
   if (open) {
     runCardTimer = setTimeout(() => { if (parseHash().path === "/sites") route(); }, 10000);
+  } else if (waitUntil) {             // re-enable the button by itself when the gap ends (Issue #213)
+    runCardTimer = setTimeout(() => { if (parseHash().path === "/sites") route(); }, waitUntil.getTime() - Date.now() + 1000);
   }
   return el("section", { class: "card run-now" },
     el("h2", {}, "Run now"),
