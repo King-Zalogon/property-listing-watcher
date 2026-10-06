@@ -507,7 +507,7 @@ def test_the_viewer_is_translated_across_sections_in_spanish(browser, cloud):
         pg.wait_for_selector("article.match")
         expect(pg.locator("header.topbar a[data-nav=matches]")).to_contain_text("Coincidencias")
         assert pg.locator("header.topbar").get_by_role("link", name="Volver a Zalonline").count() == 1
-        expect(pg.locator("footer [data-i18n=footer.copy]")).to_contain_text("Visor privado")
+        expect(pg.locator("footer [data-i18n='footer.copy']")).to_contain_text("Visor privado")
         assert pg.locator("#app-version").count() == 1
         assert pg.locator("html").get_attribute("lang") == "es"
         assert "hace" in pg.locator("main").inner_text()
@@ -531,7 +531,7 @@ def test_a_newcomer_gets_the_welcome_in_spanish_then_creates_a_first_search_from
     ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_NEWCOMER)
     try:
         expect(pg.locator("#welcome")).to_contain_text("Bienvenido a Property Watcher")     # Spanish by default
-        assert "Matches" in pg.locator("header.topbar").inner_text()                         # the rest is still English
+        assert "Coincidencias" in pg.locator("header.topbar").inner_text()                   # the whole viewer, not just the welcome
         pg.locator("#lang-toggle").click()                                                  # ... and English on request
         expect(pg.locator("#welcome")).to_contain_text("Welcome to Property Watcher")
         pg.locator("#lang-toggle").click()
@@ -722,7 +722,7 @@ def test_search_form_rejects_max_below_min_without_saving(page, cloud):
     card = page.locator("form.search-form", has_text="2+ rooms up to USD 75k")
     card.locator("[name=price_min]").fill("90000")
     card.get_by_role("button", name="Save").click()
-    expect(card.locator("[role=alert]")).to_contain_text("Price max must be at least Price min")
+    expect(card.locator("[role=alert]")).to_contain_text("The max must be at least the min for price")
     assert cloud.psql("select price_min is null from search_criteria "
                       "where name = '2+ rooms up to USD 75k'") == "t"
 
