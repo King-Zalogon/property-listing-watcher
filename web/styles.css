@@ -115,8 +115,8 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
                     min-height:36px; cursor:pointer; font:inherit; }
 .segmented button + button { border-left:1px solid var(--border-strong); }
 .segmented button.on { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
-.inline-field { display:inline-flex; align-items:center; gap:var(--space-2); font-size:.9rem; color:var(--text-1); min-height:36px; }
-.inline-field select { width:auto; min-height:36px; }
+.inline-field { display:inline-flex; align-items:center; gap:var(--space-2); font-size:.9rem; color:var(--text-1); min-height:36px; max-width:100%; }
+.inline-field select { width:auto; min-width:0; max-width:100%; min-height:36px; text-overflow:ellipsis; }
 
 /* ---- match cards ---- */
 .matches { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:var(--space-4); }
