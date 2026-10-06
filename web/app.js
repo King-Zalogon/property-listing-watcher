@@ -382,9 +382,9 @@ async function renderMatches(params) {
 
   mount(main, 
     el("h1", {}, t("matches.title")),
-    el("p", { class: "sub" }, t("matches.summary", {
+    el("p", { class: "sub" }, t(rows.length === 1 ? "matches.summary_one" : "matches.summary_many", {
       count: num(rows.length), listing: t(rows.length === 1 ? "matches.listing_one" : "matches.listing_many"),
-      dismissed: dismissed.length ? t("matches.dismissed_count", { count: num(dismissed.length) }) : "",
+      dismissed: dismissed.length ? t(dismissed.length === 1 ? "matches.dismissed_count_one" : "matches.dismissed_count_many", { count: num(dismissed.length) }) : "",
     })),
     fresh, strip, rows.length ? filters : null, list);
 }
@@ -556,7 +556,7 @@ async function renderAll(params) {
     el("span", { class: "muted kind pager-count" }, t("all.page", { page: num(page), pages: num(pages) }))) : null;
 
   mount(main, el("h1", {}, t("all.title")),
-    el("p", { class: "sub" }, t("all.summary", { count: num(everything), listing: t(everything === 1 ? "all.listing_one" : "all.listing_many") })),
+    el("p", { class: "sub" }, t(everything === 1 ? "all.summary_one" : "all.summary_many", { count: num(everything) })),
     fresh, mine && mine.length === 0 ? noSearchBanner() : null, everything ? filters : null,
     range,
     rows.length ? table : el("p", { class: "empty" }, t(page > 1 ? "all.no_page" : everything
