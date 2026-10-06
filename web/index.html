@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,28 +12,28 @@
   <script type="module" src="app.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to main content</a>
+  <a class="skip-link" href="#main" data-i18n="app.skip">Skip to main content</a>
   <header class="topbar" hidden>
     <a class="brand" href="#/">🏠 Property Watcher</a>
-    <nav aria-label="Main">
-      <a href="#/" data-nav="matches">Matches<span id="nav-new" class="nav-badge" hidden></span></a>
-      <a href="#/all" data-nav="all">All listings</a>
-      <a href="#/searches" data-nav="searches">Searches</a>
-      <a href="#/sites" data-nav="sites">Sites &amp; runs</a>
-      <a href="#/requests" data-nav="requests">Add a site</a>
-      <a href="#/account" data-nav="account">Account</a>
+    <nav aria-label="Main" data-i18n-aria="nav.main">
+      <a href="#/" data-nav="matches"><span data-i18n="nav.matches">Matches</span><span id="nav-new" class="nav-badge" hidden></span></a>
+      <a href="#/all" data-nav="all" data-i18n="nav.all">All listings</a>
+      <a href="#/searches" data-nav="searches" data-i18n="nav.searches">Searches</a>
+      <a href="#/sites" data-nav="sites" data-i18n="nav.sites">Sites &amp; runs</a>
+      <a href="#/requests" data-nav="requests" data-i18n="nav.requests">Add a site</a>
+      <a href="#/account" data-nav="account" data-i18n="nav.account">Account</a>
     </nav>
     <div class="topbar-end">
-      <button class="btn btn-small" type="button" id="lang-toggle" aria-label="Idioma / Language" title="Idioma / Language">EN</button>
-      <button class="icon-btn" type="button" id="theme-toggle" aria-label="Toggle light / dark theme" title="Light / dark">🌓</button>
-      <a class="btn btn-small" href="https://zalonline.vercel.app/">Back to Zalonline</a>
-      <button class="btn btn-small" type="button" id="sign-out">Sign out</button>
+      <button class="btn btn-small" type="button" id="lang-toggle" aria-label="Cambiar idioma" title="Cambiar idioma" data-i18n-aria="nav.lang_title" data-i18n-title="nav.lang_title">EN</button>
+      <button class="icon-btn" type="button" id="theme-toggle" aria-label="Toggle light / dark theme" title="Light / dark" data-i18n-aria="nav.toggle_theme" data-i18n-title="nav.theme_title">🌓</button>
+      <a class="btn btn-small" href="https://zalonline.vercel.app/" data-i18n="nav.back">Back to Zalonline</a>
+      <button class="btn btn-small" type="button" id="sign-out" data-i18n="nav.sign_out">Sign out</button>
     </div>
   </header>
   <main id="main" tabindex="-1">
-    <p class="muted loading">Loading…</p>
+    <p class="muted loading" data-i18n="app.loading">Loading…</p>
   </main>
-  <footer class="app-footer">Private viewer · data is a copy synced from the laptop · source links point to the original listings.
+  <footer class="app-footer"><span data-i18n="footer.copy">Private viewer · data is a copy synced from the laptop · source links point to the original listings.</span>
     <p id="app-version" class="app-version" role="status"></p></footer>
 </body>
 </html>

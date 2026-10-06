@@ -1,6 +1,7 @@
 """Offline parser tests against saved raw-HTTP fixtures (M1 Changes #3, #4, #6)."""
 from decimal import Decimal
 
+from watcher.normalize import parse_m2
 from watcher.platforms.tokko import TokkoAdapter
 
 from .conftest import BASE_URL, fixture
@@ -53,6 +54,10 @@ def test_m2_decimal_dot(fake_site):
     _, by = _by_id(fake_site, "venta_page1.html")
     assert by["7928714"].total_m2 == Decimal("149.67")  # dot = decimal here
     assert by["8047367"].total_m2 == Decimal("47.46")
+
+
+def test_m2_with_mts_prefix_and_period():
+    assert parse_m2("mts. 6.00") == Decimal("6.00")
 
 
 def test_dual_money_takes_sale_price_not_expensas(fake_site):
