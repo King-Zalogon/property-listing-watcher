@@ -811,8 +811,28 @@ def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
     expect(page.locator("section.run-now")).to_contain_text("Last run failed 10 min ago: The laptop stopped")
     page.get_by_role("button", name="Run now").click()
     page.get_by_role("button", name="Cancel").click()
-    expect(page.locator("section.run-now").get_by_role("button", name="Run now")).to_be_enabled()
-    assert cloud.psql("select count(*) from run_requests where status = 'pending'") == "0"
+    try:
+        assert cloud.psql("select count(*) from run_requests where status = 'pending'") == "0"
+        # A cancel doesn't reset the 5-minute gap (Issue #213): the card says when the next run can be asked for.
+        expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")
+        expect(page.locator("section.run-now").get_by_role("button", name="Run now")).to_be_disabled()
+    finally:
+        cloud.psql("delete from sync_meta where key = 'last_cancelled_run_request_at'")
+
+
+def test_the_run_now_button_comes_back_by_itself_when_the_gap_ends(page, cloud):
+    """Issue #213: no reload needed once the 5-minute gap is over."""
+    cloud.psql("insert into run_requests (status, result, requested_at, finished_at) values "
+               "('done', 'gap test', now() - interval '6 minutes', now() - interval '4 minutes 57 seconds')")
+    try:
+        _sign_in(page)
+        page.wait_for_selector("article.match")
+        page.goto(cloud.url + "/#/sites")
+        button = page.locator("section.run-now").get_by_role("button", name="Run now")
+        expect(button).to_be_disabled()
+        expect(button).to_be_enabled(timeout=15000)
+    finally:
+        cloud.psql("delete from run_requests where result = 'gap test'")
 
 
 def test_the_new_matches_badge_is_never_carried_over_to_the_next_person(page, cloud):
