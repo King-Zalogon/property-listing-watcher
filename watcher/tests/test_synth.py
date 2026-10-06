@@ -9,11 +9,18 @@ from watcher.onboarding.eval import evaluate
 
 from .conftest import FakeResponse, fixture
 
+ISSUE_112_PAGES = {
+    "marcolini_resultados_venta.html", "ashardjian_ventacasa.html", "ashardjian_ventadeptos.html",
+    "lopezmagnolio_venta.html", "desimonegrillo_venta.html", "oppel_venta.html",
+}
+
 
 def test_synthesizer_matches_every_known_adapter():
     for row in evaluate():
         assert row.recall == 1.0, f"{row.page}: found {row.found} of {row.truth}"
         assert row.price_agree == 1.0, f"{row.page}: prices disagree"
+        if row.page in ISSUE_112_PAGES:
+            assert row.found == row.truth, f"{row.page}: found {row.found}, expected exactly {row.truth}"
 
 
 def test_synthesizer_finds_surfaces_where_the_card_shows_them():
@@ -21,6 +28,31 @@ def test_synthesizer_finds_surfaces_where_the_card_shows_them():
     assert m2["venta_page1.html"] == 1.0
     assert m2["mandia_sale_p1.html"] == 1.0
     assert m2["elite_venta.html"] >= 0.9
+    assert m2["ashardjian_ventacasa.html"] == 1.0
+    assert m2["desimonegrillo_venta.html"] >= 0.9
+
+
+def test_synthesizer_reads_embedded_inertia_json_without_running_it():
+    from watcher.onboarding.eval import INDEX_URLS
+
+    spec, score = synth.synthesize(
+        fixture("marcolini_resultados_venta.html"),
+        index_url=INDEX_URLS["marcolini_resultados_venta.html"],
+        base_url="https://marcoliniprop.com",
+    )
+    assert spec["source_type"] == "structured"
+    assert spec["json"] == {"selector": 'script[data-page="app"]', "path": "props.propiedades.data"}
+    assert spec["enumeration"]["index_urls"] == ["/resultados-de-busqueda?operacion=venta"]
+    assert spec["enumeration"]["pagination"] == {"type": "query", "param": "page"}
+    assert len(score.listings) == 9 and all(pl.native_price is not None for pl in score.listings)
+
+
+@pytest.mark.parametrize("page", sorted(ISSUE_112_PAGES))
+def test_synthesizer_keeps_the_reviewed_sale_catalog_url(page):
+    from watcher.onboarding.eval import INDEX_URLS
+
+    row = next(row for row in evaluate() if row.page == page)
+    assert row.spec["enumeration"]["index_urls"] == [INDEX_URLS[page]]
 
 
 def test_nothing_proposed_for_a_page_without_listings():

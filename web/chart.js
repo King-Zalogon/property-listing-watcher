@@ -2,6 +2,7 @@
 // watcher/services/price_history.py. Single series: no legend; the section
 // title names it. Values are also in the change table (tooltips never gate).
 import { el, fmtDate, money, pct } from "./ui.js";
+import { getLocale, t } from "./i18n.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -40,11 +41,11 @@ function build(points, until, { width, height, left, xTicks }) {
   const y = (v) => +(top + (1 - (v - yLo) / (yHi - yLo)) * ph).toFixed(1);
 
   const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "img",
-    "aria-label": `Price over time from ${fmtDate(points[0].at)} to ${fmtDate(until)}. Values are listed in the table below.` });
+    "aria-label": t("chart.aria", { from: fmtDate(points[0].at), to: fmtDate(until) }) });
   for (const v of ticks) {
     root.append(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(v), y2: y(v) }));
     root.append(svg("text", { class: "axis", x: left - 8, y: y(v), "text-anchor": "end", "dominant-baseline": "middle" },
-      Math.round(v).toLocaleString("es-AR")));
+      Math.round(v).toLocaleString(getLocale())));
   }
   const fracs = xTicks === 3 ? [0, 0.5, 1] : [0, 1];
   fracs.forEach((f, i) => {
@@ -81,7 +82,7 @@ export function priceChart(container, points, until) {
     ? { width: 360, height: 220, left: 56, xTicks: 2 }
     : { width: 720, height: 240, left: 72, xTicks: 3 });
   fig.append(chart.root, tip,
-    el("figcaption", { class: "kind" }, `Price as published (${points[0].currency}). Axis does not start at zero.`));
+    el("figcaption", { class: "kind" }, t("chart.caption", { currency: points[0].currency })));
   container.append(fig);
 
   function show(i) {

@@ -499,6 +499,30 @@ def _fresh_spanish_page(browser, cloud, email, password):
     return ctx, pg
 
 
+def test_the_viewer_is_translated_across_sections_in_spanish(browser, cloud):
+    ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_VIEWER)
+    try:
+        pg.wait_for_selector("article.match")
+        expect(pg.locator("header.topbar a[data-nav=matches]")).to_contain_text("Coincidencias")
+        assert pg.locator("header.topbar").get_by_role("link", name="Volver a Zalonline").count() == 1
+        expect(pg.locator("footer [data-i18n=footer.copy]")).to_contain_text("Visor privado")
+        assert pg.locator("#app-version").count() == 1
+        assert pg.locator("html").get_attribute("lang") == "es"
+        assert "hace" in pg.locator("main").inner_text()
+
+        for path, heading in (("/all", "Todas las publicaciones"), ("/searches", "Búsquedas"),
+                              ("/sites", "Sitios y corridas"), ("/requests", "Proponer un sitio")):
+            pg.goto(cloud.url + "/#" + path)
+            expect(pg.locator("main h1")).to_have_text(heading)
+        pg.goto(cloud.url + "/#/listing/2")
+        expect(pg.locator("main h2").filter(has_text="Historial de precios")).to_be_visible()
+        pg.locator("#lang-toggle").click()
+        expect(pg.locator("main h2").filter(has_text="Price history")).to_be_visible()
+        assert pg.locator("html").get_attribute("lang") == "en"
+    finally:
+        ctx.close()
+
+
 def test_a_newcomer_gets_the_welcome_in_spanish_then_creates_a_first_search_from_an_example(browser, cloud):
     newcomer = cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])
     cloud.psql(f"delete from search_criteria where user_id = '{newcomer}'; delete from user_state where user_id = '{newcomer}'")
@@ -787,3 +811,40 @@ def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
     page.get_by_role("button", name="Cancel").click()
     expect(page.locator("section.run-now").get_by_role("button", name="Run now")).to_be_enabled()
     assert cloud.psql("select count(*) from run_requests where status = 'pending'") == "0"
+
+
+def test_a_member_deletes_her_data_from_the_account_page_and_the_owner_is_sent_to_the_laptop(open_as, cloud):
+    """Issue #166: typed confirmation, then only her rows go; the owner's card explains where to delete."""
+    ana = cloudstack.user_id_for(cloudstack.DEMO_MEMBER[0])
+    tables = ("triage", "search_criteria", "user_state", "user_matches")
+    cloud.psql("".join(f"drop table if exists bk_{t}; create table bk_{t} as select * from {t} where user_id = '{ana}';"
+                       for t in tables)
+               + f"drop table if exists bk_req; create table bk_req as select id from site_requests where requested_by = '{ana}';")
+    owner_searches = cloud.psql(f"select count(*) from search_criteria where user_id <> '{ana}'")
+    try:
+        assert int(cloud.psql(f"select count(*) from search_criteria where user_id = '{ana}'")) >= 1
+        page = open_as(*cloudstack.DEMO_MEMBER)
+        page.wait_for_selector("article.match")
+        page.goto(cloud.url + "/#/account")
+        card = page.locator("#delete-data")
+        expect(card).to_contain_text("Delete my data")
+        button = card.get_by_role("button", name="Delete my data")
+        expect(button).to_be_disabled()
+        page.get_by_label("Type DELETE to confirm").fill("delete")       # the exact word, nothing else
+        expect(button).to_be_disabled()
+        page.get_by_label("Type DELETE to confirm").fill("DELETE")
+        button.click()
+        expect(page.locator("#delete-status")).to_contain_text("Done: deleted")
+        for t in tables:
+            assert cloud.psql(f"select count(*) from {t} where user_id = '{ana}'") == "0", t
+        assert cloud.psql(f"select count(*) from search_criteria where user_id <> '{ana}'") == owner_searches
+
+        owner = open_as(cloudstack.DEMO_VIEWER[0], cloudstack.DEMO_VIEWER[1])
+        owner.wait_for_selector("article.match")
+        owner.goto(cloud.url + "/#/account")
+        expect(owner.locator("#delete-data")).to_contain_text("delete them there, in the local app")
+        assert owner.locator("#delete-data button").count() == 0
+    finally:
+        cloud.psql("".join(f"delete from {t} where user_id = '{ana}'; insert into {t} select * from bk_{t}; "
+                           f"drop table bk_{t};" for t in tables)
+                   + f"update site_requests set requested_by = '{ana}' where id in (select id from bk_req); drop table bk_req;")

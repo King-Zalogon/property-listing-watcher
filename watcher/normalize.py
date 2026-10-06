@@ -70,7 +70,9 @@ def parse_m2(text):
     """('47.46 m2') -> Decimal('47.46'). Dot is the decimal separator here."""
     if not text:
         return None
-    m = _NUM_RE.search(text)
+    # Some catalog templates prefix the value with ``mts.``; the trailing dot
+    # in that unit must not be mistaken for the numeric value itself.
+    m = re.search(r"\d[\d.,]*", text)
     if not m:
         return None
     num = m.group(0).replace(",", ".")
