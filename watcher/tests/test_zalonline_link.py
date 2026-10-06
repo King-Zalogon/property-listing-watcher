@@ -21,7 +21,7 @@ def test_the_sign_in_and_unconfigured_screens_offer_it_too():
     js = (WEB / "app.js").read_text(encoding="utf-8")
     assert f'const ZALONLINE_WORKSPACE_URL = "{PORTAL}";' in js
     body = js[js.index("function workspaceLink"):js.index("// ---- routing")]
-    assert 'el("a", { class: "btn", href: ZALONLINE_WORKSPACE_URL }, "Back to Zalonline")' in body
+    assert 'el("a", { class: "btn", href: ZALONLINE_WORKSPACE_URL }, t("nav.back"))' in body
     for screen in ("function renderUnconfigured", "function renderLogin"):
         start = js.index(screen)
         end = js.index("\nfunction ", start + 10) if "\nfunction " in js[start + 10:] else len(js)

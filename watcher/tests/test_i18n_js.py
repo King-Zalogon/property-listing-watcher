@@ -12,7 +12,7 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 
 
 def _node(expression):
-    script = f'import {{ DICT, t, getLang, DEFAULT_LANG, LANGS }} from "{I18N.as_uri()}";' \
+    script = f'import {{ DICT, t, getLang, getLocale, LOCALES, DEFAULT_LANG, LANGS }} from "{I18N.as_uri()}";' \
              f"console.log(JSON.stringify({expression}));"
     out = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script],
                          capture_output=True, text=True, encoding="utf-8")
@@ -22,6 +22,16 @@ def _node(expression):
 
 def test_spanish_is_the_default_and_both_languages_exist():
     assert _node("[DEFAULT_LANG, LANGS, getLang()]") == ["es", ["es", "en"], "es"]
+
+
+def test_locale_mapping_and_viewer_copy_cover_each_section():
+    assert _node('[LOCALES, getLocale("es"), getLocale("en")]') == [
+        {"es": "es-AR", "en": "en-US"}, "es-AR", "en-US"
+    ]
+    keys = _node("Object.keys(DICT.es)")
+    for key in ("nav.matches", "all.title", "listing.price_history", "sites.title", "requests.title",
+                "searches.title", "time.days_many", "chart.caption", "footer.copy"):
+        assert key in keys
 
 
 def test_every_text_exists_in_both_languages():

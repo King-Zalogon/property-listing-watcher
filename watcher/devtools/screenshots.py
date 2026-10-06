@@ -394,6 +394,23 @@ def compare(shots, out_dir, baseline_dir, *, tolerance=0.001):
         s.diff_path = rel.as_posix()
 
 
+# Playwright intermittently fails a capture with a protocol error that has nothing
+# to do with the page (Issue #200; seen on PRs #186/#188). Retry that one error once.
+_TRANSIENT_CAPTURE_ERROR = "Unable to capture screenshot"
+
+
+def _screenshot(page, dest, log, *, pause=1.0):
+    """``page.screenshot`` with a single retry on Playwright's transient capture error."""
+    try:
+        page.screenshot(path=str(dest), full_page=True, animations="disabled")
+    except Exception as exc:
+        if _TRANSIENT_CAPTURE_ERROR not in str(exc):
+            raise
+        log(f"  retrying {dest.name}: {_TRANSIENT_CAPTURE_ERROR}")
+        time.sleep(pause)
+        page.screenshot(path=str(dest), full_page=True, animations="disabled")
+
+
 def _capture_combo(browser, base_url, state, out_dir, scenario, vp, theme, pages, audit, log,
                    target=None):
     target = target or _Target("local")
@@ -422,7 +439,7 @@ def _capture_combo(browser, base_url, state, out_dir, scenario, vp, theme, pages
             rel = Path(f"{target.prefix}{scenario}") / f"{name}--{vp}--{theme}.png"
             dest = out_dir / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=str(dest), full_page=True, animations="disabled")
+            _screenshot(page, dest, log)
             shot = Shot(scenario, name, vp, theme, rel.as_posix(),
                         status=resp.status if resp else 0, console_errors=list(errors))
             if audit and name not in target.unaudited:

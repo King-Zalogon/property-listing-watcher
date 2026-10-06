@@ -25,10 +25,14 @@ class DigestCloud(FakeCloud):
         self.states = {s["user_id"]: dict(s) for s in states}
         self.emails = {ANA: "ana@example.com", BETO: "beto@example.com"}
         self.updates = []
+        self.dismissed = {}                     # user_id -> listing ids dismissed on the web
 
     def select(self, table, params=None):
         if table == "user_state":
             return [dict(s) for s in self.states.values()]
+        if table == "triage":
+            user = params["user_id"][3:]
+            return [{"listing_id": lid} for lid in self.dismissed.get(user, ())]
         return super().select(table, params)
 
     def update(self, table, filters, values, returning=False):
@@ -175,3 +179,33 @@ def test_a_cloud_without_the_table_only_warns(world):
     report = SyncReport()
     assert send_digests(NoTable([]), report, {}, OWNER, now=world["now"], sender=Mailbox()) == 0
     assert any("digests skipped" in w for w in report.warnings)
+
+
+# -- Issue #209 ----------------------------------------------------------------------------------------------
+
+def test_switching_the_digest_off_and_on_again_starts_from_that_moment(world):
+    cloud, mail = DigestCloud([_state(ANA, digest=False, sent_ago=timedelta(days=60), now=world["now"])]), Mailbox()
+    send_digests(cloud, SyncReport(), _sets(world), OWNER, now=world["now"], sender=mail)
+    assert cloud.states[ANA]["digest_sent_at"] is None                          # opted out: baseline forgotten
+    cloud.states[ANA]["prefs"]["digest"] = True                                 # back on, weeks later
+    later = world["now"] + timedelta(minutes=5)
+    assert send_digests(cloud, SyncReport(), _sets(world), OWNER, now=later, sender=mail) == 0
+    assert mail.sent == [] and cloud.states[ANA]["digest_sent_at"] == later.isoformat()   # no flood
+
+
+def test_a_cloud_error_saving_the_baseline_only_warns(world):
+    class FailingUpdate(DigestCloud):
+        def update(self, table, filters, values, returning=False):
+            raise CloudError("PATCH /user_state: HTTP 503")
+
+    cloud, mail, report = FailingUpdate([_state(ANA, sent_ago=timedelta(hours=3), now=world["now"])]), Mailbox(), SyncReport()
+    assert send_digests(cloud, report, _sets(world), OWNER, now=world["now"], sender=mail) == 1   # no exception
+    assert len(mail.sent) == 1 and any("baseline" in w and "not saved" in w for w in report.warnings)
+
+
+def test_a_dismissed_new_match_is_not_counted_but_its_price_drop_is(world):
+    cloud = DigestCloud([_state(ANA, sent_ago=timedelta(hours=3), now=world["now"])])
+    cloud.dismissed = {ANA: [world["new"].id, world["dropped"].id]}
+    mail = Mailbox()
+    send_digests(cloud, SyncReport(), _sets(world), OWNER, now=world["now"], sender=mail)
+    assert mail.sent[0][1] == "Property Watcher: 1 price drop"                  # the dismissed new one is gone

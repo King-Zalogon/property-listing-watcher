@@ -1,5 +1,6 @@
 // Tiny DOM + formatting helpers. All text goes in via textContent (el()),
 // never innerHTML: listing data comes from third-party sites.
+import { getLocale, t } from "./i18n.js";
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -30,10 +31,8 @@ export function add(parent, ...kids) {
   return parent;
 }
 
-const PCT = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: "exceptZero" });
-const PCT0 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0, signDisplay: "exceptZero" });
 export function pct(v, digits = 1) {
-  return `${(digits ? PCT : PCT0).format(v)}%`;
+  return `${new Intl.NumberFormat(getLocale(), { maximumFractionDigits: digits ? 1 : 0, minimumFractionDigits: digits ? 1 : 0, signDisplay: "exceptZero" }).format(v)}%`;
 }
 
 // Only http(s) links from listing data (no javascript: URLs).
@@ -46,15 +45,12 @@ export function safeUrl(url) {
   }
 }
 
-const NUM = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 });
-const DEC = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 });
-
 export function num(v) {
-  return v === null || v === undefined || v === "" ? "—" : NUM.format(Number(v));
+  return v === null || v === undefined || v === "" ? "—" : new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 0 }).format(Number(v));
 }
 
 export function dec(v) {
-  return v === null || v === undefined || v === "" ? "—" : DEC.format(Number(v));
+  return v === null || v === undefined || v === "" ? "—" : new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 2 }).format(Number(v));
 }
 
 export function money(currency, v) {
@@ -63,20 +59,19 @@ export function money(currency, v) {
 
 export function fmtDate(d, short = false) {
   const date = d instanceof Date ? d : new Date(d);
-  const dd = String(date.getDate()).padStart(2, "0");
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const yyyy = date.getFullYear();
-  return short ? `${dd}/${mm}/${String(yyyy).slice(2)}` : `${dd}/${mm}/${yyyy}`;
+  return new Intl.DateTimeFormat(getLocale(), short
+    ? { day: "2-digit", month: "2-digit", year: "2-digit" }
+    : { day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
 }
 
 export function ago(d, now = new Date()) {
-  if (!d) return "never";
+  if (!d) return t("time.never");
   const secs = Math.floor((now - new Date(d)) / 1000);
-  if (secs < 60) return "just now";
-  if (secs < 3600) return `${Math.floor(secs / 60)} min ago`;
-  if (secs < 86400 - 1800) return `${Math.max(1, Math.round(secs / 3600))} h ago`;
+  if (secs < 60) return t("time.now");
+  if (secs < 3600) return t("time.minutes", { count: num(Math.floor(secs / 60)) });
+  if (secs < 86400 - 1800) return t("time.hours", { count: num(Math.max(1, Math.round(secs / 3600))) });
   const days = Math.max(1, Math.floor(secs / 86400));
-  return days === 1 ? "1 day ago" : `${days} days ago`;
+  return t(days === 1 ? "time.days_one" : "time.days_many", { count: num(days) });
 }
 
 let toastTimer;

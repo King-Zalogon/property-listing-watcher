@@ -8,7 +8,7 @@
 import { api, ApiError, currentEmail, currentUserId, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
 import { priceChart } from "./chart.js";
-import { getLang, hasChosenLang, setLang, t } from "./i18n.js";
+import { getLang, getLocale, hasChosenLang, setLang, t } from "./i18n.js";
 import { noSearchBanner, renderStart, renderWelcomePage, welcomeCard } from "./onboarding.js";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZES, pageCount, pageWindow } from "./pager.js";
 import { add, ago, dec, el, fmtDate, money, mount, num, pct, safeUrl, toast } from "./ui.js";
@@ -19,7 +19,7 @@ const ZALONLINE_WORKSPACE_URL = "https://zalonline.vercel.app/";
 
 function workspaceLink() {
   return el("div", { class: "workspace-return" },
-    el("a", { class: "btn", href: ZALONLINE_WORKSPACE_URL }, "Back to Zalonline"));
+    el("a", { class: "btn", href: ZALONLINE_WORKSPACE_URL }, t("nav.back")));
 }
 
 // ---- routing ----------------------------------------------------------------
@@ -46,6 +46,9 @@ if (langToggle) {
 }
 
 async function route() {
+  document.querySelectorAll("[data-i18n]").forEach((node) => { node.textContent = t(node.dataset.i18n); });
+  document.querySelectorAll("[data-i18n-aria]").forEach((node) => { node.setAttribute("aria-label", t(node.dataset.i18nAria)); });
+  document.querySelectorAll("[data-i18n-title]").forEach((node) => { node.title = t(node.dataset.i18nTitle); });
   if (langToggle) langToggle.textContent = getLang() === "es" ? "EN" : "ES";   // the language you would switch to
   document.documentElement.lang = getLang();
   renderVersion();
@@ -72,10 +75,10 @@ async function route() {
     else if (path === "/requests") await renderRequests();
     else await renderMatches(params);
   } catch (err) {
-    if (err instanceof ApiError && err.status === 401) return renderLogin("Your session ended. Please sign in again.");
-    mount(main, el("h1", {}, "Something went wrong"),
+    if (err instanceof ApiError && err.status === 401) return renderLogin(t("app.session_ended"));
+    mount(main, el("h1", {}, t("app.error")),
       el("div", { class: "banner bad", role: "alert" }, err.message || String(err)),
-      el("button", { class: "btn", type: "button", onclick: route }, "Try again"));
+      el("button", { class: "btn", type: "button", onclick: route }, t("app.retry")));
   }
 }
 
@@ -100,12 +103,12 @@ async function renderNewBadge(force = false) {
   const n = newBadgeCache.count;
   slot.hidden = n <= 0;
   slot.textContent = n > 0 ? String(n) : "";
-  slot.title = n > 0 ? `${n} new since your last visit` : "";
+  slot.title = n > 0 ? t("matches.new_since_visit", { count: num(n) }) : "";
 }
 
 // ---- version ------------------------------------------------------------------------
 
-const versionText = (v) => v ? `v${v.version}${v.commit ? ` (${v.commit}${v.branch && v.branch !== "main" ? `, ${v.branch}` : ""})` : ""}` : "unknown";
+const versionText = (v) => v ? `v${v.version}${v.commit ? ` (${v.commit}${v.branch && v.branch !== "main" ? `, ${v.branch}` : ""})` : ""}` : t("version.unknown");
 
 // "Viewer v0.5.0 (64ad320) · laptop v0.5.0 (64ad320)", with a warning when the two differ (Issue #180).
 let syncVersionCache = { at: 0, value: null };
@@ -121,10 +124,10 @@ async function renderVersion() {
     laptop = syncVersionCache.value;
   }
   const mine = viewer && viewer.version ? viewer : null;
-  const parts = [`Viewer ${versionText(mine)}`];
-  if (laptop) parts.push(`${laptop.where === "hosted" ? "hosted runner" : "laptop"} ${versionText(laptop)}`);
+  const parts = [`${t("version.viewer")} ${versionText(mine)}`];
+  if (laptop) parts.push(`${t(laptop.where === "hosted" ? "version.hosted" : "version.laptop")} ${versionText(laptop)}`);
   const differ = mine && laptop && (mine.version !== laptop.version || (mine.commit && laptop.commit && mine.commit !== laptop.commit));
-  slot.textContent = parts.join(" · ") + (differ ? " · ⚠ different versions: update the older one" : "");
+  slot.textContent = parts.join(" · ") + (differ ? ` · ⚠ ${t("version.differs")}` : "");
   slot.classList.toggle("warn", Boolean(differ));
 }
 
@@ -133,8 +136,8 @@ async function renderVersion() {
 function renderUnconfigured() {
   topbar.hidden = true;
   mount(main, el("div", { class: "login card" },
-    el("h1", {}, "Not configured"),
-    el("p", { class: "muted" }, "config.js has no Supabase URL / anon key. Set SUPABASE_URL and SUPABASE_ANON_KEY in the Vercel project and redeploy."),
+    el("h1", {}, t("app.not_configured")),
+    el("p", { class: "muted" }, t("app.config_help")),
     workspaceLink()));
 }
 
@@ -143,7 +146,7 @@ function renderLogin(message) {
   const error = el("div", { class: "banner bad", role: "alert", hidden: !message }, message || "");
   const email = el("input", { type: "email", name: "email", autocomplete: "username", required: true, id: "email" });
   const password = el("input", { type: "password", name: "password", autocomplete: "current-password", required: true, id: "password" });
-  const submit = el("button", { class: "btn btn-primary", type: "submit" }, "Sign in");
+  const submit = el("button", { class: "btn btn-primary", type: "submit" }, t("app.sign_in"));
   const form = el("form", { class: "login card", onsubmit: async (e) => {
     e.preventDefault();
     submit.disabled = true;
@@ -158,10 +161,10 @@ function renderLogin(message) {
     }
   } },
     el("h1", {}, "🏠 Property Watcher"),
-    el("p", { class: "muted" }, "Sign in to browse the listings your laptop found."),
+    el("p", { class: "muted" }, t("app.sign_in_help")),
     error,
-    el("label", { class: "field", for: "email" }, el("span", {}, "E-mail"), email),
-    el("label", { class: "field", for: "password" }, el("span", {}, "Password"), password),
+    el("label", { class: "field", for: "email" }, el("span", {}, t("app.email")), email),
+    el("label", { class: "field", for: "password" }, el("span", {}, t("app.password")), password),
     submit,
     workspaceLink());
   mount(main, form);
@@ -203,8 +206,8 @@ function vsArea(listing) {
   const value = listing.vs_area_pct;
   const cls = value <= -5 ? "below" : value >= 5 ? "above" : "";
   return el("span", { class: `vs-area ${cls}`,
-    title: `Area median USD ${num(listing.area_median)}/m² across ${listing.area_count} active listings in ${listing.neighborhood}` },
-    `${pct0(value)} vs area`);
+    title: t("matches.area_title", { median: num(listing.area_median), count: num(listing.area_count), neighborhood: listing.neighborhood }) },
+    `${pct0(value)} ${t("matches.vs_area")}`);
 }
 
 // ---- since your last visit (Issue #159) -------------------------------------------------
@@ -240,23 +243,23 @@ function isDismissed(listing, drops) {
 
 function badges(listing) {
   const out = [];
-  if (listing.is_new) out.push(el("span", { class: "badge badge-new" }, "NEW"));
-  if (listing.status === "reserved") out.push(el("span", { class: "badge badge-reserved" }, "RESERVED"));
+  if (listing.is_new) out.push(el("span", { class: "badge badge-new" }, t("matches.new_badge")));
+  if (listing.status === "reserved") out.push(el("span", { class: "badge badge-reserved" }, t("matches.reserved")));
   if (listing.price_change_pct !== null && listing.price_change_pct !== undefined) {
     const down = listing.price_change_pct < 0;
     out.push(el("span", { class: `badge ${down ? "badge-down" : "badge-up"}` },
-      `${down ? "down" : "up"} ${pct(listing.price_change_pct, 0)}`));
+      `${t(down ? "matches.down" : "matches.up")} ${pct(listing.price_change_pct, 0)}`));
   }
   const dismissed = listing.eff_dismissed !== undefined ? listing.eff_dismissed : Boolean(triageOf(listing).dismissed_at);
-  if (dismissed) out.push(el("span", { class: "badge badge-muted" }, "DISMISSED"));
-  else if (listing.restored_by_drop) out.push(el("span", { class: "badge badge-down" }, "BACK: PRICE DROPPED"));
+  if (dismissed) out.push(el("span", { class: "badge badge-muted" }, t("matches.dismissed_badge")));
+  else if (listing.restored_by_drop) out.push(el("span", { class: "badge badge-down" }, t("matches.back_price_drop")));
   return out;
 }
 
 async function freshnessLine() {
   const last = await api.lastPush().catch(() => null);
   return el("p", { class: "muted kind" },
-    last ? `Last synced from the laptop ${ago(last)} (${fmtDate(new Date(last))}).` : "Not synced from the laptop yet.");
+    last ? t("freshness.last", { when: ago(last), date: fmtDate(new Date(last)) }) : t("freshness.never"));
 }
 
 // ---- matches ----------------------------------------------------------------------
@@ -266,15 +269,15 @@ async function freshnessLine() {
 const sortText = (v) => ((v || "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() || null);
 const sortNum = (v) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
 const SORTS = {
-  cost_m2: ["Cost/m²", (m) => sortNum(m.cost_per_m2), "asc"],
-  price: ["Price", (m) => sortNum(m.usd_price), "asc"],
-  newest: ["First seen", (m) => (m.first_seen ? new Date(m.first_seen).getTime() : null), "desc"],
-  vs_area: ["Cheapest vs area", (m) => sortNum(m.vs_area_pct), "asc"],
-  m2: ["m²", (m) => sortNum(m.m2), "desc"],
-  rooms: ["Rooms", (m) => sortNum(m.rooms), "asc"],
-  neighborhood: ["Neighborhood", (m) => sortText(m.neighborhood), "asc"],
-  address: ["Address", (m) => sortText(m.address_block), "asc"],
-  site: ["Site", (m) => sortText(m.site && m.site.name), "asc"],
+  cost_m2: ["sort.cost_m2", (m) => sortNum(m.cost_per_m2), "asc"],
+  price: ["sort.price", (m) => sortNum(m.usd_price), "asc"],
+  newest: ["sort.newest", (m) => (m.first_seen ? new Date(m.first_seen).getTime() : null), "desc"],
+  vs_area: ["sort.vs_area", (m) => sortNum(m.vs_area_pct), "asc"],
+  m2: ["sort.m2", (m) => sortNum(m.m2), "desc"],
+  rooms: ["sort.rooms", (m) => sortNum(m.rooms), "asc"],
+  neighborhood: ["sort.neighborhood", (m) => sortText(m.neighborhood), "asc"],
+  address: ["sort.address", (m) => sortText(m.address_block), "asc"],
+  site: ["sort.site", (m) => sortText(m.site && m.site.name), "asc"],
 };
 
 function sortRows(rows, sort, dir) {
@@ -337,60 +340,61 @@ async function renderMatches(params) {
     setParams(p);
   };
   const sortSelect = el("select", { onchange: (e) => setSort(e.target.value),
-    "aria-label": "Sort" }, Object.entries(SORTS).map(([k, [label]]) => el("option", { value: k, selected: k === sort }, label)));
+    "aria-label": t("matches.sort") }, Object.entries(SORTS).map(([k, [label]]) => el("option", { value: k, selected: k === sort }, t(label))));
   const dirButton = el("button", { type: "button", class: "btn sort-dir", "data-dir": dir,
-    "aria-label": `Sort direction: ${dir === "asc" ? "ascending" : "descending"}. Activate to reverse.`,
-    title: dir === "asc" ? "Ascending (click to reverse)" : "Descending (click to reverse)",
+    "aria-label": `${t("matches.sort_direction")}: ${t(dir === "asc" ? "matches.ascending" : "matches.descending")}. ${t("matches.reverse_hint")}`,
+    title: t(dir === "asc" ? "matches.reverse_ascending" : "matches.reverse_descending"),
     onclick: () => update("dir", dir === "asc" ? "desc" : "asc") }, dir === "asc" ? "▲" : "▼");
   let seenN = seenCount;  // ticking a card's box updates the count in place (no re-render)
   const hideSeenBtn = el("button", { type: "button", id: "hide-seen", class: hideSeen ? "on" : "",
     "aria-pressed": String(hideSeen),
-    title: hideSeen ? "Showing only unseen listings. Click to show seen ones again."
-      : "Hide the listings you have marked as seen.",
+    title: hideSeen ? t("matches.show_seen_title") : t("matches.hide_seen_title"),
     onclick: () => { saveHideSeen(!hideSeen); update("hide_seen", hideSeen ? "0" : "1"); } },
-  `Hide seen (${seenN})`);
-  const onSeenChange = (delta) => { seenN += delta; hideSeenBtn.textContent = `Hide seen (${seenN})`; };
+  t("matches.hide_seen", { count: num(seenN) }));
+  const onSeenChange = (delta) => { seenN += delta; hideSeenBtn.textContent = t("matches.hide_seen", { count: num(seenN) }); };
   const filters = el("div", { class: "filter-bar" },
-    el("div", { class: "segmented", role: "group", "aria-label": "Show" },
-      seg("open", `Open (${scoped.length - dismissed.length})`), seg("dismissed", `Dismissed (${dismissed.length})`)),
-    searches.length > 1 ? el("label", { class: "inline-field" }, "Search",
+    el("div", { class: "segmented", role: "group", "aria-label": t("matches.show") },
+      seg("open", t("matches.open", { count: num(scoped.length - dismissed.length) })),
+      seg("dismissed", t("matches.dismissed", { count: num(dismissed.length) }))),
+    searches.length > 1 ? el("label", { class: "inline-field" }, t("matches.search"),
       el("select", { onchange: (e) => update("search", e.target.value) },
-        el("option", { value: "" }, "All searches"),
+        el("option", { value: "" }, t("matches.all_searches")),
         searches.map((s) => el("option", { value: s, selected: s === search }, s)))) : null,
-    el("label", { class: "inline-field" }, "Sort", sortSelect), dirButton,
-    el("div", { class: "segmented", role: "group", "aria-label": "Seen listings" }, hideSeenBtn));
+    el("label", { class: "inline-field" }, t("matches.sort"), sortSelect), dirButton,
+    el("div", { class: "segmented", role: "group", "aria-label": t("matches.seen_group") }, hideSeenBtn));
 
   renderNewBadge(true);
   const strip = baseline && (sinceNew.length || sinceDrops.length)
     ? el("div", { class: "since-strip", id: "since-strip", role: "status" },
-      el("span", {}, "Since your last visit ", el("span", { class: "muted", title: fmtDate(baseline, true) }, `(${ago(baseline)})`), ": "),
-      sinceNew.length ? el("strong", {}, `${sinceNew.length} new`) : null,
+      el("span", {}, `${t("matches.since")} `, el("span", { class: "muted", title: fmtDate(baseline, true) }, `(${ago(baseline)})`), ": "),
+      sinceNew.length ? el("strong", {}, `${num(sinceNew.length)} ${t("matches.new")}`) : null,
       sinceNew.length && sinceDrops.length ? " · " : null,
-      sinceDrops.length ? el("strong", {}, `${sinceDrops.length} price drop${sinceDrops.length === 1 ? "" : "s"}`) : null,
-      changedOnly ? el("a", { href: "#/", onclick: (e) => { e.preventDefault(); update("changed", null); } }, "show all matches")
-        : el("a", { href: "#/", onclick: (e) => { e.preventDefault(); update("changed", "1"); } }, "show only these"))
-    : (baseline ? el("p", { class: "muted kind", id: "since-strip" }, `Nothing new since your last visit (${ago(baseline)}).`) : null);
+      sinceDrops.length ? el("strong", {}, `${num(sinceDrops.length)} ${t(sinceDrops.length === 1 ? "matches.price_drop_one" : "matches.price_drop_many")}`) : null,
+      changedOnly ? el("a", { href: "#/", onclick: (e) => { e.preventDefault(); update("changed", null); } }, t("matches.show_all"))
+        : el("a", { href: "#/", onclick: (e) => { e.preventDefault(); update("changed", "1"); } }, t("matches.show_changed")))
+    : (baseline ? el("p", { class: "muted kind", id: "since-strip" }, t("matches.nothing_new", { when: ago(baseline) })) : null);
 
   const noSearches = !rows.length && (await api.searches().catch(() => [null])).length === 0;
   const list = visible.length
     ? el("div", { class: "matches" }, visible.map((m) => matchCard(m, searches.length > 1, onSeenChange)))
     : noSearches ? welcomeCard()
-      : el("p", { class: "empty" }, rows.length
-        ? "No listings in this view."
-        : "No matches yet. They appear here after the laptop's next sync.");
+      : el("p", { class: "empty" }, t(rows.length ? "matches.no_listings" : "matches.none_yet"));
 
   mount(main, 
-    el("h1", {}, "Matches"),
-    el("p", { class: "sub" }, `${rows.length} listing(s) match your searches${dismissed.length ? `, ${dismissed.length} dismissed` : ""}.`),
+    el("h1", {}, t("matches.title")),
+    el("p", { class: "sub" }, t(rows.length === 1 ? "matches.summary_one" : "matches.summary_many", {
+      count: num(rows.length), listing: t(rows.length === 1 ? "matches.listing_one" : "matches.listing_many"),
+      dismissed: dismissed.length ? t(dismissed.length === 1 ? "matches.dismissed_count_one" : "matches.dismissed_count_many", { count: num(dismissed.length) }) : "",
+    })),
     fresh, strip, rows.length ? filters : null, list);
 }
 
 function matchCard(m, showSearches, onSeenChange = () => {}) {
-  const t = triageOf(m);
+  const triage = triageOf(m);
   const source = safeUrl(m.canonical_url);
-  const card = el("article", { class: `match${t.seen ? " seen" : ""}` });
-  const seen = el("input", { type: "checkbox", checked: t.seen,
-    "aria-label": `Mark ${m.address_block || m.property_type} as seen` });
+  const card = el("article", { class: `match${triage.seen ? " seen" : ""}` });
+  const seen = el("input", { type: "checkbox", checked: triage.seen,
+    "aria-label": t("matches.mark_seen", { listing: m.address_block || m.property_type }) });
   seen.addEventListener("change", async () => {
     seen.disabled = true;
     try {
@@ -399,43 +403,43 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
       onSeenChange(seen.checked ? 1 : -1);
     } catch (err) {
       seen.checked = !seen.checked;
-      toast(`Couldn't save: ${err.message}`);
+      toast(t("matches.could_not_save", { message: err.message }));
     } finally {
       seen.disabled = false;
     }
   });
-  const dismissed = m.eff_dismissed !== undefined ? m.eff_dismissed : Boolean(t.dismissed_at);
+  const dismissed = m.eff_dismissed !== undefined ? m.eff_dismissed : Boolean(triage.dismissed_at);
   const dismissBtn = el("button", { class: "btn btn-small", type: "button",
-    title: dismissed ? "Back to open matches" : "Not interested: hide from open matches (comes back if the price drops)" },
-    dismissed ? "↺ Restore" : "✕ Dismiss");
+    title: t(dismissed ? "matches.restore" : "matches.dismiss") },
+    dismissed ? t("matches.restore_button") : t("matches.dismiss_button"));
   dismissBtn.addEventListener("click", async () => {
     dismissBtn.disabled = true;
     try {
       await saveTriage(m, { dismissed_at: dismissed ? null : new Date().toISOString() });
-      toast(dismissed ? "Restored." : "Dismissed. It comes back if the price drops.");
+      toast(t(dismissed ? "matches.restored" : "matches.dismissed_toast"));
       route();
     } catch (err) {
-      toast(`Couldn't save: ${err.message}`);
+      toast(t("matches.could_not_save", { message: err.message }));
       dismissBtn.disabled = false;
     }
   });
   add(card,
     el("div", { class: "match-badges" }, badges(m)),
     el("div", { class: "match-price" }, money("USD", m.usd_price),
-      m.cost_per_m2 ? el("span", { class: "kind" }, `USD ${sortNum(m.cost_per_m2)}/m²`) : null),
+      m.cost_per_m2 ? el("span", { class: "kind" }, `USD ${num(m.cost_per_m2)}/m²`) : null),
     vsArea(m),
     el("div", { class: "match-title" },
-      el("a", { href: `#/listing/${m.id}` }, `${m.property_type || "Listing"} · ${m.address_block || "(no address)"}`)),
+      el("a", { href: `#/listing/${m.id}` }, `${m.property_type || t("listing.title_fallback")} · ${m.address_block || t("common.no_address")}`)),
     el("div", { class: "match-meta" },
-      [m.neighborhood, m.m2 ? `${dec(m.m2)} m² ${m.surface_kind}` : null, m.rooms ? `${m.rooms} rooms` : null]
+      [m.neighborhood, m.m2 ? `${dec(m.m2)} m² ${t(`listing.surface.${m.surface_kind}`)}` : null, m.rooms ? t("matches.rooms", { count: num(m.rooms) }) : null]
         .filter(Boolean).join(" · ")),
-    el("div", { class: "match-meta" }, `${m.site ? m.site.name : ""} · first seen ${ago(m.first_seen)}`),
-    m.converted ? el("div", { class: "kind" }, "Priced in ARS; USD converted (approx.)") : null,
+    el("div", { class: "match-meta" }, `${m.site ? m.site.name : ""} · ${t("matches.first_seen", { when: ago(m.first_seen) })}`),
+    m.converted ? el("div", { class: "kind" }, t("matches.converted")) : null,
     showSearches && m.searches && m.searches.length ? el("div", { class: "kind" }, `🔎 ${m.searches.join(", ")}`) : null,
-    t.note ? el("div", { class: "note-snippet" }, `📝 ${t.note}`) : null,
+    triage.note ? el("div", { class: "note-snippet" }, `📝 ${triage.note}`) : null,
     el("div", { class: "match-actions" },
-      el("label", { class: "seen-toggle" }, seen, "Seen"), dismissBtn,
-      source ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, "Source ↗") : null));
+      el("label", { class: "seen-toggle" }, seen, t("matches.seen")), dismissBtn,
+      source ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, t("matches.source")) : null));
   return card;
 }
 
@@ -445,8 +449,8 @@ const NO_HOOD = "__none__";
 // Server-side sorts (Issue #182): key -> [label, default direction]. The database orders; text sorts use its
 // plain collation, and missing values always come last.
 const ALL_SORTS = {
-  newest: ["First seen", "desc"], price: ["Price", "asc"], cost_m2: ["Cost/m²", "asc"], vs_area: ["Cheapest vs area", "asc"],
-  m2: ["m²", "desc"], rooms: ["Rooms", "asc"], neighborhood: ["Neighborhood", "asc"], address: ["Address", "asc"],
+  newest: ["sort.newest", "desc"], price: ["sort.price", "asc"], cost_m2: ["sort.cost_m2", "asc"], vs_area: ["sort.vs_area", "asc"],
+  m2: ["sort.m2", "desc"], rooms: ["sort.rooms", "asc"], neighborhood: ["sort.neighborhood", "asc"], address: ["sort.address", "asc"],
 };
 const PAGE_SIZE_KEY = "pw.allPageSize";
 function loadPageSize() {
@@ -506,58 +510,58 @@ async function renderAll(params) {
     setParams(p);
     window.scrollTo({ top: 0 });
   };
-  const select = (label, key, value, options, onchange = (e) => update(key, e.target.value)) =>
-    el("label", { class: "inline-field" }, label,
+  const select = (labelKey, key, value, options, onchange = (e) => update(key, e.target.value)) =>
+    el("label", { class: "inline-field" }, t(labelKey),
       el("select", { onchange }, options.map(([v, text]) => el("option", { value: v, selected: v === value }, text))));
   const filters = el("div", { class: "filter-bar" },
-    select("Neighborhood", "hood", hood, [["", "Any"], [NO_HOOD, `(no neighborhood) · ${noHood}`],
+    select("all.neighborhood", "hood", hood, [["", t("all.any")], [NO_HOOD, t("all.no_neighborhood", { count: num(noHood) })],
       ...[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([n, c]) => [n, `${n} · ${c}`])]),
-    select("Site", "site", site, [["", "Any"], ...[...sites].sort(([, a], [, b]) => a.localeCompare(b))]),
-    select("Matches a search", "match", match, [["", "Any"], ["yes", "Yes"], ["no", "No"]]),
-    select("Sort", "sort", sort, Object.entries(ALL_SORTS).map(([k, [label]]) => [k, label])),
-    select("Direction", "dir", dir, [["asc", "Ascending"], ["desc", "Descending"]]),
-    select("Per page", "size", String(size), PAGE_SIZES.map((n) => [String(n), String(n)]), (e) => {
+    select("all.site", "site", site, [["", t("all.any")], ...[...sites].sort(([, a], [, b]) => a.localeCompare(b))]),
+    select("all.matches_search", "match", match, [["", t("all.any")], ["yes", t("all.yes")], ["no", t("all.no")]]),
+    select("matches.sort", "sort", sort, Object.entries(ALL_SORTS).map(([k, [label]]) => [k, t(label)])),
+    select("all.direction", "dir", dir, [["asc", t("matches.ascending")], ["desc", t("matches.descending")]]),
+    select("all.per_page", "size", String(size), PAGE_SIZES.map((n) => [String(n), String(n)]), (e) => {
       savePageSize(Number(e.target.value));
       update("size", e.target.value);
     }));
 
   const body = rows.map((r) => el("tr", {},
-    el("td", { "data-label": "Neighborhood" }, r.neighborhood ? r.neighborhood : el("span", { class: "badge badge-muted",
-      title: "No neighborhood in the listing data, so it cannot match a neighborhood filter." }, "none")),
-    el("td", { "data-label": "Property" }, r.property_type || "—", r.status === "reserved"
-      ? el("span", { class: "badge badge-reserved" }, "RESERVED") : null),
-    el("td", { "data-label": "Address" }, el("a", { href: `#/listing/${r.id}` }, r.address_block || "(no address)")),
-    el("td", { class: "num", "data-label": "Price" }, r.usd_price ? money("USD", r.usd_price) : "—"),
-    el("td", { class: "num", "data-label": "Cost/m²" }, r.cost_per_m2 ? `USD ${num(r.cost_per_m2)}/m²` : "—"),
+    el("td", { "data-label": t("all.neighborhood") }, r.neighborhood ? r.neighborhood : el("span", { class: "badge badge-muted",
+      title: t("all.no_neighborhood_title") }, t("all.none"))),
+    el("td", { "data-label": t("all.property") }, r.property_type || "—", r.status === "reserved"
+      ? el("span", { class: "badge badge-reserved" }, t("all.reserved")) : null),
+    el("td", { "data-label": t("all.address") }, el("a", { href: `#/listing/${r.id}` }, r.address_block || t("common.no_address"))),
+    el("td", { class: "num", "data-label": t("all.price") }, r.usd_price ? money("USD", r.usd_price) : "—"),
+    el("td", { class: "num", "data-label": t("all.cost_m2") }, r.cost_per_m2 ? `USD ${num(r.cost_per_m2)}/m²` : "—"),
     el("td", { class: "num", "data-label": "m²" }, r.m2 ? dec(r.m2) : "—"),
-    el("td", { class: "num", "data-label": "Rooms" }, r.rooms ?? "—"),
-    el("td", { "data-label": "Site" }, r.site_name || ""),
-    el("td", { "data-label": "First seen" }, ago(r.first_seen)),
-    el("td", { "data-label": "Matches" }, r.is_match ? "yes" : el("span", { class: "muted" }, "no"))));
+    el("td", { class: "num", "data-label": t("all.rooms") }, r.rooms === null ? "—" : num(r.rooms)),
+    el("td", { "data-label": t("all.site") }, r.site_name || ""),
+    el("td", { "data-label": t("all.first_seen") }, ago(r.first_seen)),
+    el("td", { "data-label": t("all.matches") }, r.is_match ? t("all.yes") : el("span", { class: "muted" }, t("all.no"))));
   const table = el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "all-table" },
-    el("thead", {}, el("tr", {}, ["Neighborhood", "Property", "Address", "Price (USD)", "Cost/m²", "m²", "Rooms", "Site",
-      "First seen", "Matches"].map((h, i) => el("th", { class: [3, 4, 5, 6].includes(i) ? "num" : "" }, h)))),
+    el("thead", {}, el("tr", {}, ["all.neighborhood", "all.property", "all.address", "all.price", "all.cost_m2", "all.m2", "all.rooms", "all.site",
+      "all.first_seen", "all.matches"].map((key, i) => el("th", { class: [3, 4, 5, 6].includes(i) ? "num" : "" }, t(key))))),
     el("tbody", {}, body)));
 
   const first = (page - 1) * size + 1;
   const range = el("p", { class: "muted kind", id: "all-range" }, rows.length
-    ? `Showing ${first}–${first + rows.length - 1} of ${total}.` : "");
+    ? t("all.range", { first: num(first), last: num(first + rows.length - 1), total: num(total) }) : "");
   const pageButton = (label, n, extra = {}) => el("button", { type: "button", class: "btn btn-small page-btn", ...extra,
     onclick: () => goto(n) }, label);
-  const pager = rows.length ? el("nav", { class: "pager", "aria-label": "Pagination", id: "all-pager" },
-    pageButton("‹ Previous", page - 1, { disabled: page <= 1 }),
+  const pager = rows.length ? el("nav", { class: "pager", "aria-label": t("all.pagination"), id: "all-pager" },
+    pageButton(t("all.previous"), page - 1, { disabled: page <= 1 }),
     pageWindow(page, pages).map((n) => n === "…" ? el("span", { class: "pager-gap", "aria-hidden": "true" }, "…")
       : pageButton(String(n), n, n === page ? { "aria-current": "page", class: "btn btn-small page-btn on" } : {})),
-    pageButton("Next ›", page + 1, { disabled: page >= pages }),
-    el("span", { class: "muted kind pager-count" }, `Page ${page} of ${pages}`)) : null;
+    pageButton(t("all.next"), page + 1, { disabled: page >= pages }),
+    el("span", { class: "muted kind pager-count" }, t("all.page", { page: num(page), pages: num(pages) }))) : null;
 
-  mount(main, el("h1", {}, "All listings"),
-    el("p", { class: "sub" }, `${everything} active listing(s), whether or not they match a search. A listing with no neighborhood can never match a neighborhood filter: pick "(no neighborhood)" to review those.`),
+  mount(main, el("h1", {}, t("all.title")),
+    el("p", { class: "sub" }, t(everything === 1 ? "all.summary_one" : "all.summary_many", { count: num(everything) })),
     fresh, mine && mine.length === 0 ? noSearchBanner() : null, everything ? filters : null,
     range,
-    rows.length ? table : el("p", { class: "empty" }, page > 1 ? "There is nothing on this page." : everything
-      ? "No listings with these filters." : "No active listings yet."),
-    page > 1 && !rows.length ? el("p", {}, el("button", { class: "btn", type: "button", onclick: () => goto(1) }, "Back to page 1")) : null,
+    rows.length ? table : el("p", { class: "empty" }, t(page > 1 ? "all.no_page" : everything
+      ? "all.no_filter_results" : "all.empty")),
+    page > 1 && !rows.length ? el("p", {}, el("button", { class: "btn", type: "button", onclick: () => goto(1) }, t("all.back_first"))) : null,
     pager);
 }
 
@@ -566,8 +570,8 @@ async function renderAll(params) {
 async function renderListing(id) {
   const [m, points] = await Promise.all([api.listing(id), api.pricePoints(id)]);
   if (!m) {
-    mount(main, el("p", { class: "crumbs" }, el("a", { href: "#/" }, "← Matches")),
-      el("h1", {}, "Listing not found"), el("p", { class: "muted" }, "It may not have been synced yet."));
+    mount(main, el("p", { class: "crumbs" }, el("a", { href: "#/" }, t("listing.back_matches"))),
+      el("h1", {}, t("listing.not_found")), el("p", { class: "muted" }, t("listing.not_synced")));
     return;
   }
   const t = triageOf(m);
@@ -580,62 +584,63 @@ async function renderListing(id) {
   const totalPct = pts.length > 1 && first.currency === last.currency ? ((last.price - first.price) / first.price) * 100 : null;
   const days = m.first_seen ? Math.floor((new Date(m.last_seen || Date.now()) - new Date(m.first_seen)) / 86400e3) : null;
 
-  const seen = el("input", { type: "checkbox", checked: t.seen, id: "seen" });
+  const seen = el("input", { type: "checkbox", checked: triage.seen, id: "seen" });
   seen.addEventListener("change", async () => {
-    try { await saveTriage(m, { seen: seen.checked }); toast("Saved."); } catch (err) { toast(`Couldn't save: ${err.message}`); }
+    try { await saveTriage(m, { seen: seen.checked }); toast(t("matches.saved")); } catch (err) { toast(t("matches.could_not_save", { message: err.message })); }
   });
-  const dismissBtn = el("button", { class: "btn", type: "button" }, t.dismissed_at ? "↺ Restore to matches" : "✕ Not interested");
+  const dismissBtn = el("button", { class: "btn", type: "button" }, triage.dismissed_at ? t("matches.restore_button") : t("matches.dismiss_button"));
   dismissBtn.addEventListener("click", async () => {
     try {
-      await saveTriage(m, { dismissed_at: t.dismissed_at ? null : new Date().toISOString() });
+      await saveTriage(m, { dismissed_at: triage.dismissed_at ? null : new Date().toISOString() });
       route();
-    } catch (err) { toast(`Couldn't save: ${err.message}`); }
+    } catch (err) { toast(t("matches.could_not_save", { message: err.message })); }
   });
-  const note = el("textarea", { id: "note", maxlength: 2000, placeholder: "e.g. called the agent; no balcony; visit Saturday 11:00" });
-  note.value = t.note || "";
-  const saveNote = el("button", { class: "btn", type: "submit" }, "Save note");
+  const note = el("textarea", { id: "note", maxlength: 2000, placeholder: t("listing.note_placeholder") });
+  note.value = triage.note || "";
+  const saveNote = el("button", { class: "btn", type: "submit" }, t("listing.save_note"));
 
   const chartBox = el("div");
-  const card = el("div", { class: "card" }, el("h2", {}, "Price history"), chartBox);
+  const card = el("div", { class: "card" }, el("h2", {}, t("listing.price_history")), chartBox);
   mount(main, 
-    el("p", { class: "crumbs" }, el("a", { href: "#/" }, "← Matches")),
-    el("h1", {}, `${m.property_type || "Listing"} · ${m.address_block || "(no address)"}`),
+    el("p", { class: "crumbs" }, el("a", { href: "#/" }, t("listing.back_matches"))),
+    el("h1", {}, `${m.property_type || t("listing.title_fallback")} · ${m.address_block || t("common.no_address")}`),
     el("p", { class: "sub" }, [m.neighborhood, m.site && m.site.name].filter(Boolean).join(" · "), " · ",
-      source ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, "View on source ↗") : null),
+      source ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, t("listing.view_source")) : null),
     el("div", { class: "status-line" }, badges(m),
-      el("label", { class: "seen-toggle", for: "seen" }, seen, "Seen"), dismissBtn),
+      el("label", { class: "seen-toggle", for: "seen" }, seen, t("matches.seen")), dismissBtn),
     el("div", { class: "stat-row" },
-      stat("Current price", money(m.native_currency, m.native_price),
-        m.converted ? `≈ USD ${sortNum(m.usd_price)} (converted, approx.)` : null),
-      stat("Cost per m²", m.cost_per_m2 ? `USD ${sortNum(m.cost_per_m2)}` : "—",
-        m.m2 ? `${dec(m.m2)} m² ${m.surface_kind}${m.rooms ? ` · ${m.rooms} rooms` : ""}` : null, vsArea(m)),
-      stat("Change since first seen", totalPct === null ? "—" : pct(totalPct),
-        `${Math.max(0, pts.length - 1)} price change(s)`),
-      stat("On market", days === null ? "—" : `${days} day${days === 1 ? "" : "s"}`,
-        m.first_seen ? `first seen ${fmtDate(m.first_seen)}` : null)),
+      stat(t("listing.current_price"), money(m.native_currency, m.native_price),
+        m.converted ? t("listing.converted", { price: num(m.usd_price) }) : null),
+      stat(t("listing.cost_m2"), m.cost_per_m2 ? `USD ${num(m.cost_per_m2)}` : "—",
+        m.m2 ? t("listing.surface_rooms", { m2: dec(m.m2), surface: t(`listing.surface.${m.surface_kind}`),
+          rooms: m.rooms ? t("listing.rooms_suffix", { count: num(m.rooms) }) : "" }) : null, vsArea(m)),
+      stat(t("listing.change"), totalPct === null ? "—" : pct(totalPct),
+        t(pts.length === 2 ? "listing.price_change_one" : "listing.price_change_many", { count: num(Math.max(0, pts.length - 1)) })),
+      stat(t("listing.on_market"), days === null ? "—" : t(days === 1 ? "listing.days_one" : "listing.days_many", { count: num(days) }),
+        m.first_seen ? t("listing.first_seen", { date: fmtDate(m.first_seen) }) : null)),
     card,
     el("form", { class: "card", onsubmit: async (e) => {
       e.preventDefault();
       saveNote.disabled = true;
-      try { await saveTriage(m, { note: note.value.trim() }); toast("Note saved."); }
-      catch (err) { toast(`Couldn't save: ${err.message}`); }
+      try { await saveTriage(m, { note: note.value.trim() }); toast(t("listing.note_saved")); }
+      catch (err) { toast(t("matches.could_not_save", { message: err.message })); }
       finally { saveNote.disabled = false; }
     } },
-      el("h2", {}, el("label", { for: "note" }, "Your notes")),
-      el("p", { class: "kind" }, "Only you can read your notes. Please keep personal data (phone numbers, ID numbers) out of them."),
+      el("h2", {}, el("label", { for: "note" }, t("listing.notes"))),
+      el("p", { class: "kind" }, t("listing.notes_privacy")),
       note,
-      el("p", {}, saveNote, " ", el("span", { class: "kind" }, "Synced to your laptop on its next run."))));
+      el("p", {}, saveNote, " ", el("span", { class: "kind" }, t("listing.note_sync"))));
 
   if (pts.length) {
     priceChart(chartBox, pts, new Date(m.last_seen || Date.now()));
     add(chartBox, el("div", { class: "table-wrap" }, el("table", {},
-      el("thead", {}, el("tr", {}, el("th", {}, "Date"), el("th", { class: "num" }, "Price"), el("th", { class: "num" }, "Change"))),
+      el("thead", {}, el("tr", {}, el("th", {}, t("listing.date")), el("th", { class: "num" }, t("listing.price")), el("th", { class: "num" }, t("listing.change_short")))),
       el("tbody", {}, [...pts].reverse().map((p) => el("tr", {},
         el("td", {}, fmtDate(p.at)), el("td", { class: "num" }, money(p.currency, p.price)),
-        el("td", { class: "num" }, p.deltaPct === null ? el("span", { class: "muted" }, "first seen")
+        el("td", { class: "num" }, p.deltaPct === null ? el("span", { class: "muted" }, t("listing.first_point"))
           : el("span", { class: `badge ${p.deltaPct < 0 ? "badge-down" : "badge-up"}` }, pct(p.deltaPct)))))))));
   } else {
-    add(chartBox, el("p", { class: "empty" }, "No price history yet."));
+    add(chartBox, el("p", { class: "empty" }, t("listing.no_history")));
   }
 }
 
@@ -654,12 +659,12 @@ let runCardTimer = null;
 
 function laptopLine(seen) {
   if (!seen) {
-    return { text: "The laptop has never checked in for run requests. Set up the poller (scheduled_poll.bat, see the manual).", warn: true };
+    return { text: t("run.never_seen"), warn: true };
   }
   const minutes = (Date.now() - new Date(seen).getTime()) / 60000;
-  const text = `Laptop last checked in ${ago(seen)}.`;
+  const text = t("run.last_seen", { when: ago(seen) });
   return minutes > LAPTOP_QUIET_MINUTES
-    ? { text: `${text} It may be off or asleep: a request waits until it is back.`, warn: true }
+    ? { text: `${text} ${t("run.asleep")}`, warn: true }
     : { text, warn: false };
 }
 
@@ -668,17 +673,17 @@ const RUN_GAP_MINUTES = 5;  // the database refuses a new request sooner than th
 // Who asked: "you" or "another admin" (the id of the person is never shown).
 function runAsker(req) {
   if (!req || !req.requested_by) return "";
-  return req.requested_by === currentUserId() ? " (asked by you)" : " (asked by another admin)";
+  return t(req.requested_by === currentUserId() ? "run.requested_by_you" : "run.requested_by_admin");
 }
 
 function runStateLine(req) {
-  if (!req) return "No run requested yet.";
-  if (req.status === "pending") return `Requested${runAsker(req)}. Waiting for the laptop to pick it up…`;
-  if (req.status === "running") return `Running on the laptop since ${ago(req.started_at)}${runAsker(req)}…`;
+  if (!req) return t("run.none");
+  if (req.status === "pending") return t("run.pending", { asker: runAsker(req) });
+  if (req.status === "running") return t("run.running", { when: ago(req.started_at), asker: runAsker(req) });
   const when = ago(req.finished_at || req.updated_at);
   return req.status === "done"
-    ? `Last run finished ${when}${runAsker(req)}: ${req.result || "done"}`
-    : `Last run failed ${when}${runAsker(req)}: ${req.result || "unknown error"}`;
+    ? t("run.done", { when, asker: runAsker(req), result: req.result || t("run.done_default") })
+    : t("run.failed", { when, asker: runAsker(req), result: req.result || t("run.failed_default") });
 }
 
 // When a new run may be asked for again: RUN_GAP_MINUTES after the last one was asked for or finished, or after
@@ -696,25 +701,25 @@ async function runNowCard() {
   const open = req && (req.status === "pending" || req.status === "running");
   // A cycle can outlast the 5-minute poll, which then skips its check-ins: while a run is in
   // progress the laptop is obviously alive, so don't warn that it went quiet.
-  const laptop = req && req.status === "running" ? { text: "The laptop is working on it.", warn: false } : laptopLine(seen);
+  const laptop = req && req.status === "running" ? { text: t("run.working"), warn: false } : laptopLine(seen);
   const waitUntil = open ? null : nextRunAt(req, cancelledAt);
   const button = el("button", { class: "btn btn-primary", type: "button", disabled: Boolean(open || waitUntil), onclick: async () => {
     button.disabled = true;
     try {
       await api.requestRun();
-      toast("Requested. Your laptop starts it within a few minutes.");
+      toast(t("run.request_success"));
     } catch (err) {
-      toast(err.status === 409 ? "A run is already waiting or running."
-        : /less than 5 minutes/.test(err.message) ? "A run was asked for or finished a moment ago: try again in a few minutes."
-          : `Couldn't request: ${err.message}`);
+      toast(err.status === 409 ? t("run.already_open")
+        : /less than 5 minutes/.test(err.message) ? t("run.too_soon")
+          : t("run.could_not_request", { message: err.message }));
     }
     route();
-  } }, open ? "Run requested" : "Run now");
+    } }, t(open ? "run.requested" : "run.request"));
   const state = el("p", { class: "run-status", role: "status" }, runStateLine(req));
   const cancel = req && req.status === "pending"
     ? el("button", { class: "btn btn-small", type: "button", onclick: async () => {
-      try { await api.cancelRunRequest(req.id); route(); } catch (err) { toast(`Couldn't cancel: ${err.message}`); }
-    } }, "Cancel")
+      try { await api.cancelRunRequest(req.id); route(); } catch (err) { toast(t("run.could_not_cancel", { message: err.message })); }
+    } }, t("run.cancel"))
     : null;
   clearTimeout(runCardTimer);
   if (open) {
@@ -723,12 +728,12 @@ async function runNowCard() {
     runCardTimer = setTimeout(() => { if (parseHash().path === "/sites") route(); }, waitUntil.getTime() - Date.now() + 1000);
   }
   return el("section", { class: "card run-now" },
-    el("h2", {}, "Run now"),
-    el("p", { class: "muted" }, "Ask your laptop for a full cycle: apply your filter edits, check requested sites, crawl, and publish the results here. A run refreshes everyone's data, so it is limited to admins and runs cannot follow each other within 5 minutes."),
+    el("h2", {}, t("run.title")),
+    el("p", { class: "muted" }, t("run.explanation")),
     el("div", { class: `banner ${laptop.warn ? "warn" : "ok"}` }, laptop.text),
     state,
     waitUntil ? el("p", { class: "muted kind", id: "next-run" },
-      `The next run can be asked for at ${waitUntil.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`) : null,
+      t("run.next_at", { time: waitUntil.toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" }) })) : null,
     el("div", { class: "run-actions" }, button, cancel));
 }
 
@@ -737,7 +742,7 @@ function siteLinks(site) {
   const href = safeUrl(site.base_url);
   const host = (site.base_url || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "");
   const link = (text) => href
-    ? el("a", { href, target: "_blank", rel: "noopener noreferrer", title: `Open ${host} in a new tab` }, text) : text;
+    ? el("a", { href, target: "_blank", rel: "noopener noreferrer", title: t("sites.open_host", { host }) }, text) : text;
   const sameAsName = host.replace(/^www\./, "") === (site.name || "").replace(/^www\./, "");
   return el("div", {}, link(site.name),
     host && !sameAsName ? el("div", { class: "kind" }, link(host)) : null);
@@ -752,49 +757,49 @@ async function renderSites() {
     admin ? api.runs() : [], admin ? api.proposals() : [], admin ? runNowCard() : null]);
   const paused = sites.filter((s) => s.paused);
   mount(main,
-    el("h1", {}, "Sites & runs"), fresh, runCard,
+    el("h1", {}, t("sites.title")), fresh, runCard,
     admin ? paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id))) : null,
     el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "sites-table" },
-      el("thead", {}, el("tr", {}, ["Site", "Platform", "Status", "Last run", "Last success"].map((h) => el("th", {}, h)))),
+      el("thead", {}, el("tr", {}, ["sites.site", "sites.platform", "sites.status", "sites.last_run", "sites.last_success"].map((k) => el("th", {}, t(k))))),
       el("tbody", {}, sites.map((s) => el("tr", {},
-        el("td", { "data-label": "Site" }, siteLinks(s)),
-        el("td", { "data-label": "Platform" }, s.platform || "—"),
-        el("td", { "data-label": "Status" }, s.paused ? el("span", { class: "badge badge-bad" }, "paused")
-          : s.enabled ? el("span", { class: "badge badge-ok" }, "on") : el("span", { class: "badge badge-muted" }, "off")),
-        el("td", { "data-label": "Last run" }, ago(s.last_run_at)),
-        el("td", { "data-label": "Last success" }, ago(s.last_success_at))))))),
-    admin ? el("h2", {}, "Recent runs") : null,
+        el("td", { "data-label": t("sites.site") }, siteLinks(s)),
+        el("td", { "data-label": t("sites.platform") }, s.platform || "—"),
+        el("td", { "data-label": t("sites.status") }, s.paused ? el("span", { class: "badge badge-bad" }, t("sites.paused"))
+          : s.enabled ? el("span", { class: "badge badge-ok" }, t("sites.on")) : el("span", { class: "badge badge-muted" }, t("sites.off"))),
+        el("td", { "data-label": t("sites.last_run") }, ago(s.last_run_at)),
+        el("td", { "data-label": t("sites.last_success") }, ago(s.last_success_at))))))),
+    admin ? el("h2", {}, t("sites.recent_runs")) : null,
     admin ? (runs.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
-      el("thead", {}, el("tr", {}, ["Started", "Trigger", "Status", "Summary"].map((h) => el("th", {}, h)))),
+      el("thead", {}, el("tr", {}, ["sites.started", "sites.trigger", "sites.status", "sites.summary"].map((k) => el("th", {}, t(k))))),
       el("tbody", {}, runs.map((r) => el("tr", {},
-        el("td", { "data-label": "Started" }, `${fmtDate(r.started_at, true)} · ${ago(r.started_at)}`),
-        el("td", { "data-label": "Trigger" }, r.trigger),
-        el("td", { "data-label": "Status" }, el("span", {
-          class: `badge ${r.status === "ok" ? "badge-ok" : r.status === "failed" ? "badge-bad" : "badge-warn"}` }, r.status)),
-        el("td", { "data-label": "Summary" }, r.summary)))))) : el("p", { class: "empty" }, "No runs synced yet.")) : null);
+        el("td", { "data-label": t("sites.started") }, `${fmtDate(r.started_at, true)} · ${ago(r.started_at)}`),
+        el("td", { "data-label": t("sites.trigger") }, t(`sites.trigger.${r.trigger}`)),
+        el("td", { "data-label": t("sites.status") }, el("span", {
+          class: `badge ${r.status === "ok" ? "badge-ok" : r.status === "failed" ? "badge-bad" : "badge-warn"}` }, t(`sites.run_status.${r.status}`))),
+        el("td", { "data-label": t("sites.summary") }, r.summary)))))) : el("p", { class: "empty" }, t("sites.no_runs"))) : null);
 }
 
 // A paused site's banner: what the laptop's generated replacement config
 // found, with Apply / Dismiss (recorded here, carried out by the laptop).
 function pausedBanner(site, p) {
-  const banner = el("div", { class: "banner bad" }, el("div", {}, `⚠ ${site.name} is paused (parse anomaly). `, site.note || ""));
+  const banner = el("div", { class: "banner bad" }, el("div", {}, t("sites.paused_notice", { site: site.name, note: site.note || "" })));
   if (!p) {
-    banner.append(el("div", { class: "banner-detail" }, "The laptop looks for a replacement scraper config on its next run."));
+    banner.append(el("div", { class: "banner-detail" }, t("sites.replacement_wait")));
     return banner;
   }
-  const known = p.known ? `, including ${p.found_again} of the ${p.known} already stored` : "";
+  const known = p.known ? t("sites.including_known", { found: num(p.found_again), known: num(p.known) }) : "";
+  const incomplete = p.complete ? "" : t("sites.incomplete");
   banner.append(el("div", { class: "banner-detail" },
-    `A replacement scraper config was generated: it finds ${p.listings} listing${p.listings === 1 ? "" : "s"} ` +
-    `(${p.with_price} with a price)${known}${p.complete ? "" : "; pagination looked incomplete"}.`));
+    t("sites.replacement_found", { listings: num(p.listings), priced: num(p.with_price), known, incomplete })));
   const act = (label, decision, cls = "btn btn-small") => el("button", { class: cls, type: "button", onclick: async () => {
-    try { await api.decideProposal(p.id, decision); route(); } catch (err) { toast(`Couldn't save: ${err.message}`); }
+      try { await api.decideProposal(p.id, decision); route(); } catch (err) { toast(t("matches.could_not_save", { message: err.message })); }
   } }, label);
   banner.append(p.decision
     ? el("div", { class: "request-decision" },
-      el("span", {}, `${p.decision === "apply" ? "Apply" : "Dismiss"}: carried out on the laptop's next run.`),
-      act("Undo", null))
+      el("span", {}, t("sites.decision_done", { decision: t(p.decision === "apply" ? "sites.apply" : "sites.dismiss") })),
+      act(t("sites.undo"), null))
     : el("div", { class: "request-decision" },
-      act("Apply and resume", "apply", "btn btn-small btn-primary"), act("Dismiss", "dismiss")));
+      act(t("sites.apply"), "apply", "btn btn-small btn-primary"), act(t("sites.dismiss"), "dismiss")));
   return banner;
 }
 
@@ -802,8 +807,6 @@ function pausedBanner(site, p) {
 
 const REQUEST_BADGE = { pending: "badge-muted", processing: "badge-warn", onboarded: "badge-ok",
   needs_review: "badge-warn", rejected: "badge-muted", error: "badge-bad" };
-const REQUEST_LABEL = { pending: "waiting for the laptop", processing: "being checked", onboarded: "now watched",
-  needs_review: "needs review", rejected: "can't be watched", error: "error" };
 
 const AGENCY_IMPORT_BATCH_SIZE = 50;
 const AGENCY_IMPORT_NOTE = "Imported from King-Zalogon/crumpled_paper_thrower agencies.txt";
@@ -811,16 +814,16 @@ const AGENCY_LIST_MAX_CHARS = 1_000_000;
 
 // What the database says when a submission is refused, in plain words (Issue #161).
 function requestError(message) {
-  if (/duplicate key|site_requests_one_open_per_url/i.test(message)) return "Someone already requested this site and it is still being checked.";
-  if (/site_requests_plain_url/i.test(message)) return "Only plain web addresses are accepted: http or https, no login in the address, default port.";
+  if (/duplicate key|site_requests_one_open_per_url/i.test(message)) return t("requests.duplicate");
+  if (/site_requests_plain_url/i.test(message)) return t("requests.plain_url");
   return message;
 }
 
 async function renderRequests(notice = "", noticeKind = "ok") {
   const [rows, sites, admin] = await Promise.all([api.requests(), api.sites(), api.isAdmin()]);
   const url = el("input", { type: "url", id: "req-url", required: true, placeholder: "https://www.agency.com.ar/" });
-  const note = el("input", { type: "text", id: "req-note", maxlength: 500, placeholder: "optional, e.g. saw a PH in Coghlan" });
-  const submit = el("button", { class: "btn btn-primary", type: "submit" }, "Request");
+  const note = el("input", { type: "text", id: "req-note", maxlength: 500, placeholder: t("requests.note_placeholder") });
+  const submit = el("button", { class: "btn btn-primary", type: "submit" }, t("requests.request"));
   const importStatus = el("p", {
     class: `banner ${noticeKind}`,
     role: "status",
@@ -832,55 +835,55 @@ async function renderRequests(notice = "", noticeKind = "ok") {
     id: "import-agency-list",
     type: "button",
     onclick: () => importPublicAgencyList(importButton, importStatus),
-  }, "Import public agency list");
+  }, t("requests.import_button"));
   const form = el("form", { class: "card", onsubmit: async (e) => {
     e.preventDefault();
     const key = normalizeAgencyUrl(url.value.trim());
-    if (!key) return toast("That does not look like a website address (http or https, no login in it).");
+    if (!key) return toast(t("requests.invalid_url"));
     const tracked = sites.find((s) => normalizeAgencyUrl(s.base_url) === key);
-    if (tracked) return toast(`Already tracked: ${tracked.name}.`);
+    if (tracked) return toast(t("requests.already_tracked", { site: tracked.name }));
     const open = rows.find((r) => ["pending", "processing"].includes(r.status) && normalizeAgencyUrl(r.url) === key);
-    if (open) return toast("Already requested; it is waiting to be checked.");
+    if (open) return toast(t("requests.already_requested"));
     submit.disabled = true;
     try {
       await api.requestSite(url.value.trim(), note.value.trim());
-      toast("Requested. The laptop checks it on its next run.");
+      toast(t("requests.submitted"));
       route();
     } catch (err) {
-      toast(`Couldn't request: ${requestError(err.message)}`);
+      toast(t("requests.could_not_request", { message: requestError(err.message) }));
       submit.disabled = false;
     }
   } },
-    el("h2", {}, "Watch a new agency site"),
-    el("p", { class: "muted" }, "On its next run your laptop detects the site's platform (or works out a scraper config for an unknown one), tries a scrape, and enables it if the result passes its quality checks. Anything less certain waits for your review below, together with agencies the laptop's own sweep couldn't decide on."),
-    el("label", { class: "field", for: "req-url" }, el("span", {}, "Agency homepage"), url),
-    el("label", { class: "field", for: "req-note" }, el("span", {}, "Note"), note),
+    el("h2", {}, t("requests.watch_title")),
+    el("p", { class: "muted" }, t("requests.watch_help")),
+    el("label", { class: "field", for: "req-url" }, el("span", {}, t("requests.homepage")), url),
+    el("label", { class: "field", for: "req-note" }, el("span", {}, t("requests.note")), note),
     submit);
   const importer = el("section", { class: "card" },
-    el("h2", {}, "Import public agency list"),
-    el("p", { class: "muted" }, "Fetches the latest agencies.txt from your public GitHub repo and queues only URLs the viewer does not already know. The laptop checks queued sites on its next run; this page does not crawl them."),
+    el("h2", {}, t("requests.import_title")),
+    el("p", { class: "muted" }, t("requests.import_help")),
     importButton,
     importStatus);
-  mount(main, el("h1", {}, "Add a site"), form, importer,
-    el("h2", {}, "Requests"),
+  mount(main, el("h1", {}, t("requests.title")), form, importer,
+    el("h2", {}, t("requests.list_title")),
     rows.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
-      el("thead", {}, el("tr", {}, ["Site", "Added", "Status", "Result", ""].map((h) => el("th", {}, h)))),
+      el("thead", {}, el("tr", {}, ["requests.site", "requests.added", "requests.status", "requests.result", "requests.actions"].map((k) => el("th", {}, t(k))))),
       el("tbody", {}, rows.map((r) => el("tr", {},
-        el("td", { "data-label": "Site" }, el("div", {}, r.url, requestOrigin(r))),
-        el("td", { "data-label": "Added" }, ago(r.requested_at)),
-        el("td", { "data-label": "Status" }, el("span", { class: `badge ${REQUEST_BADGE[r.status] || "badge-muted"}` },
-          REQUEST_LABEL[r.status] || r.status)),
-        el("td", { "data-label": "Result" }, r.result || "—"),
-        el("td", { "data-label": "" }, requestActions(r, admin))))))) : el("p", { class: "empty" }, "No requests yet."));
+        el("td", { "data-label": t("requests.site") }, el("div", {}, r.url, requestOrigin(r))),
+        el("td", { "data-label": t("requests.added") }, ago(r.requested_at)),
+        el("td", { "data-label": t("requests.status") }, el("span", { class: `badge ${REQUEST_BADGE[r.status] || "badge-muted"}` },
+          t(`requests.status.${r.status}`))),
+        el("td", { "data-label": t("requests.result") }, r.result || "—"),
+        el("td", { "data-label": t("requests.actions") }, requestActions(r, admin))))))) : el("p", { class: "empty" }, t("requests.empty")));
 }
 
 async function importPublicAgencyList(button, status) {
   const label = button.textContent;
   button.disabled = true;
-  button.textContent = "Importing…";
+  button.textContent = t("requests.importing");
   status.hidden = false;
   status.className = "banner";
-  status.textContent = "Fetching the latest public agency list…";
+  status.textContent = t("requests.fetching");
 
   let queued = 0;
   let totalMissing = 0;
@@ -890,17 +893,17 @@ async function importPublicAgencyList(button, status) {
 
   try {
     const response = await fetch(PUBLIC_AGENCY_LIST_URL, { cache: "no-store" });
-    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}`);
+    if (!response.ok) throw new Error(t("requests.http_error", { status: response.status }));
     const body = await response.text();
-    if (body.length > AGENCY_LIST_MAX_CHARS) throw new Error("The public list is larger than the supported 1 MB limit");
+    if (body.length > AGENCY_LIST_MAX_CHARS) throw new Error(t("requests.list_too_large"));
 
     const parsed = parseAgencyList(body);
     invalid = parsed.invalid;
     duplicates = parsed.duplicates;
     if (!parsed.urls.length) {
       const message = parsed.invalid
-        ? `No usable URLs found. Ignored ${parsed.invalid} invalid line(s). Check that agencies.txt contains one HTTP(S) property site per line.`
-        : "The public agency list is empty; there are no URLs to queue yet.";
+        ? t("requests.no_usable", { count: num(parsed.invalid), line: t(parsed.invalid === 1 ? "requests.line_one" : "requests.line_many") })
+        : t("requests.list_empty");
       await refreshRequestPage(message, parsed.invalid ? "bad" : "warn", status);
       return;
     }
@@ -910,24 +913,26 @@ async function importPublicAgencyList(button, status) {
     skipped = parsed.urls.length - totalMissing;
 
     if (!missing.length) {
-      const message = `No new URLs to queue. ${skipped} already exist in the site or request records; ignored ${duplicates} duplicate line(s) and ${invalid} invalid line(s).`;
+      const message = t("requests.no_new", { skipped: num(skipped), duplicates: num(duplicates), invalid: num(invalid),
+        duplicate_line: t(duplicates === 1 ? "requests.line_one" : "requests.line_many"), invalid_line: t(invalid === 1 ? "requests.line_one" : "requests.line_many") });
       await refreshRequestPage(message, "ok", status);
       return;
     }
 
     for (let offset = 0; offset < missing.length; offset += AGENCY_IMPORT_BATCH_SIZE) {
       const batch = missing.slice(offset, offset + AGENCY_IMPORT_BATCH_SIZE);
-      status.textContent = `Queueing new URLs: ${queued} of ${totalMissing}…`;
+      status.textContent = t("requests.queueing", { queued: num(queued), total: num(totalMissing) });
       await api.requestSites(batch.map((url) => ({ url, note: AGENCY_IMPORT_NOTE })));
       queued += batch.length;
     }
 
-    const message = `Queued ${queued} URL(s). Skipped ${skipped} already known or requested; ignored ${duplicates} duplicate line(s) and ${invalid} invalid line(s). The laptop checks these on its next run.`;
+    const message = t("requests.queued", { queued: num(queued), skipped: num(skipped), duplicates: num(duplicates), invalid: num(invalid),
+      duplicate_line: t(duplicates === 1 ? "requests.line_one" : "requests.line_many"), invalid_line: t(invalid === 1 ? "requests.line_one" : "requests.line_many") });
     await refreshRequestPage(message, "ok", status);
   } catch (error) {
     const message = queued
-      ? `Queued ${queued} of ${totalMissing} new URL(s) before the import stopped (${error.message}). Retry is safe; existing sites and requests will be skipped.`
-      : `Import failed (${error.message}). No new requests were confirmed; you can retry.`;
+      ? t("requests.partial", { queued: num(queued), total: num(totalMissing), message: error.message })
+      : t("requests.import_failed", { message: error.message });
     await refreshRequestPage(message, "bad", status);
   } finally {
     button.disabled = false;
@@ -948,37 +953,37 @@ async function refreshRequestPage(message, kind, status) {
 // Web requests show the user's note; the laptop's roster sweep adds the
 // agencies it couldn't decide on by itself.
 function requestOrigin(r) {
-  if (r.source === "roster") return el("div", { class: "kind" }, "Found by the laptop's agency sweep");
+  if (r.source === "roster") return el("div", { class: "kind" }, t("requests.found_roster"));
   const mine = r.requested_by && r.requested_by === currentUserId();
-  return [mine ? el("div", { class: "kind" }, "Requested by you") : null,
+  return [mine ? el("div", { class: "kind" }, t("requests.by_you")) : null,
     r.note ? el("div", { class: "kind" }, r.note) : null];
 }
 
 function requestActions(r, admin) {
   const act = (label, fn, cls = "btn btn-small") => el("button", { class: cls, type: "button", onclick: async () => {
-    try { await fn(); route(); } catch (err) { toast(`Couldn't save: ${err.message}`); }
+    try { await fn(); route(); } catch (err) { toast(t("requests.could_not_save", { message: err.message })); }
   } }, label);
   if (r.status === "pending") {
     return admin || (r.requested_by && r.requested_by === currentUserId())
-      ? act("Withdraw", () => api.withdrawRequest(r.id)) : null;
+      ? act(t("requests.withdraw"), () => api.withdrawRequest(r.id)) : null;
   }
   if (r.status !== "needs_review") return null;
-  if (!admin) return el("span", { class: "kind" }, "Waiting for the owner to review it.");
+  if (!admin) return el("span", { class: "kind" }, t("requests.waiting_owner"));
   if (r.decision) {
     return el("div", { class: "request-decision" },
-      el("span", { class: "kind" }, `${r.decision === "approve" ? "Approved" : "Rejected"}: applied on the laptop's next run.`),
-      act("Undo", () => api.decideRequest(r.id, null)));
+      el("span", { class: "kind" }, t(r.decision === "approve" ? "requests.approved_next" : "requests.rejected_next")),
+      act(t("requests.undo"), () => api.decideRequest(r.id, null)));
   }
   return el("div", { class: "request-decision" },
-    act("✓ Approve", () => api.decideRequest(r.id, "approve"), "btn btn-small btn-primary"),
-    act("✕ Reject", () => api.decideRequest(r.id, "reject")));
+    act(t("requests.approve"), () => api.decideRequest(r.id, "approve"), "btn btn-small btn-primary"),
+    act(t("requests.reject"), () => api.decideRequest(r.id, "reject")));
 }
 
 // ---- account (Issue #164) -------------------------------------------------------------
 
 // The person's own settings, kept in user_state.prefs. More sections land here (language, delete my data).
 async function renderAccount() {
-  const state = await api.userState().catch(() => null);
+  const [state, owner] = await Promise.all([api.userState().catch(() => null), api.isOwner().catch(() => false)]);
   const prefs = (state && state.prefs) || {};
   const email = currentEmail() || "";
   const digest = el("input", { type: "checkbox", id: "pref-digest", checked: prefs.digest === true });
@@ -1016,12 +1021,43 @@ async function renderAccount() {
     el("p", { class: "muted" }, t("account.signed", { email: email || "—" })),
     el("section", { class: "card" }, el("label", { class: "field", for: "pref-lang" }, el("span", {}, t("account.lang")), language)),
     form,
+    deleteMyDataCard(owner),
     el("p", {}, el("a", { href: "#/welcome" }, t("account.howto"))));
+}
+
+// "Delete my data" (Issue #166): members only, after typing a confirmation word. The owner's data mirrors the
+// laptop, so for them the card only says where to delete it.
+function deleteMyDataCard(owner) {
+  const title = el("h2", {}, t("account.delete.title"));
+  if (owner) return el("section", { class: "card", id: "delete-data" }, title, el("p", { class: "muted" }, t("account.delete.owner")));
+  const word = t("account.delete.word");
+  const confirmInput = el("input", { type: "text", id: "delete-confirm", autocomplete: "off" });
+  const button = el("button", { class: "btn btn-danger", type: "submit", disabled: true }, t("account.delete.button"));
+  const status = el("p", { class: "muted kind", role: "status", id: "delete-status" });
+  confirmInput.addEventListener("input", () => { button.disabled = confirmInput.value.trim() !== word; });
+  return el("form", { class: "card", id: "delete-data", onsubmit: async (e) => {
+    e.preventDefault();
+    if (confirmInput.value.trim() !== word) return;
+    button.disabled = true;
+    try {
+      const n = (await api.deleteMyData()) || {};
+      status.textContent = t("account.delete.done", { searches: n.searches ?? 0, triage: n.triage ?? 0, matches: n.matches ?? 0 });
+      confirmInput.value = "";
+      renderNewBadge(true);
+    } catch (err) {
+      status.textContent = t("account.err", { message: err.message });
+      button.disabled = false;
+    }
+  } },
+    title,
+    el("p", { class: "muted" }, t("account.delete.body")),
+    el("label", { class: "field", for: "delete-confirm" }, el("span", {}, t("account.delete.confirm", { word })), confirmInput),
+    el("p", {}, button), status);
 }
 
 // ---- searches (the filters) -------------------------------------------------------
 
-const OPERATION_OPTIONS = [["sale", "Sale"], ["rent", "Rent"]];
+const OPERATION_OPTIONS = [["sale", "searches.sale"], ["rent", "searches.rent"]];
 const CURRENCY_OPTIONS = [["USD", "USD"], ["ARS", "ARS"]];
 
 const listText = (values) => (values || []).join(", ");
@@ -1032,7 +1068,7 @@ function numberValue(text, label, whole = false) {
   if (!clean) return null;
   const n = Number(clean);
   if (!Number.isFinite(n) || n < 0 || (whole && !Number.isInteger(n))) {
-    throw new Error(`${label} must be a ${whole ? "whole " : ""}number, 0 or more.`);
+    throw new Error(t("searches.number_error", { label, whole: whole ? t("searches.whole") : "" }));
   }
   return n;
 }
@@ -1050,21 +1086,21 @@ function searchCard(search) {
     return [el("label", { class: "field", for: `${key}-${name}` }, el("span", {}, label), input), input];
   };
   const number = (name, label, value) => text(name, label, value ?? "", { inputmode: "decimal" });
-  const [nameField, name] = text("name", "Name", search.name, { maxlength: 120 });
+  const [nameField, name] = text("name", t("searches.name"), search.name, { maxlength: 120 });
   const enabled = el("input", { type: "checkbox", id: `${key}-enabled`, name: "enabled", checked: search.enabled });
-  const [opField, operation] = select("operation_type", "Operation", OPERATION_OPTIONS, search.operation_type);
-  const [curField, currency] = select("price_currency", "Price currency", CURRENCY_OPTIONS, search.price_currency);
-  const [pminField, pmin] = number("price_min", "Price min", search.price_min);
-  const [pmaxField, pmax] = number("price_max", "Price max", search.price_max);
-  const [mminField, mmin] = number("m2_min", "m² min", search.m2_min);
-  const [mmaxField, mmax] = number("m2_max", "m² max", search.m2_max);
-  const [rminField, rmin] = number("rooms_min", "Rooms min", search.rooms_min);
-  const [rmaxField, rmax] = number("rooms_max", "Rooms max", search.rooms_max);
-  const [hoodField, hoods] = text("neighborhoods", "Neighborhoods (comma-separated, e.g. Villa Urquiza, Belgrano)",
+  const [opField, operation] = select("operation_type", t("searches.operation"), OPERATION_OPTIONS.map(([v, key]) => [v, t(key)]), search.operation_type);
+  const [curField, currency] = select("price_currency", t("searches.currency"), CURRENCY_OPTIONS, search.price_currency);
+  const [pminField, pmin] = number("price_min", t("searches.price_min"), search.price_min);
+  const [pmaxField, pmax] = number("price_max", t("searches.price_max"), search.price_max);
+  const [mminField, mmin] = number("m2_min", t("searches.m2_min"), search.m2_min);
+  const [mmaxField, mmax] = number("m2_max", t("searches.m2_max"), search.m2_max);
+  const [rminField, rmin] = number("rooms_min", t("searches.rooms_min"), search.rooms_min);
+  const [rmaxField, rmax] = number("rooms_max", t("searches.rooms_max"), search.rooms_max);
+  const [hoodField, hoods] = text("neighborhoods", t("searches.neighborhoods"),
     listText(search.neighborhoods), { wide: true });
-  const [typeField, types] = text("property_types", "Property types (comma-separated; blank for any; a minus excludes, e.g. -Local, -Fondo de comercio)",
+  const [typeField, types] = text("property_types", t("searches.types"),
     listText(search.property_types), { wide: true });
-  const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, t("searches.save"));
   const fail = (message) => { error.textContent = message; error.hidden = false; save.disabled = false; };
   return el("form", { class: "card search-form", novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
@@ -1072,39 +1108,39 @@ function searchCard(search) {
     let fields;
     try {
       fields = {
-        name: name.value.trim() || "My search", enabled: enabled.checked,
+        name: name.value.trim() || t("searches.default_name"), enabled: enabled.checked,
         operation_type: operation.value, price_currency: currency.value,
-        price_min: numberValue(pmin.value, "Price min"), price_max: numberValue(pmax.value, "Price max"),
-        m2_min: numberValue(mmin.value, "m² min"), m2_max: numberValue(mmax.value, "m² max"),
-        rooms_min: numberValue(rmin.value, "Rooms min", true), rooms_max: numberValue(rmax.value, "Rooms max", true),
+        price_min: numberValue(pmin.value, t("searches.price_min")), price_max: numberValue(pmax.value, t("searches.price_max")),
+        m2_min: numberValue(mmin.value, t("searches.m2_min")), m2_max: numberValue(mmax.value, t("searches.m2_max")),
+        rooms_min: numberValue(rmin.value, t("searches.rooms_min"), true), rooms_max: numberValue(rmax.value, t("searches.rooms_max"), true),
         neighborhoods: listValue(hoods.value), property_types: listValue(types.value),
       };
     } catch (err) {
       return fail(err.message);
     }
-    for (const [lo, hi, label] of [["price_min", "price_max", "Price"], ["m2_min", "m2_max", "m²"], ["rooms_min", "rooms_max", "Rooms"]]) {
-      if (fields[lo] !== null && fields[hi] !== null && fields[hi] < fields[lo]) return fail(`${label} max must be at least ${label} min.`);
+    for (const [lo, hi, label] of [["price_min", "price_max", t("searches.price_group")], ["m2_min", "m2_max", "m²"], ["rooms_min", "rooms_max", t("searches.rooms_group")]]) {
+      if (fields[lo] !== null && fields[hi] !== null && fields[hi] < fields[lo]) return fail(t("searches.price_error", { label }));
     }
     save.disabled = true;
     try {
       await api.saveSearch(search.id, fields);
-      toast("Saved. Your laptop applies it, and recomputes the matches, on its next sync.");
+      toast(t("searches.saved"));
       route();
     } catch (err) {
-      fail(`Couldn't save: ${err.message}`);
+      fail(t("searches.save_error", { message: err.message }));
     }
   } },
     el("h2", {}, search.name),
     error,
-    el("label", { class: "check", for: `${key}-enabled` }, enabled, el("span", {}, "Enabled")),
+    el("label", { class: "check", for: `${key}-enabled` }, enabled, el("span", {}, t("searches.enabled"))),
     el("div", { class: "search-grid" }, nameField, opField, curField, pminField, pmaxField, mminField, mmaxField,
       rminField, rmaxField, hoodField, typeField),
     el("div", { class: "search-actions" }, save,
       el("button", { class: "btn", type: "button", onclick: async () => {
-        if (!window.confirm(`Delete the search "${search.name}"?`)) return;
-        try { await api.deleteSearch(search.id); toast("Deleted. The laptop removes it on its next sync."); route(); }
-        catch (err) { toast(`Couldn't delete: ${err.message}`); }
-      } }, "Delete")));
+        if (!window.confirm(t("searches.delete_confirm", { name: search.name }))) return;
+        try { await api.deleteSearch(search.id); toast(t("searches.deleted")); route(); }
+        catch (err) { toast(t("searches.delete_error", { message: err.message })); }
+      } }, t("searches.delete"))));
 }
 
 const MAX_SEARCHES = 10;  // the database enforces the same cap per person (Issue #158)
@@ -1113,24 +1149,24 @@ async function renderSearches() {
   const searches = await api.searches();
   const full = searches.length >= MAX_SEARCHES;
   const add = el("button", { class: "btn btn-primary", type: "button", disabled: full,
-    title: full ? `You have the maximum of ${MAX_SEARCHES} searches. Delete one to add another.` : null,
+    title: full ? t("searches.maximum", { count: num(MAX_SEARCHES) }) : null,
     onclick: async (e) => {
     e.target.disabled = true;
     try {
       // Like the laptop's own panel, a new search starts off so a half-edited one never changes Matches.
-      await api.createSearch({ name: "New search", enabled: false });
-      toast("Added (off). Set it up and enable it, then save.");
+      await api.createSearch({ name: t("searches.new_name"), enabled: false });
+      toast(t("searches.added"));
       route();
     } catch (err) {
-      toast(`Couldn't add: ${err.message}`);
+      toast(t("searches.add_error", { message: err.message }));
       e.target.disabled = false;
     }
-  } }, "Add a search");
+  } }, t("searches.add"));
   const limitNote = full
-    ? el("p", { class: "muted", role: "status" }, `You have the maximum of ${MAX_SEARCHES} searches. Delete one to add another.`)
+    ? el("p", { class: "muted", role: "status" }, t("searches.maximum", { count: num(MAX_SEARCHES) }))
     : null;
-  mount(main, el("h1", {}, "Searches"),
-    el("p", { class: "muted" }, "A listing is a match if it fits any enabled search. Changes are applied by your laptop on its next sync, which also recomputes the matches."),
+  mount(main, el("h1", {}, t("searches.title")),
+    el("p", { class: "muted" }, t("searches.description")),
     searches.length ? searches.map(searchCard) : welcomeCard(),
     limitNote, add);
 }
