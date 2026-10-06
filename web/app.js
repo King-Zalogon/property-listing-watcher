@@ -547,7 +547,7 @@ async function renderAll(params) {
     el("td", { class: "num", "data-label": t("all.rooms") }, r.rooms === null ? "—" : num(r.rooms)),
     el("td", { "data-label": t("all.site") }, r.site_name || ""),
     el("td", { "data-label": t("all.first_seen") }, ago(r.first_seen)),
-    el("td", { "data-label": t("all.matches") }, r.is_match ? t("all.yes") : el("span", { class: "muted" }, t("all.no"))));
+    el("td", { "data-label": t("all.matches") }, r.is_match ? t("all.yes") : el("span", { class: "muted" }, t("all.no")))));
   const table = el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "all-table" },
     el("thead", {}, el("tr", {}, ["all.neighborhood", "all.property", "all.address", "all.price", "all.cost_m2", "all.m2", "all.rooms", "all.site",
       "all.first_seen", "all.matches"].map((key, i) => el("th", { class: [3, 4, 5, 6].includes(i) ? "num" : "" }, t(key))))),
@@ -584,7 +584,7 @@ async function renderListing(id) {
       el("h1", {}, t("listing.not_found")), el("p", { class: "muted" }, t("listing.not_synced")));
     return;
   }
-  const t = triageOf(m);
+  const triage = triageOf(m);
   const source = safeUrl(m.canonical_url);
   const pts = points.map((p, i) => ({
     at: new Date(p.at), price: Number(p.price), currency: p.currency,
@@ -639,7 +639,7 @@ async function renderListing(id) {
       el("h2", {}, el("label", { for: "note" }, t("listing.notes"))),
       el("p", { class: "kind" }, t("listing.notes_privacy")),
       note,
-      el("p", {}, saveNote, " ", el("span", { class: "kind" }, t("listing.note_sync"))));
+      el("p", {}, saveNote, " ", el("span", { class: "kind" }, t("listing.note_sync")))));
 
   if (pts.length) {
     priceChart(chartBox, pts, new Date(m.last_seen || Date.now()));
@@ -797,7 +797,7 @@ function pausedBanner(site, p) {
   const known = p.known ? t("sites.including_known", { found: num(p.found_again), known: num(p.known) }) : "";
   const incomplete = p.complete ? "" : t("sites.incomplete");
   banner.append(el("div", { class: "banner-detail" },
-    t("sites.replacement_found", { listings: num(p.listings), priced: num(p.with_price), known, incomplete })));
+    t(p.listings === 1 ? "sites.replacement_found_one" : "sites.replacement_found_many", { listings: num(p.listings), priced: num(p.with_price), known, incomplete })));
   const act = (label, decision, cls = "btn btn-small") => el("button", { class: cls, type: "button", onclick: async () => {
       try { await api.decideProposal(p.id, decision); route(); } catch (err) { toast(t("matches.could_not_save", { message: err.message })); }
   } }, label);
