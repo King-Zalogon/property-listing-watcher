@@ -499,6 +499,30 @@ def _fresh_spanish_page(browser, cloud, email, password):
     return ctx, pg
 
 
+def test_the_viewer_is_translated_across_sections_in_spanish(browser, cloud):
+    ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_VIEWER)
+    try:
+        pg.wait_for_selector("article.match")
+        expect(pg.locator("header.topbar a[data-nav=matches]")).to_contain_text("Coincidencias")
+        assert pg.locator("header.topbar").get_by_role("link", name="Volver a Zalonline").count() == 1
+        expect(pg.locator("footer [data-i18n=footer.copy]")).to_contain_text("Visor privado")
+        assert pg.locator("#app-version").count() == 1
+        assert pg.locator("html").get_attribute("lang") == "es"
+        assert "hace" in pg.locator("main").inner_text()
+
+        for path, heading in (("/all", "Todas las publicaciones"), ("/searches", "Búsquedas"),
+                              ("/sites", "Sitios y corridas"), ("/requests", "Proponer un sitio")):
+            pg.goto(cloud.url + "/#" + path)
+            expect(pg.locator("main h1")).to_have_text(heading)
+        pg.goto(cloud.url + "/#/listing/2")
+        expect(pg.locator("main h2").filter(has_text="Historial de precios")).to_be_visible()
+        pg.locator("#lang-toggle").click()
+        expect(pg.locator("main h2").filter(has_text="Price history")).to_be_visible()
+        assert pg.locator("html").get_attribute("lang") == "en"
+    finally:
+        ctx.close()
+
+
 def test_a_newcomer_gets_the_welcome_in_spanish_then_creates_a_first_search_from_an_example(browser, cloud):
     newcomer = cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])
     cloud.psql(f"delete from search_criteria where user_id = '{newcomer}'; delete from user_state where user_id = '{newcomer}'")
