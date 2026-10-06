@@ -1585,3 +1585,105 @@ def test_the_badge_counts_my_new_open_matches_since_a_moment(sb):
     anon = httpx.post(f"{sb.url}/rest/v1/rpc/new_matches_since", json={"p_since": since}, headers={"apikey": sb.anon_key})
     assert anon.status_code in (401, 403)
 
+
+
+# -- privacy: "delete my data", account removal, free-tier usage (Issue #166) ------------------------------
+
+PERSONAL_ROWS = (("triage", "user_id"), ("search_criteria", "user_id"), ("user_state", "user_id"),
+                 ("user_matches", "user_id"))
+
+
+def _count_for(sb, email):
+    uid = cloudstack.user_id_for(email)
+    return {table: int(sb.psql(f"select count(*) from {table} where {col} = '{uid}'")) for table, col in PERSONAL_ROWS}
+
+
+def _ana_asked_for_a_site(sb):
+    sb.psql("insert into site_requests (url, status, source, requested_by) values "
+            f"('https://ana-asked.example.com/', 'pending', 'web', '{cloudstack.user_id_for(ANA)}');")
+
+
+def test_a_member_deletes_all_of_her_data_and_nobody_elses(sb, cloud, match_world):
+    _two_people_with_data(sb, cloud, match_world)
+    _ana_searches_villa_urquiza(sb, cloud, match_world)          # also gives Ana a computed match
+    _ana_asked_for_a_site(sb)
+    before_owner = _count_for(sb, VIEWER)
+    assert all(_count_for(sb, ANA).values())                     # Ana has a row in every personal table
+    with _as(sb, ANA) as a:
+        resp = a.post("/rpc/delete_my_data", json={})
+    assert resp.status_code == 200, resp.text
+    done = resp.json()
+    assert done["searches"] == 2 and done["triage"] == 1 and done["state"] == 1
+    assert done["matches"] >= 1 and done["requests_detached"] == 1
+    assert _count_for(sb, ANA) == {table: 0 for table, _ in PERSONAL_ROWS}
+    assert _count_for(sb, VIEWER) == before_owner                # the owner's rows are untouched
+    # The site she suggested stays for everyone, without her name.
+    assert sb.psql("select coalesce(requested_by::text, 'none') from site_requests "
+                   "where url = 'https://ana-asked.example.com/'") == "none"
+    push(cloud)                                                  # and the next sync does not bring anything back
+    assert _count_for(sb, ANA) == {table: 0 for table, _ in PERSONAL_ROWS}
+
+
+def test_the_owner_strangers_and_anonymous_cannot_use_delete_my_data(sb, cloud, match_world):
+    _two_people_with_data(sb, cloud, match_world)
+    before = _count_for(sb, VIEWER)
+    with _as(sb, VIEWER) as v:                                   # the owner's data mirrors the laptop
+        refused = v.post("/rpc/delete_my_data", json={})
+    assert refused.status_code in (400, 401, 403) and "laptop" in refused.text
+    assert _count_for(sb, VIEWER) == before
+    with _as(sb, STRANGER) as s:
+        assert s.post("/rpc/delete_my_data", json={}).status_code in (400, 401, 403)
+    with httpx.Client(base_url=f"{sb.url}/rest/v1", headers={"apikey": sb.anon_key}) as anon:
+        assert anon.post("/rpc/delete_my_data", json={}).status_code in (400, 401, 403)
+    assert _count_for(sb, ANA)["triage"] == 1 and _count_for(sb, ANA)["search_criteria"] == 1   # Ana untouched
+
+
+def test_removing_an_account_cascades_to_every_personal_table(sb, cloud, match_world):
+    gone = "gone@example.com"
+    sb.add_account(gone)
+    uid = cloudstack.user_id_for(gone)
+    push(cloud)
+    sb.psql(f"""
+        insert into viewers values ('{gone}') on conflict do nothing;
+        insert into triage (listing_id, user_id, note) values ({match_world.id}, '{uid}', 'mine');
+        insert into search_criteria (id, name, user_id) values (-9166, 'gone''s search', '{uid}');
+        insert into user_state (user_id, prefs) values ('{uid}', '{{}}');
+        insert into user_matches (user_id, listing_id, searches) values ('{uid}', {match_world.id}, '{{x}}');
+        insert into site_requests (url, status, source, requested_by)
+          values ('https://gone-asked.example.com/', 'pending', 'web', '{uid}');
+    """)
+    assert all(_count_for(sb, gone).values())
+    sb.psql(f"delete from auth.users where id = '{uid}';")       # the account is removed in Zalonline / Auth
+    assert _count_for(sb, gone) == {table: 0 for table, _ in PERSONAL_ROWS}
+    assert sb.psql("select coalesce(requested_by::text, 'none') from site_requests "
+                   "where url = 'https://gone-asked.example.com/'") == "none"
+
+
+def test_cloud_usage_is_for_the_laptop_only(sb, cloud):
+    usage = cloud.rpc("cloud_usage")
+    assert usage["database_bytes"] > 0
+    assert usage["tables"] and {"table", "bytes", "rows"} <= set(usage["tables"][0])
+    for email in (VIEWER, STRANGER):
+        with _as(sb, email) as client:
+            assert client.post("/rpc/cloud_usage", json={}).status_code in (401, 403, 404)
+
+
+def test_cloud_check_shows_the_database_size_against_the_free_tier(configured):
+    from io import StringIO
+
+    from django.core.management import call_command
+    out = StringIO()
+    call_command("cloud_check", stdout=out)
+    assert "of 500 MB (free tier)" in out.getvalue()
+
+
+def test_cloud_check_warns_near_the_free_tier_limit(configured, monkeypatch):
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    from watcher.management.commands import cloud_check
+    monkeypatch.setattr(cloud_check, "FREE_TIER_DB_BYTES", 1)       # any real database is over 80% of 1 byte
+    out = StringIO()
+    call_command("cloud_check", stdout=out)
+    assert "warn database" in out.getvalue() and "free tier" in out.getvalue()

@@ -16,6 +16,7 @@ never auto-enabled before).
 
 Pure functions on HTML strings; fetching lives in ``synthesize_site``.
 """
+import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -33,7 +34,7 @@ PRICE_RE = re.compile(
 # "USD 215,000": comma as the thousands separator (international style), not decimals.
 _INTL_PRICE_RE = re.compile(r"\d,\d{3}\b")
 _AR_PRICE_RE = re.compile(r"\d\.\d{3}\b")
-M2_RE = re.compile(r"\d+(?:[.,]\d+)?\s*(m²|m2|mts2?|metros)", re.I)
+M2_RE = re.compile(r"(?:\d+(?:[.,]\d+)?\s*(?:m²|m2|mts2?|metros)|mts?\.?\s*\d+(?:[.,]\d+)?\b)", re.I)
 ROOMS_RE = re.compile(r"(\d+)\s*(amb|ambientes?|dorm|dormitorios?)\b", re.I)
 TYPE_WORDS = ("Departamento", "Depto", "Casa", "PH", "Dúplex", "Duplex", "Triplex", "Monoambiente",
               "Local", "Oficina", "Terreno", "Lote", "Cochera", "Galpón", "Quinta", "Loft")
@@ -80,7 +81,10 @@ BARE_AMOUNT = re.compile(r"\b\d{2,3}(?:\.\d{3})+\b")
 def _price_nodes(root):
     """Price elements: currency + amount together, or (when a site splits the
     currency off) a bare amount in an element whose class says price/precio."""
-    nodes = _minimal_matches(root, PRICE_RE)
+    # Prices in table and title anchors often share a node with the full listing
+    # address. Keep those cards discoverable while still excluding whole-page
+    # wrappers below this generous but finite limit.
+    nodes = _minimal_matches(root, PRICE_RE, max_len=240)
     if nodes:
         return nodes
     return [n for n in _minimal_matches(root, BARE_AMOUNT)
@@ -162,18 +166,38 @@ def _link_field(cards):
         url = {"source": "card_attr", "attr": "href", "absolute_url": True}
         hrefs = [c.attributes["href"] for c in cards]
     else:
-        votes = Counter()
-        for card in cards:
-            for a in card.css("a[href]"):
-                if not _BAD_HREF.match(a.attributes.get("href") or ""):
-                    votes[_sig(a)] += 1
-                    break
-        if not votes:
+        selectors = Counter(_sig(a) for card in cards for a in card.css("a[href]")
+                            if not _BAD_HREF.match(a.attributes.get("href") or ""))
+        if not selectors:
             return None, None
-        sel = votes.most_common(1)[0][0]
+        best = None
+        for sel, frequency in selectors.items():
+            if frequency < max(2, 0.5 * len(cards)):
+                continue
+            max_nth = max((len(card.css(sel)) for card in cards), default=0)
+            for nth in range(max_nth):
+                hrefs = []
+                for card in cards:
+                    nodes = card.css(sel)
+                    href = nodes[nth].attributes.get("href", "") if nth < len(nodes) else ""
+                    hrefs.append(href if href and not _BAD_HREF.match(href) else "")
+                present = [href for href in hrefs if href]
+                coverage = len(present) / len(cards)
+                if coverage < 0.9:
+                    continue
+                regex = _best_id_regex(present)
+                ids = [m.group(1) for href in present if (m := re.search(regex, href))]
+                uniqueness = len(set(ids)) / len(cards) if ids else 0
+                score = (coverage, uniqueness, _specificity(sel), -nth)
+                if best is None or score > best[0]:
+                    best = (score, sel, nth, hrefs)
+        if best is None:
+            return None, None
+        _, sel, nth, hrefs = best
         url = {"source": "selector_attr", "selector": sel, "attr": "href", "absolute_url": True}
-        hrefs = [(c.css_first(sel).attributes.get("href") if c.css_first(sel) else "") or "" for c in cards]
-    regex = _best_id_regex(hrefs)
+        if nth:
+            url["nth"] = nth
+    regex = _best_id_regex([href for href in hrefs if href])
     pub = {k: v for k, v in url.items() if k != "absolute_url"} | {"regex": regex}
     return url, pub
 
@@ -250,14 +274,14 @@ def spec_for_cards(html, card_selector, index_url="/", operation="sale"):
         "surface_kind": {"source": "const", "value": "total"},
     }
     optional = {
-        "surface_m2": (M2_RE, {"transform": "m2", "regex": r"(?i)(\d+(?:[.,]\d+)?)\s*(?:m²|m2|mts|metros)"}),
+        "surface_m2": (M2_RE, {"transform": "m2"}),
         "rooms": (ROOMS_RE, {"regex": r"(?i)(\d+)\s*(?:amb|dorm)", "transform": "first_int"}),
         "property_type": (TYPE_RE, {"regex": "(?i)" + TYPE_RE.pattern}),
         "neighborhood": (NB_RE, {"regex": "(?i)" + NB_RE.pattern, "transform": "neighborhood"}),
         "operation": (OPERATION_RE, {"transform": "operation"}),
     }
     for name, (regex, extra) in optional.items():
-        sel, needs_match = _field_selector(cards, regex, max_len=120)
+        sel, needs_match = _field_selector(cards, regex, max_len=240)
         if sel:
             fields[name] = {**text_field(sel, needs_match, regex), **extra}
     for name, hint, transform in (("surface_m2", SIZE_HINT, "m2"), ("rooms", ROOMS_HINT, "first_int")):
@@ -313,7 +337,7 @@ class Score:
 
     @property
     def usable(self):
-        return self.cards >= MIN_CARDS and self.price >= 0.6 and self.url >= 0.9 and self.unique >= 0.9
+        return self.cards >= MIN_CARDS and self.price >= 0.6 and self.url >= 0.9 and self.unique == 1.0
 
 
 def score_spec(html, spec, base_url="https://example.com"):
@@ -344,10 +368,160 @@ def _specificity(selector):
     return selector.count(".") + selector.count(">")
 
 
+_JSON_KEY_HINTS = (
+    re.compile(r"^(?:href|url|link|canonicalurl|permalink)$", re.I),
+    re.compile(r"(?:price|precio|valor|importe)", re.I),
+    re.compile(r"(?:currency|moneda|divisa)", re.I),
+    re.compile(r"(?:id|codigo|code|reference|referencia|slug)$", re.I),
+    re.compile(r"(?:type|tipo|property)", re.I),
+    re.compile(r"(?:neigh|barrio|zona|locality)", re.I),
+    re.compile(r"(?:address|direccion|calle)", re.I),
+    re.compile(r"(?:surface|superficie|area|metros)", re.I),
+    re.compile(r"(?:rooms|ambientes|bedrooms|dormitorios)", re.I),
+)
+
+
+def _json_arrays(value, path=()):
+    """Yield listing-like arrays from parsed JSON without executing page scripts."""
+    if isinstance(value, list):
+        records = [item for item in value if isinstance(item, dict)]
+        if len(records) >= MIN_CARDS:
+            keys = set().union(*(item.keys() for item in records))
+            hints = sum(bool(pattern.search(str(key))) for pattern in _JSON_KEY_HINTS for key in keys)
+            if hints >= 2:
+                yield path, records, hints
+        for index, item in enumerate(value):
+            yield from _json_arrays(item, path + (str(index),))
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _json_arrays(item, path + (str(key),))
+
+
+def _json_selector(script):
+    attrs = script.attributes
+    for name in ("id", "data-page", "data-testid", "type"):
+        value = attrs.get(name) or ""
+        if value and re.fullmatch(r"[\w.-]+", value):
+            return f'script[{name}="{value}"]'
+    return 'script[type="application/json"]'
+
+
+def _json_key(records, pattern):
+    keys = set().union(*(record.keys() for record in records))
+    choices = []
+    for key in keys:
+        values = [record.get(key) for record in records]
+        coverage = sum(value is not None and value != "" for value in values) / len(records)
+        if coverage < 0.75 or not pattern.search(str(key)):
+            continue
+        preferred = str(key).lower() in {"href", "url", "precio", "price", "moneda", "currency"}
+        choices.append((coverage, preferred, str(key)))
+    return max(choices, default=(0, False, None))[2]
+
+
+def _json_field(key, transform=None, regex=None):
+    field = {"source": "json", "key": str(key)}
+    if regex:
+        field["regex"] = regex
+    if transform:
+        field["transform"] = transform
+    return field
+
+
+def _structured_candidates(html, index_url, base_url):
+    tree = HTMLParser(html or "")
+    best = (None, Score())
+    for script in tree.css("script"):
+        attrs = script.attributes
+        has_json_type = attrs.get("type", "").lower() == "application/json"
+        known_json_script = "data-page" in attrs or attrs.get("id") == "__NEXT_DATA__"
+        if not has_json_type and not known_json_script:
+            continue
+        try:
+            data = json.loads(script.text() or "")
+        except (TypeError, ValueError):
+            continue
+        arrays = sorted(_json_arrays(data), key=lambda item: (item[2], min(len(item[1]), 100)), reverse=True)
+        for path, records, _ in arrays:
+            url_key = _json_key(records, re.compile(r"^(?:href|url|link|canonical_url|canonicalurl|permalink)$", re.I))
+            price_key = _json_key(records, re.compile(r"(?:price|precio|valor|importe)", re.I))
+            if not url_key or not price_key:
+                continue
+            hrefs = [str(record.get(url_key) or "") for record in records]
+            id_pattern = re.compile(r"^(?:id|codigo|code|reference|referencia|slug|publication_id)$", re.I)
+            id_key = _json_key(records, id_pattern)
+            ids = [str(record.get(id_key) or "") for record in records] if id_key else []
+            id_regex = _best_id_regex(hrefs)
+            if not id_key or len(set(ids)) != len(records):
+                ids_by_url = [re.search(id_regex, href) for href in hrefs]
+                if all(ids_by_url):
+                    id_field = _json_field(url_key, regex=id_regex)
+                elif id_key:
+                    id_field = _json_field(id_key)
+                else:
+                    continue
+            else:
+                id_field = _json_field(id_key)
+            fields = {
+                "publication_id": id_field,
+                "canonical_url": _json_field(url_key),
+                "price": _json_field(price_key, "price_amount"),
+                "surface_kind": {"source": "const", "value": "total"},
+            }
+            currency_key = _json_key(records, re.compile(r"(?:currency|moneda|divisa)", re.I))
+            if currency_key:
+                fields["currency"] = _json_field(currency_key, "currency")
+            else:
+                fields["currency"] = _json_field(price_key, "currency")
+            for name, pattern, transform in (
+                ("operation", r"(?:operation|operacion)", "operation"),
+                ("property_type", r"(?:property_type|tipo|type)", "strip"),
+                ("neighborhood", r"(?:neighbou?rhood|barrio|zona|locality)", "neighborhood"),
+                ("address_block", r"(?:address|direccion|calle)", "strip"),
+                ("surface_m2", r"(?:surface|superficie|area|metros)", "m2"),
+                ("rooms", r"(?:rooms|ambientes|bedrooms|dormitorios)", "first_int"),
+            ):
+                key = _json_key(records, re.compile(pattern, re.I))
+                if key:
+                    fields[name] = _json_field(key, transform)
+            spec = {
+                "source_type": "structured",
+                "enumeration": {"mode": "index_pages", "index_urls": [index_url], "operation": "sale",
+                                "pagination": _json_pagination(data, html)},
+                "json": {"selector": _json_selector(script), "path": ".".join(path)},
+                "fields": fields,
+                "synthesized": True,
+            }
+            score = score_spec(html, spec, base_url)
+            if score.usable and (best[0] is None or score.value > best[1].value):
+                best = (spec, score)
+    return best
+
+
+def _json_pagination(data, html):
+    pagination = detect_pagination(html, "/")
+    if pagination.get("type") != "none":
+        return pagination
+    def strings(value):
+        if isinstance(value, dict):
+            for child in value.values():
+                yield from strings(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from strings(child)
+        elif isinstance(value, str):
+            yield value
+    for value in strings(data):
+        match = re.search(r"[?&](page|pagina|pag|p)=2\b", value)
+        if match:
+            return {"type": "query", "param": match.group(1)}
+    return {"type": "none"}
+
+
 def synthesize(html, index_url="/", base_url="https://example.com"):
     """Best (spec, Score) for one catalog page, or (None, Score()) when nothing
     reaches the quality bar."""
-    best, best_score = None, Score()
+    best, best_score = _structured_candidates(html, index_url, base_url)
     for sel in card_candidates(html):
         spec = spec_for_cards(html, sel, index_url=index_url)
         if spec is None:
