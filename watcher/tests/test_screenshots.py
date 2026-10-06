@@ -7,7 +7,7 @@ import pytest
 from django.core.management import CommandError, call_command
 
 from watcher.devtools.demo_data import build_demo_data
-from watcher.devtools.screenshots import Shot, write_report
+from watcher.devtools.screenshots import Shot, _screenshot, write_report
 from watcher.models import DuplicateFlag, Listing, RosterCandidate, Site
 from watcher.services.matching import all_matches
 
@@ -119,3 +119,39 @@ def test_compare_flags_changed_new_and_same(tmp_path):
     assert "## Visual changes vs baseline" in md
     assert "6.25% of pixels changed" in md
     assert "demo/new.png): new (no baseline)" in md
+
+
+class _FlakyPage:
+    """Fake Playwright page: raises the queued errors, then succeeds."""
+
+    def __init__(self, *errors):
+        self.errors = list(errors)
+        self.calls = 0
+
+    def screenshot(self, **kwargs):
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+
+
+def test_screenshot_retries_once_on_transient_capture_error(tmp_path):
+    page = _FlakyPage(RuntimeError("Protocol error (Page.captureScreenshot): Unable to capture screenshot"))
+    logged = []
+    _screenshot(page, tmp_path / "x.png", logged.append, pause=0)
+    assert page.calls == 2
+    assert logged and "retrying x.png" in logged[0]
+
+
+def test_screenshot_does_not_retry_other_errors(tmp_path):
+    page = _FlakyPage(RuntimeError("Target page, context or browser has been closed"))
+    with pytest.raises(RuntimeError, match="closed"):
+        _screenshot(page, tmp_path / "x.png", lambda _: None, pause=0)
+    assert page.calls == 1
+
+
+def test_screenshot_gives_up_after_one_retry(tmp_path):
+    err = "Unable to capture screenshot"
+    page = _FlakyPage(RuntimeError(err), RuntimeError(err))
+    with pytest.raises(RuntimeError, match=err):
+        _screenshot(page, tmp_path / "x.png", lambda _: None, pause=0)
+    assert page.calls == 2
