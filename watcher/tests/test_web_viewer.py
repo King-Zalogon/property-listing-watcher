@@ -37,9 +37,13 @@ def browser():
         b.close()
 
 
+ENGLISH = "try { if (!localStorage.getItem('pw.lang')) localStorage.setItem('pw.lang', 'en'); } catch (e) {}"
+
+
 @pytest.fixture
 def page(browser, cloud):
     ctx = browser.new_context()
+    ctx.add_init_script(ENGLISH)          # the viewer's default is Spanish; these tests read English
     pg = ctx.new_page()
     errors = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
@@ -56,6 +60,7 @@ def open_as(browser, cloud):
 
     def _open(email, password):
         ctx = browser.new_context()
+        ctx.add_init_script(ENGLISH)
         contexts.append(ctx)
         pg = ctx.new_page()
         pg.goto(cloud.url + "/")
@@ -481,6 +486,107 @@ def test_the_matches_tab_shows_how_many_new_matches_there_are_since_the_previous
         expect(page.locator("#nav-new")).to_have_text("1")                      # on every page, not just Matches
     finally:
         cloud.psql(f"delete from listings where id = 9101; delete from user_state where user_id = '{owner}'")
+
+
+def _fresh_spanish_page(browser, cloud, email, password):
+    """A browser that has never chosen a language: the viewer starts in Spanish."""
+    ctx = browser.new_context()
+    pg = ctx.new_page()
+    pg.goto(cloud.url + "/")
+    _sign_in(pg, email, password)
+    return ctx, pg
+
+
+def test_a_newcomer_gets_the_welcome_in_spanish_then_creates_a_first_search_from_an_example(browser, cloud):
+    newcomer = cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])
+    cloud.psql(f"delete from search_criteria where user_id = '{newcomer}'; delete from user_state where user_id = '{newcomer}'")
+    ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_NEWCOMER)
+    try:
+        expect(pg.locator("#welcome")).to_contain_text("Bienvenido a Property Watcher")     # Spanish by default
+        assert "Matches" in pg.locator("header.topbar").inner_text()                         # the rest is still English
+        pg.locator("#lang-toggle").click()                                                  # ... and English on request
+        expect(pg.locator("#welcome")).to_contain_text("Welcome to Property Watcher")
+        pg.locator("#lang-toggle").click()
+        expect(pg.locator("#welcome")).to_contain_text("Bienvenido")
+        pg.locator("#welcome-cta").click()
+        pg.wait_for_selector("#first-search")
+
+        pg.locator("[data-preset=nolocal]").click()                                         # one-click example
+        assert pg.locator("#first-types").input_value() == "-Local, -Cochera, -Fondo de comercio"
+        assert pg.locator("#first-name").input_value() == "Venta, sin locales ni cocheras"
+        pg.locator("#first-price-max").fill("150.000")                                      # Argentine thousands
+        pg.locator("#hood-filter").fill("villa")
+        options = pg.locator(".hood-option:not([hidden])")
+        assert options.count() >= 1
+        options.first.locator("input").check()
+        pg.locator("#first-save").click()
+        pg.wait_for_selector("#first-done")
+        expect(pg.locator("#first-done")).to_contain_text("Las coincidencias aparecen después de la próxima sincronización")
+        row = cloud.psql(f"select enabled::text || '|' || price_max::int || '|' || cardinality(neighborhoods) || '|' || "
+                         f"property_types::text || '|' || name from search_criteria where user_id = '{newcomer}'")
+        assert row == "true|150000|1|{-Local,-Cochera,\"-Fondo de comercio\"}|Venta, sin locales ni cocheras"
+        pg.get_by_role("link", name="Ver mis coincidencias").click()
+        pg.wait_for_selector("h1")
+        assert pg.locator("#welcome").count() == 0                                          # now they have a search
+    finally:
+        ctx.close()
+        cloud.psql(f"delete from search_criteria where user_id = '{newcomer}'; delete from user_state where user_id = '{newcomer}'")
+
+
+def test_the_first_search_form_explains_what_is_wrong_in_the_chosen_language(browser, cloud):
+    ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_NEWCOMER)
+    try:
+        pg.goto(cloud.url + "/#/start")
+        pg.wait_for_selector("#first-search")
+        pg.locator("#first-price-min").fill("abc")
+        pg.locator("#first-save").click()
+        expect(pg.get_by_role("alert")).to_contain_text("Precio mínimo tiene que ser un número.")
+        pg.locator("#first-price-min").fill("200000")
+        pg.locator("#first-price-max").fill("100000")
+        pg.locator("#first-save").click()
+        expect(pg.get_by_role("alert")).to_contain_text("El precio máximo no puede ser menor que el mínimo.")
+        assert cloud.psql(f"select count(*) from search_criteria where user_id = '{cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])}'") == "0"
+        pg.locator("#lang-toggle").click()                                                  # the form is drawn again, in English
+        pg.locator("#first-price-min").fill("abc")
+        pg.locator("#first-save").click()
+        expect(pg.get_by_role("alert")).to_contain_text("Minimum price must be a number.")
+    finally:
+        ctx.close()
+
+
+def test_empty_pages_point_a_person_with_no_searches_to_the_first_one_and_others_do_not_see_it(browser, cloud, open_as):
+    ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_NEWCOMER)
+    try:
+        pg.goto(cloud.url + "/#/searches")
+        expect(pg.locator("#welcome")).to_contain_text("Bienvenido")
+        pg.goto(cloud.url + "/#/all")
+        expect(pg.locator("#no-search-banner")).to_contain_text("Todavía no tenés búsquedas")
+        pg.goto(cloud.url + "/#/welcome")                                                   # the same text as a help page
+        expect(pg.locator("#welcome")).to_be_visible()
+    finally:
+        ctx.close()
+    ana = open_as(*cloudstack.DEMO_MEMBER)                                                  # has a search
+    ana.wait_for_selector("article.match")
+    ana.goto(cloud.url + "/#/all")
+    ana.wait_for_selector("#all-table")
+    assert ana.locator("#no-search-banner").count() == 0 and ana.locator("#welcome").count() == 0
+
+
+def test_the_language_chosen_on_the_account_page_is_remembered_and_mirrored_in_the_preferences(browser, cloud):
+    newcomer = cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])
+    cloud.psql(f"delete from user_state where user_id = '{newcomer}'")
+    ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_NEWCOMER)
+    try:
+        pg.goto(cloud.url + "/#/account")
+        expect(pg.locator("h1")).to_have_text("Cuenta")
+        pg.locator("#pref-lang").select_option("en")
+        expect(pg.locator("h1")).to_have_text("Account")
+        assert cloud.psql(f"select prefs->>'lang' from user_state where user_id = '{newcomer}'") == "en"
+        pg.reload()
+        expect(pg.locator("h1")).to_have_text("Account")                                    # kept in this browser
+    finally:
+        ctx.close()
+        cloud.psql(f"delete from user_state where user_id = '{newcomer}'")
 
 
 def test_sign_out(page):

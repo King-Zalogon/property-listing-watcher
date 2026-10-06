@@ -102,6 +102,14 @@ run with only the counts ("3 new matches, 1 price drop") and a link to the viewe
 viewer) to put the link in. Without SMTP nothing is sent. The **Matches** tab also shows how many matches are new since
 your previous visit.
 
+**The first time someone signs in:** a person with no searches sees a welcome (what the app does, that the list of sites is
+shared and their own searches, matches and notes are private, and three steps) instead of an empty page, and a one-line
+reminder on All listings. **Create my first search** opens a guided form: one-click examples, the neighborhoods that exist
+in the data (with counts), price, size, rooms and property types (a minus excludes: `-Local`). It is saved as a normal search
+and the page says that matches appear after the next sync. The welcome, the form and the Account page are in Spanish by
+default with an English toggle in the header; the rest of the viewer is English for now (#189). *How Property Watcher works*
+(Account page) shows the welcome again.
+
 **All listings:** Matches only shows listings that satisfy one of your searches. **All listings**
 (sidebar; `#/all` on the web) shows every active listing, matching or not, with its neighborhood,
 price, cost/m², site and a *Matches* column. Filter by neighborhood, site or *Matches a search*.
