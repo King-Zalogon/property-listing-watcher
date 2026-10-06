@@ -11,6 +11,24 @@ from django.conf import settings
 from .base import Notifier
 
 
+def send_mail(to, subject, body):
+    """Send one plain-text e-mail with the laptop's SMTP settings (PW_SMTP_*). Returns False, sending nothing,
+    when SMTP is not configured; raises on a delivery failure so the caller can retry later."""
+    cfg = settings.WATCHER
+    user, password = cfg["SMTP_USER"], cfg["SMTP_PASSWORD"]
+    if not (user and password and to):
+        return False
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = user
+    msg["To"] = to
+    msg.set_content(body)
+    with smtplib.SMTP_SSL(cfg["SMTP_HOST"], cfg["SMTP_PORT"]) as server:
+        server.login(user, password)
+        server.send_message(msg)
+    return True
+
+
 class EmailNotifier(Notifier):
     def send(self, subject, items):
         if not items:

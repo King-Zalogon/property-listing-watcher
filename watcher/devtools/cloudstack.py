@@ -276,8 +276,9 @@ class LocalSupabase:
                             headers={"apikey": self.anon_key, "Authorization": f"Bearer {token}"})
 
     def config_js(self):
-        return ("window.PW_CONFIG = " + json.dumps({"supabaseUrl": self.url, "anonKey": self.anon_key})
-                + ";\n")
+        from watcher.version import get_version
+        return ("window.PW_CONFIG = " + json.dumps({"supabaseUrl": self.url, "anonKey": self.anon_key,
+                                                    "build": {**get_version(), "env": "emulator"}}) + ";\n")
 
 
 def _uuid_for(email):
@@ -445,6 +446,8 @@ DEMO_VIEWER = ("demo@example.com", "demo-pass")
 # multi-user tests need both to prove that people only see their own data.
 DEMO_MEMBER = ("ana@example.com", "ana-pass")
 DEMO_STRANGER = ("stranger@example.com", "pw")
+# Someone invited today: has access and no searches yet (the welcome and the first search, Issue #163).
+DEMO_NEWCOMER = ("nuevo@example.com", "nuevo-pass")
 
 
 class DemoCloud:
@@ -457,7 +460,7 @@ class DemoCloud:
 
     def __init__(self, empty=False, port=None):
         self.empty = empty
-        self.stack = LocalSupabase(users=dict([DEMO_VIEWER, DEMO_MEMBER, DEMO_STRANGER]), port=port)
+        self.stack = LocalSupabase(users=dict([DEMO_VIEWER, DEMO_MEMBER, DEMO_NEWCOMER, DEMO_STRANGER]), port=port)
         self._tmp = None
 
     def __enter__(self):
@@ -467,7 +470,8 @@ class DemoCloud:
             self._tmp = tempfile.mkdtemp(prefix="pw-webdemo-")
             env = {**os.environ, "PW_DB_PATH": str(Path(self._tmp) / "demo.sqlite3"),
                    "PW_SUPABASE_URL": sb.url, "PW_SUPABASE_SERVICE_KEY": sb.service_key,
-                   "PW_VIEWER_EMAILS": f"{DEMO_VIEWER[0]},{DEMO_MEMBER[0]}", "PW_NOTIFIER": "none"}
+                   "PW_VIEWER_EMAILS": f"{DEMO_VIEWER[0]},{DEMO_MEMBER[0]},{DEMO_NEWCOMER[0]}",
+                   "PW_NOTIFIER": "none"}
             manage = [sys.executable, str(REPO / "manage.py")]
             def run(*args):
                 subprocess.run(manage + list(args), cwd=REPO, env=env, check=True,
@@ -488,9 +492,9 @@ class DemoCloud:
                         "insert into sync_meta (key, value) values ('last_poll_at', "
                         "to_char(now() at time zone 'utc' - interval '1 minute', "
                         "'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'));"
-                        "insert into run_requests (status, result, started_at, finished_at) values "
+                        "insert into run_requests (status, result, requested_at, started_at, finished_at) values "
                         "('done', 'Hakim: 40 listings checked, 2 new, 1 price changes', "
-                        "now() - interval '65 minutes', now() - interval '1 hour');"
+                        "now() - interval '66 minutes', now() - interval '65 minutes', now() - interval '1 hour');"
                         # The second member has her own search: Coghlan, up to USD 80k. Her matches differ
                         # from the owner's (Villa Urquiza), the catalog is the same.
                         "insert into search_criteria (user_id, name, neighborhoods, operation_type, "

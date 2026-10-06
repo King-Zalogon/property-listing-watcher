@@ -817,13 +817,19 @@ def test_web_delete_removes_the_local_search_and_a_local_delete_removes_the_clou
 
 # -- "Run now" requests (Issue #125) -----------------------------------------------------------------
 
+def _age_runs(sb, minutes=60):
+    """Make every run request look `minutes` old, so the 5-minute gap (Issue #165) does not apply."""
+    sb.psql(f"update run_requests set requested_at = requested_at - interval '{minutes} minutes', "
+            f"finished_at = finished_at - interval '{minutes} minutes';")
+
+
 def test_viewer_requests_one_run_at_a_time_and_a_stranger_cannot(sb, cloud):
     push(cloud)
     with _as(sb, VIEWER) as v:
         ok = v.post("/run_requests", json={"status": "pending"}, headers={"Prefer": "return=representation"})
         assert ok.status_code == 201 and ok.json()[0]["status"] == "pending"
         again = v.post("/run_requests", json={"status": "pending"})
-        assert again.status_code == 409                       # the partial unique index: one open request
+        assert again.status_code in (400, 409)                # one open request (the 5-minute gap or the unique index)
         assert len(v.get("/run_requests").json()) == 1
     with _as(sb, STRANGER) as s:
         assert s.get("/run_requests").json() == []
@@ -848,6 +854,7 @@ def test_viewer_cancels_a_pending_request_but_not_a_running_one(sb, cloud):
                      headers={"Prefer": "return=representation"}).json()[0]["id"]
         v.delete("/run_requests", params={"id": f"eq.{rid}"})
         assert sb.psql("select count(*) from run_requests") == "0"
+        _age_runs(sb)
         rid = v.post("/run_requests", json={"status": "pending"},
                      headers={"Prefer": "return=representation"}).json()[0]["id"]
     sb.psql(f"update run_requests set status = 'running' where id = {rid}")
@@ -870,6 +877,7 @@ def test_the_laptop_picks_up_a_web_request_and_reports_back(sb, cloud):
     assert seen == ["running"]
     assert sb.psql("select status, result from run_requests") == "done|Hakim: 40 listings checked, 2 new, 1 price changes"
     assert sb.psql("select count(*) from sync_meta where key = 'last_poll_at'") == "1"
+    _age_runs(sb)                                             # 5 minutes after it finished
     with _as(sb, VIEWER) as v:                                # the button is available again
         assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
 
@@ -879,6 +887,7 @@ def test_a_request_left_running_by_a_dead_laptop_is_closed_and_a_new_one_can_be_
     sb.psql("insert into run_requests (status, started_at) values ('running', now() - interval '5 hours')")
     run_requests.process(cloud, runner=lambda: "unused")
     assert sb.psql("select status, result from run_requests") == "error|The laptop stopped before this run finished."
+    _age_runs(sb)
     with _as(sb, VIEWER) as v:
         assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
 
@@ -1322,3 +1331,257 @@ def test_portal_roles_make_admins_in_the_shared_project(shared_stack):
     assert _is_admin(sb, PORTAL_DIRECT) is True            # a portal admin
     assert _is_admin(sb, PORTAL_GROUP) is False            # has access, but only as a member
     assert _is_admin(sb, PORTAL_STRANGER) is False         # no access to this app at all
+
+
+# -- All listings, one page at a time (Issue #182) ---------------------------------------------------------
+
+def _seed_listings(sb):
+    sb.psql("insert into sites (id, name) values (1, 'Hakim'), (2, 'Mandia');")
+    sb.psql("insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, "
+            "usd_price, cost_per_m2, m2, rooms, status, first_seen) "
+            "select g, 1 + g % 2, 'p' || g, case g % 3 when 0 then 'Palermo' when 1 then 'Belgrano' else '' end, "
+            "'Departamento', 'Calle ' || g, case when g % 10 = 0 then null else g * 1000 end, "
+            "case when g % 10 = 0 then null else g * 20 end, 50, 2, case when g > 125 then 'delisted' else 'active' end, "
+            "now() - (g || ' hours')::interval from generate_series(1, 130) g;")
+    _viewers(sb)
+
+
+def _rows(client, **kw):
+    resp = client.post("/rpc/all_listings_page", json=kw)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def test_a_page_has_only_the_asked_rows_and_every_row_carries_the_total(sb):
+    _seed_listings(sb)
+    with _as(sb, VIEWER) as v:
+        page = _rows(v, p_limit=50, p_offset=0)
+        assert len(page) == 50 and {r["total"] for r in page} == {125}      # delisted listings are not counted
+        assert [r["id"] for r in _rows(v, p_limit=50, p_offset=100)] == [r["id"] for r in _rows(v, p_limit=50, p_offset=100)]
+        assert len(_rows(v, p_limit=50, p_offset=100)) == 25                  # the last page
+        assert _rows(v, p_limit=50, p_offset=500) == []                       # past the end
+        assert len(_rows(v, p_limit=100000)) == 100                           # the page size is capped
+        assert len(_rows(v, p_limit=0)) == 1 and len(_rows(v, p_limit=-5)) == 1
+        assert len(_rows(v)) == 50                                            # defaults: 50 per page
+
+
+def test_pages_do_not_overlap_and_cover_everything_once(sb):
+    _seed_listings(sb)
+    with _as(sb, VIEWER) as v:
+        ids = [r["id"] for off in (0, 25, 50, 75, 100) for r in _rows(v, p_limit=25, p_offset=off)]
+    assert len(ids) == 125 and len(set(ids)) == 125
+
+
+def test_sorting_puts_missing_values_last_whatever_the_direction(sb):
+    _seed_listings(sb)
+    with _as(sb, VIEWER) as v:
+        asc = _rows(v, p_sort="price", p_dir="asc", p_limit=100)
+        desc = _rows(v, p_sort="price", p_dir="desc", p_limit=100)
+        assert [r["usd_price"] for r in asc][:3] == [1000, 2000, 3000]
+        assert desc[0]["usd_price"] == 125000
+        # 125 active listings, 12 of them without a price: those are the last 12 whatever the direction
+        for direction in ("asc", "desc"):
+            tail = _rows(v, p_sort="price", p_dir=direction, p_limit=100, p_offset=100)
+            assert len(tail) == 25 and [r["usd_price"] for r in tail][-12:] == [None] * 12
+            assert None not in [r["usd_price"] for r in tail][:13]
+        newest = _rows(v, p_limit=3)
+        assert [r["id"] for r in newest] == [1, 2, 3]                         # first seen: 1 hour ago is the newest
+        assert [r["id"] for r in _rows(v, p_sort="newest", p_dir="asc", p_limit=2)] == [125, 124]
+        assert [r["address_block"] for r in _rows(v, p_sort="address", p_dir="asc", p_limit=2)] == ["Calle 1", "Calle 10"]
+
+
+def test_an_unknown_sort_or_a_hostile_one_falls_back_and_changes_nothing(sb):
+    _seed_listings(sb)
+    with _as(sb, VIEWER) as v:
+        plain = [r["id"] for r in _rows(v, p_limit=5)]
+        for hostile in ("nope", "usd_price; drop table public.listings; --", "1; select pg_sleep(5)", ""):
+            assert [r["id"] for r in _rows(v, p_sort=hostile, p_limit=5, p_dir="sideways; drop table x")] == plain
+    assert sb.psql("select count(*) from listings") == "130"
+
+
+def test_filters_by_neighborhood_none_site_and_match(sb):
+    _seed_listings(sb)
+    ana, owner = cloudstack.user_id_for(ANA), cloudstack.user_id_for(VIEWER)
+    sb.psql(f"insert into user_matches (user_id, listing_id, searches) values "
+            f"('{owner}', 3, '{{vu}}'), ('{owner}', 4, '{{vu}}'), ('{ana}', 5, '{{a}}');")
+    none = int(sb.psql("select count(*) from listings where status = 'active' and neighborhood = ''"))
+    with _as(sb, VIEWER) as v, _as(sb, ANA) as a:
+        assert {r["neighborhood"] for r in _rows(v, p_hood="Palermo", p_limit=100)} == {"Palermo"}
+        assert _rows(v, p_hood="Palermo")[0]["total"] == 41
+        flat = _rows(v, p_no_hood=True, p_limit=100)
+        assert len(flat) == none and {r["neighborhood"] for r in flat} == {""}
+        assert {r["site_name"] for r in _rows(v, p_site=2, p_limit=100)} == {"Mandia"}
+        assert sorted(r["id"] for r in _rows(v, p_match="yes")) == [3, 4]      # MY matches, not Ana's
+        assert [r["id"] for r in _rows(a, p_match="yes")] == [5]
+        assert len(_rows(v, p_match="no", p_limit=100)) == 100 and _rows(v, p_match="no")[0]["total"] == 123
+        flags = {r["id"]: r["is_match"] for r in _rows(v, p_limit=100)}
+        assert flags[3] is True and flags[4] is True and flags[5] is False
+        both = _rows(v, p_hood="Palermo", p_site=1, p_match="no", p_limit=100)  # filters combine
+        assert all(r["neighborhood"] == "Palermo" and r["site_id"] == 1 and r["is_match"] is False for r in both)
+
+
+def test_the_facets_count_neighborhoods_and_sites_for_the_filter_lists(sb):
+    _seed_listings(sb)
+    with _as(sb, VIEWER) as v:
+        resp = v.post("/rpc/listing_facets", json={})
+        assert resp.status_code == 200, resp.text
+        facets = resp.json()
+    assert sum(f["n"] for f in facets) == 125
+    assert {f["site_name"] for f in facets} == {"Hakim", "Mandia"}
+    assert sum(f["n"] for f in facets if f["neighborhood"] == "") == int(
+        sb.psql("select count(*) from listings where status = 'active' and neighborhood = ''"))
+
+
+def test_a_stranger_and_an_anonymous_caller_get_no_listings(sb):
+    _seed_listings(sb)
+    with _as(sb, STRANGER) as s:
+        assert _rows(s) == []
+        assert s.post("/rpc/listing_facets", json={}).json() == []
+    anon = httpx.post(f"{sb.url}/rest/v1/rpc/all_listings_page", json={}, headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403)
+
+
+# -- since your last visit, per person (Issue #159) ---------------------------------------------------------
+
+def _price_world(sb):
+    """Listings 1 and 2 match the owner, 3 matches Ana; 1 and 3 dropped in price, 2 went up."""
+    sb.psql("insert into sites (id, name) values (1, 'Hakim');")
+    sb.psql("insert into listings (id, site_id, publication_id, status) select g, 1, 'p' || g, 'active' "
+            "from generate_series(1, 4) g;")
+    sb.psql("insert into price_points (listing_id, at, price, currency) values "
+            "(1, now() - interval '5 days', 100000, 'USD'), (1, now() - interval '2 hours', 90000, 'USD'), "
+            "(2, now() - interval '5 days', 100000, 'USD'), (2, now() - interval '2 hours', 110000, 'USD'), "
+            "(3, now() - interval '5 days', 100000, 'USD'), (3, now() - interval '1 hour', 80000, 'USD'), "
+            "(4, now() - interval '5 days', 100000, 'USD'), (4, now() - interval '1 hour', 70000, 'USD');")
+    owner, ana = cloudstack.user_id_for(VIEWER), cloudstack.user_id_for(ANA)
+    sb.psql(f"insert into user_matches (user_id, listing_id, searches) values "
+            f"('{owner}', 1, '{{vu}}'), ('{owner}', 2, '{{vu}}'), ('{ana}', 3, '{{a}}');")
+    _viewers(sb)
+
+
+def test_each_person_sees_the_price_drops_of_their_own_matches_only(sb):
+    _price_world(sb)
+    with _as(sb, VIEWER) as v, _as(sb, ANA) as a, _as(sb, STRANGER) as s:
+        mine = v.post("/rpc/my_price_drops", json={}).json()
+        assert [r["listing_id"] for r in mine] == [1]                     # 2 went up, 3 and 4 are not theirs
+        assert [r["listing_id"] for r in a.post("/rpc/my_price_drops", json={}).json()] == [3]
+        assert s.post("/rpc/my_price_drops", json={}).json() == []
+    anon = httpx.post(f"{sb.url}/rest/v1/rpc/my_price_drops", json={}, headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403)
+
+
+def test_the_drop_time_is_the_latest_one(sb):
+    _price_world(sb)
+    sb.psql("insert into price_points (listing_id, at, price, currency) values (1, now() - interval '30 minutes', 85000, 'USD');")
+    with _as(sb, VIEWER) as v:
+        [row] = v.post("/rpc/my_price_drops", json={}).json()
+    assert row["listing_id"] == 1
+    assert sb.psql("select (now() - interval '35 minutes') < '" + row["dropped_at"] + "'::timestamptz") == "t"
+
+
+def test_a_person_keeps_their_own_visit_times_and_cannot_touch_anyone_elses(sb):
+    from .cloud_helpers import assert_cannot_touch, assert_rows_isolated
+    _viewers(sb)
+    with _as(sb, ANA) as a, _as(sb, VIEWER) as v:
+        for client, when in ((a, "2026-10-01T10:00:00Z"), (v, "2026-10-02T10:00:00Z")):
+            saved = client.post("/user_state", params={"on_conflict": "user_id"},
+                                json={"previous_visit_at": when, "last_visit_at": when},
+                                headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
+            assert saved.status_code in (200, 201, 204), saved.text
+        again = a.post("/user_state", params={"on_conflict": "user_id"}, json={"last_visit_at": "2026-10-03T10:00:00Z"},
+                       headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
+        assert again.status_code in (200, 201, 204)                      # a later load only moves "last"
+    assert sb.psql(f"select previous_visit_at::date from user_state where user_id = '{cloudstack.user_id_for(ANA)}'") == "2026-10-01"
+    assert_rows_isolated(sb, "user_state", [VIEWER, ANA])
+    assert_cannot_touch(sb, "user_state", ANA, VIEWER, {"previous_visit_at": "2000-01-01T00:00:00Z"})
+
+
+# -- Run now in a shared project (Issue #165) ----------------------------------------------------------------
+
+def test_only_an_admin_can_ask_for_a_run_and_the_request_records_who(sb):
+    _viewers(sb)
+    with _as(sb, ANA) as a:                                           # a member: refused by the database
+        assert a.post("/run_requests", json={"status": "pending"}).status_code in (401, 403)
+    assert sb.psql("select count(*) from run_requests") == "0"
+    with _as(sb, VIEWER) as v:
+        made = v.post("/run_requests", json={"status": "pending"}, headers={"Prefer": "return=representation"})
+        assert made.status_code == 201
+        assert made.json()[0]["requested_by"] == cloudstack.user_id_for(VIEWER)
+
+
+def test_runs_cannot_follow_each_other_within_five_minutes(sb, cloud):
+    _viewers(sb)
+    with _as(sb, VIEWER) as v:
+        assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
+        sb.psql("update run_requests set status = 'done', finished_at = now()")       # the laptop just finished
+        soon = v.post("/run_requests", json={"status": "pending"})
+        assert soon.status_code in (400, 409) and "less than 5 minutes" in soon.text
+        _age_runs(sb, 4)                                                              # finished 4 minutes ago: still too soon
+        assert v.post("/run_requests", json={"status": "pending"}).status_code in (400, 409)
+        _age_runs(sb, 2)                                                              # 6 minutes ago: fine
+        assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
+
+
+def test_the_laptop_is_exempt_from_the_gap_and_a_member_cannot_cancel(sb, cloud):
+    _viewers(sb)
+    with _as(sb, VIEWER) as v:
+        rid = v.post("/run_requests", json={"status": "pending"}, headers={"Prefer": "return=representation"}).json()[0]["id"]
+    with _as(sb, ANA) as a:
+        a.delete("/run_requests", params={"id": f"eq.{rid}"})
+    assert sb.psql("select count(*) from run_requests") == "1"           # a member cannot cancel it
+    sb.psql(f"update run_requests set status = 'done', finished_at = now() where id = {rid}")
+    cloud.insert("run_requests", [{"status": "pending"}])                 # service_role: no gap
+    assert sb.psql("select count(*) from run_requests") == "2"
+
+
+# -- alerts per person (Issue #164) ----------------------------------------------------------------------------
+
+def test_only_the_laptop_can_read_an_account_email(sb, cloud):
+    _viewers(sb)
+    assert cloud.rpc("email_for_user_id", {"p_user": cloudstack.user_id_for(VIEWER)}) == VIEWER
+    assert cloud.rpc("email_for_user_id", {"p_user": "00000000-0000-0000-0000-00000000dead"}) is None
+    with _as(sb, ANA) as a:
+        assert a.post("/rpc/email_for_user_id", json={"p_user": cloudstack.user_id_for(VIEWER)}).status_code in (401, 403)
+    anon = httpx.post(f"{sb.url}/rest/v1/rpc/email_for_user_id", json={"p_user": cloudstack.user_id_for(VIEWER)},
+                      headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403)
+
+
+def test_a_person_sets_their_own_digest_choice_but_not_when_the_laptop_last_sent(sb):
+    _viewers(sb)
+    with _as(sb, ANA) as a:
+        saved = a.post("/user_state", params={"on_conflict": "user_id"}, json={"prefs": {"digest": True}},
+                       headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
+        assert saved.status_code in (200, 201, 204), saved.text
+        forged = a.post("/user_state", params={"on_conflict": "user_id"},
+                        json={"digest_sent_at": "2000-01-01T00:00:00Z"},
+                        headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
+        assert forged.status_code in (400, 401, 403)                      # no column privilege on digest_sent_at
+        moved = a.patch("/user_state", params={"user_id": f"eq.{cloudstack.user_id_for(ANA)}"},
+                        json={"digest_sent_at": "2000-01-01T00:00:00Z"})
+        assert moved.status_code in (400, 401, 403)
+    assert sb.psql(f"select prefs->>'digest' from user_state where user_id = '{cloudstack.user_id_for(ANA)}'") == "true"
+    assert sb.psql("select count(*) from user_state where digest_sent_at is not null") == "0"
+
+
+def test_the_badge_counts_my_new_open_matches_since_a_moment(sb):
+    sb.psql("insert into sites (id, name) values (1, 'Hakim');")
+    sb.psql("insert into listings (id, site_id, publication_id, status, first_seen) values "
+            "(1, 1, 'a', 'active', now() - interval '30 minutes'), (2, 1, 'b', 'active', now() - interval '20 minutes'), "
+            "(3, 1, 'c', 'active', now() - interval '5 days'), (4, 1, 'd', 'delisted', now() - interval '10 minutes'), "
+            "(5, 1, 'e', 'active', now() - interval '10 minutes');")
+    owner, ana = cloudstack.user_id_for(VIEWER), cloudstack.user_id_for(ANA)
+    sb.psql(f"insert into user_matches (user_id, listing_id, searches) values ('{owner}', 1, '{{x}}'), ('{owner}', 2, '{{x}}'), "
+            f"('{owner}', 3, '{{x}}'), ('{owner}', 4, '{{x}}'), ('{ana}', 5, '{{x}}');")
+    sb.psql(f"insert into triage (listing_id, user_id, dismissed_at) values (2, '{owner}', now());")   # dismissed: not counted
+    _viewers(sb)
+    with _as(sb, VIEWER) as v, _as(sb, ANA) as a, _as(sb, STRANGER) as s:
+        two_hours = "(select now() - interval '2 hours')"
+        since = sb.psql(f"select to_char({two_hours} at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+        assert v.post("/rpc/new_matches_since", json={"p_since": since}).json() == 1       # 1 yes; 2 dismissed; 3 old; 4 delisted
+        assert a.post("/rpc/new_matches_since", json={"p_since": since}).json() == 1       # listing 5 is Ana's
+        assert v.post("/rpc/new_matches_since", json={"p_since": None}).json() == 0        # no baseline, no badge
+        assert s.post("/rpc/new_matches_since", json={"p_since": since}).json() == 0
+    anon = httpx.post(f"{sb.url}/rest/v1/rpc/new_matches_since", json={"p_since": since}, headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403)
+

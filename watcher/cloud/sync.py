@@ -14,6 +14,8 @@ Filters and triage belong to a person (Issue #156): the laptop mirrors the owner
 (``PW_OWNER_EMAIL``, resolved to an auth user id through ``user_id_for_email``) and writes their
 ``user_id`` explicitly; other people's rows are left alone.
 """
+import json
+import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -43,7 +45,9 @@ from ..services.matching import (
 )
 from ..services.price_history import price_points
 from ..services.run_log import summarize
+from ..version import get_version
 from .client import CloudError
+from .digests import send_digests
 from .repairs import pull_proposal_decisions, push_proposals
 from .site_requests import publish_candidates
 
@@ -259,12 +263,12 @@ def user_match_sets(client, report=None):
     return sets
 
 
-def push_user_matches(client, report=None):
+def push_user_matches(client, report=None, sets=None):
     """Make the cloud's ``user_matches`` equal the computed sets, writing only the difference: new or
     changed rows are upserted and rows that no longer match (or a person who removed every search) are
     deleted. Returns the number of rows written."""
     report = report or SyncReport()
-    sets = user_match_sets(client, report)
+    sets = user_match_sets(client, report) if sets is None else sets
     if sets is None:
         return 0
     try:
@@ -321,10 +325,17 @@ def push(client, report=None):
         # applied yet. Everything else must still sync, and the criteria are retried next time.
         criteria_ok = False
         report.warnings.append(f"search criteria not pushed ({exc})")
-    report.pushed["user_matches"] = push_user_matches(client, report)
+    sets = user_match_sets(client, report)
+    report.pushed["user_matches"] = push_user_matches(client, report, sets)
+    if sets is not None and owner:
+        report.pushed["digests"] = send_digests(client, report, sets, owner)
     report.pushed["candidates"] = publish_candidates(client)
     report.pushed["proposals"] = push_proposals(client)
     client.upsert("sync_meta", [_row(key="last_push_at", value=started.isoformat(),
+                                     updated_at=started)], on_conflict="key")
+    # Which version pushed this (the viewer compares it with its own, Issue #180).
+    where = "hosted" if os.environ.get("GITHUB_ACTIONS") == "true" else "laptop"
+    client.upsert("sync_meta", [_row(key="app_version", value=json.dumps({**get_version(), "where": where}),
                                      updated_at=started)], on_conflict="key")
     _set("prices_pushed_at", started)
     if owner:

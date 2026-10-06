@@ -65,6 +65,28 @@
   request, exempt from the submission limits). `public.is_admin()` = a viewer who is the owner (the account the
   laptop records in `sync_meta.owner_id` at every push, i.e. `PW_OWNER_EMAIL`) or, in the Zalonline project,
   has portal role `owner` or `admin`. Enforced in RLS; the page only hides the controls from members.
+- **All listings, paged** (Issue #182): the viewer's All listings page does not download the catalogue. The
+  functions `all_listings_page(...)` (filters, whitelisted sort, 25/50/100 rows, total, "matches my searches")
+  and `listing_facets()` (neighborhood x site counts for the filter lists) run as the caller, so RLS still
+  decides what each person sees.
+- **Sites & runs page** (Issue #184): everyone sees the list of sites (name and address link to the agency) and when
+  the laptop last synced; the Run now card, the paused-site banners and the run history are shown to admins only
+  (and are not even requested for members). This is hiding in the page, not a database restriction.
+- **Since your last visit** (Issue #159): per person, in `user_state` (`last_visit_at`, and `previous_visit_at` = the
+  baseline: when the previous visit began; a load within 30 minutes of the last is the same visit). The Matches page
+  counts the open matches that are new or whose price dropped after the baseline (`my_price_drops()`, from the price
+  change points) and offers "show only these". A dismissed listing comes back among the open ones when its price
+  drops after the dismissal.
+- **Run now** (Issue #165): admins only (RLS, not just the page), every request records who asked
+  (`run_requests.requested_by`), and two requests cannot follow each other within 5 minutes (the laptop's
+  service_role is exempt: it only moves requests along). One request is open at a time. A run refreshes everyone's data.
+- **Alerts per person** (Issue #164): the Matches tab shows how many of my open matches are new since my previous
+  visit (`new_matches_since`, a count in the database). By e-mail, opt-in on the Account page (`user_state.prefs`):
+  one digest per run, counts only (never an address, a price or a listing link), sent by the laptop (or the hosted
+  runner) with its own SMTP settings (`PW_SMTP_*`) to the person's account e-mail (read with the service-only
+  `email_for_user_id`). Someone who just opted in counts from that moment; nothing is sent when nothing is new; a
+  failed delivery is retried next run (`digest_sent_at`, never writable from the web). The owner keeps the
+  Windows toast / own e-mail alerts and is not in the digest.
 - **Search cap** (Issue #158): at most 10 live searches per person, enforced by a trigger (the laptop's
   service_role is exempt). Other people's searches live only in the cloud; the sync reads them with
   `other_users_searches` (tolerant parser, skip-with-warning on bad rows, soft-deleted rows purged) for

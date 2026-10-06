@@ -61,6 +61,8 @@ _mandia_*.html
 
 # --- web viewer: generated at deploy time (web/build-config.mjs) ---
 /web/config.js
+/web/version.json
+/BUILD_INFO
 # --- cross-process crawl lock (Issue #58) ---
 crawl.lock
 

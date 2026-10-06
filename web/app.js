@@ -8,6 +8,9 @@
 import { api, ApiError, currentEmail, currentUserId, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
 import { priceChart } from "./chart.js";
+import { getLang, hasChosenLang, setLang, t } from "./i18n.js";
+import { noSearchBanner, renderStart, renderWelcomePage, welcomeCard } from "./onboarding.js";
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES, pageCount, pageWindow } from "./pager.js";
 import { add, ago, dec, el, fmtDate, money, mount, num, pct, safeUrl, toast } from "./ui.js";
 
 const main = document.getElementById("main");
@@ -34,7 +37,19 @@ function setParams(params) {
   route();
 }
 
+const langToggle = document.getElementById("lang-toggle");
+if (langToggle) {
+  langToggle.addEventListener("click", () => {
+    setLang(getLang() === "es" ? "en" : "es");
+    route();
+  });
+}
+
 async function route() {
+  if (langToggle) langToggle.textContent = getLang() === "es" ? "EN" : "ES";   // the language you would switch to
+  document.documentElement.lang = getLang();
+  renderVersion();
+  renderNewBadge();
   if (!isConfigured()) return renderUnconfigured();
   if (!isSignedIn()) return renderLogin();
   topbar.hidden = false;
@@ -49,6 +64,9 @@ async function route() {
   try {
     if (path.startsWith("/listing/")) await renderListing(path.split("/")[2]);
     else if (path === "/all") await renderAll(params);
+    else if (path === "/account") await renderAccount();
+    else if (path === "/start") await renderStart(main);
+    else if (path === "/welcome") renderWelcomePage(main);
     else if (path === "/searches") await renderSearches();
     else if (path === "/sites") await renderSites();
     else if (path === "/requests") await renderRequests();
@@ -62,6 +80,53 @@ async function route() {
 }
 
 window.addEventListener("hashchange", route);
+
+// ---- new matches badge (Issue #164) ---------------------------------------------------------
+
+let newBadgeCache = { at: 0, count: 0 };
+// The number of new matches since the previous visit, on the Matches tab. Cheap (one count in the database) and
+// cached for 30 s; `force` after the Matches page has just moved the baseline.
+async function renderNewBadge(force = false) {
+  const slot = document.getElementById("nav-new");
+  if (!slot) return;
+  if (!isSignedIn()) { slot.hidden = true; return; }
+  if (force || Date.now() - newBadgeCache.at > 30000) {
+    try {
+      const state = await api.userState();
+      const baseline = state && state.previous_visit_at ? new Date(state.previous_visit_at) : null;
+      newBadgeCache = { at: Date.now(), count: await api.newMatchesSince(baseline) };
+    } catch { newBadgeCache = { at: Date.now(), count: 0 }; }
+  }
+  const n = newBadgeCache.count;
+  slot.hidden = n <= 0;
+  slot.textContent = n > 0 ? String(n) : "";
+  slot.title = n > 0 ? `${n} new since your last visit` : "";
+}
+
+// ---- version ------------------------------------------------------------------------
+
+const versionText = (v) => v ? `v${v.version}${v.commit ? ` (${v.commit}${v.branch && v.branch !== "main" ? `, ${v.branch}` : ""})` : ""}` : "unknown";
+
+// "Viewer v0.5.0 (64ad320) · laptop v0.5.0 (64ad320)", with a warning when the two differ (Issue #180).
+let syncVersionCache = { at: 0, value: null };
+async function renderVersion() {
+  const slot = document.getElementById("app-version");
+  if (!slot) return;
+  const viewer = api.buildVersion();
+  let laptop = null;
+  if (isSignedIn()) {
+    if (Date.now() - syncVersionCache.at > 30000) {      // not on every navigation
+      syncVersionCache = { at: Date.now(), value: await api.syncVersion().catch(() => null) };
+    }
+    laptop = syncVersionCache.value;
+  }
+  const mine = viewer && viewer.version ? viewer : null;
+  const parts = [`Viewer ${versionText(mine)}`];
+  if (laptop) parts.push(`${laptop.where === "hosted" ? "hosted runner" : "laptop"} ${versionText(laptop)}`);
+  const differ = mine && laptop && (mine.version !== laptop.version || (mine.commit && laptop.commit && mine.commit !== laptop.commit));
+  slot.textContent = parts.join(" · ") + (differ ? " · ⚠ different versions: update the older one" : "");
+  slot.classList.toggle("warn", Boolean(differ));
+}
 
 // ---- sign in ------------------------------------------------------------------
 
@@ -142,6 +207,37 @@ function vsArea(listing) {
     `${pct0(value)} vs area`);
 }
 
+// ---- since your last visit (Issue #159) -------------------------------------------------
+
+const VISIT_GAP_MS = 30 * 60 * 1000;   // a load this soon after the last one is the same visit
+const VISIT_WRITE_EVERY_MS = 60 * 1000;
+
+// Records this visit and returns the baseline to compare against (the visit before this one), or null on
+// the first visit ever. Stored per person in user_state, so it follows them across browsers.
+async function trackVisit() {
+  const state = await api.userState().catch(() => null);
+  if (state && state.prefs && state.prefs.lang && !hasChosenLang()) setLang(state.prefs.lang);
+  const now = Date.now();
+  const last = state && state.last_visit_at ? new Date(state.last_visit_at).getTime() : null;
+  let baseline = state && state.previous_visit_at ? new Date(state.previous_visit_at).getTime() : null;
+  if (last === null || now - last > VISIT_GAP_MS) {          // a new visit: the previous one becomes the baseline
+    baseline = last;
+    await api.saveVisit({ previous_visit_at: last === null ? null : new Date(last).toISOString(),
+      last_visit_at: new Date(now).toISOString() }).catch(() => {});
+  } else if (now - last > VISIT_WRITE_EVERY_MS) {            // same visit: just keep "last" fresh
+    await api.saveVisit({ last_visit_at: new Date(now).toISOString() }).catch(() => {});
+  }
+  return baseline === null ? null : new Date(baseline);
+}
+
+// A dismissed listing comes back once its price drops again after the dismissal (as in the local app).
+function isDismissed(listing, drops) {
+  const t = triageOf(listing);
+  if (!t.dismissed_at) return false;
+  const dropped = drops.get(listing.id);
+  return !(dropped && new Date(dropped) > new Date(t.dismissed_at));
+}
+
 function badges(listing) {
   const out = [];
   if (listing.is_new) out.push(el("span", { class: "badge badge-new" }, "NEW"));
@@ -151,7 +247,9 @@ function badges(listing) {
     out.push(el("span", { class: `badge ${down ? "badge-down" : "badge-up"}` },
       `${down ? "down" : "up"} ${pct(listing.price_change_pct, 0)}`));
   }
-  if (triageOf(listing).dismissed_at) out.push(el("span", { class: "badge badge-muted" }, "DISMISSED"));
+  const dismissed = listing.eff_dismissed !== undefined ? listing.eff_dismissed : Boolean(triageOf(listing).dismissed_at);
+  if (dismissed) out.push(el("span", { class: "badge badge-muted" }, "DISMISSED"));
+  else if (listing.restored_by_drop) out.push(el("span", { class: "badge badge-down" }, "BACK: PRICE DROPPED"));
   return out;
 }
 
@@ -197,7 +295,11 @@ function saveHideSeen(on) {
 }
 
 async function renderMatches(params) {
-  const [rows, fresh] = await Promise.all([api.matches(), freshnessLine()]);
+  const [rows, fresh, drops, baseline] = await Promise.all([api.matches(), freshnessLine(), api.priceDrops(), trackVisit()]);
+  for (const r of rows) {
+    r.eff_dismissed = isDismissed(r, drops);
+    r.restored_by_drop = Boolean(triageOf(r).dismissed_at) && !r.eff_dismissed;
+  }
   const show = params.get("show") || "open";
   const sort = SORTS[params.get("sort")] ? params.get("sort") : "cost_m2";
   // "Hide seen" is remembered per browser (Issue #46): an explicit 0/1 in the hash wins,
@@ -207,8 +309,14 @@ async function renderMatches(params) {
   const searches = [...new Set(rows.flatMap((r) => r.searches || []))].sort();
 
   const scoped = rows.filter((r) => !search || (r.searches || []).includes(search));
-  const dismissed = scoped.filter((r) => triageOf(r).dismissed_at);
-  let visible = show === "dismissed" ? dismissed : scoped.filter((r) => !triageOf(r).dismissed_at);
+  const dismissed = scoped.filter((r) => r.eff_dismissed);
+  let visible = show === "dismissed" ? dismissed : scoped.filter((r) => !r.eff_dismissed);
+  // New / price-dropped since the previous visit (open listings only), for the strip and "show only these".
+  const sinceNew = baseline ? scoped.filter((r) => !r.eff_dismissed && new Date(r.first_seen) > baseline) : [];
+  const sinceDrops = baseline ? scoped.filter((r) => !r.eff_dismissed && !sinceNew.includes(r)
+    && drops.get(r.id) && new Date(drops.get(r.id)) > baseline) : [];
+  const changedOnly = params.get("changed") === "1";
+  if (changedOnly) visible = visible.filter((r) => sinceNew.includes(r) || sinceDrops.includes(r));
   const seenCount = visible.filter((r) => triageOf(r).seen).length;  // what the toggle would hide
   if (hideSeen) visible = visible.filter((r) => !triageOf(r).seen);
   const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : SORTS[sort][2];
@@ -252,16 +360,29 @@ async function renderMatches(params) {
     el("label", { class: "inline-field" }, "Sort", sortSelect), dirButton,
     el("div", { class: "segmented", role: "group", "aria-label": "Seen listings" }, hideSeenBtn));
 
+  renderNewBadge(true);
+  const strip = baseline && (sinceNew.length || sinceDrops.length)
+    ? el("div", { class: "since-strip", id: "since-strip", role: "status" },
+      el("span", {}, "Since your last visit ", el("span", { class: "muted", title: fmtDate(baseline, true) }, `(${ago(baseline)})`), ": "),
+      sinceNew.length ? el("strong", {}, `${sinceNew.length} new`) : null,
+      sinceNew.length && sinceDrops.length ? " · " : null,
+      sinceDrops.length ? el("strong", {}, `${sinceDrops.length} price drop${sinceDrops.length === 1 ? "" : "s"}`) : null,
+      changedOnly ? el("a", { href: "#/", onclick: (e) => { e.preventDefault(); update("changed", null); } }, "show all matches")
+        : el("a", { href: "#/", onclick: (e) => { e.preventDefault(); update("changed", "1"); } }, "show only these"))
+    : (baseline ? el("p", { class: "muted kind", id: "since-strip" }, `Nothing new since your last visit (${ago(baseline)}).`) : null);
+
+  const noSearches = !rows.length && (await api.searches().catch(() => [null])).length === 0;
   const list = visible.length
     ? el("div", { class: "matches" }, visible.map((m) => matchCard(m, searches.length > 1, onSeenChange)))
-    : el("p", { class: "empty" }, rows.length
-      ? "No listings in this view."
-      : "No matches yet. They appear here after the laptop's next sync.");
+    : noSearches ? welcomeCard()
+      : el("p", { class: "empty" }, rows.length
+        ? "No listings in this view."
+        : "No matches yet. They appear here after the laptop's next sync.");
 
   mount(main, 
     el("h1", {}, "Matches"),
     el("p", { class: "sub" }, `${rows.length} listing(s) match your searches${dismissed.length ? `, ${dismissed.length} dismissed` : ""}.`),
-    fresh, rows.length ? filters : null, list);
+    fresh, strip, rows.length ? filters : null, list);
 }
 
 function matchCard(m, showSearches, onSeenChange = () => {}) {
@@ -283,7 +404,7 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
       seen.disabled = false;
     }
   });
-  const dismissed = Boolean(t.dismissed_at);
+  const dismissed = m.eff_dismissed !== undefined ? m.eff_dismissed : Boolean(t.dismissed_at);
   const dismissBtn = el("button", { class: "btn btn-small", type: "button",
     title: dismissed ? "Back to open matches" : "Not interested: hide from open matches (comes back if the price drops)" },
     dismissed ? "↺ Restore" : "✕ Dismiss");
@@ -321,52 +442,87 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
 // ---- all listings -------------------------------------------------------------------
 
 const NO_HOOD = "__none__";
-const ALL_PAGE = 200;
-const hasHood = (r) => Boolean((r.neighborhood || "").trim());
+// Server-side sorts (Issue #182): key -> [label, default direction]. The database orders; text sorts use its
+// plain collation, and missing values always come last.
+const ALL_SORTS = {
+  newest: ["First seen", "desc"], price: ["Price", "asc"], cost_m2: ["Cost/m²", "asc"], vs_area: ["Cheapest vs area", "asc"],
+  m2: ["m²", "desc"], rooms: ["Rooms", "asc"], neighborhood: ["Neighborhood", "asc"], address: ["Address", "asc"],
+};
+const PAGE_SIZE_KEY = "pw.allPageSize";
+function loadPageSize() {
+  try {
+    const saved = Number(localStorage.getItem(PAGE_SIZE_KEY));
+    return PAGE_SIZES.includes(saved) ? saved : DEFAULT_PAGE_SIZE;
+  } catch { return DEFAULT_PAGE_SIZE; }
+}
+function savePageSize(size) {
+  try { localStorage.setItem(PAGE_SIZE_KEY, String(size)); } catch { /* storage blocked: stay per-URL */ }
+}
+let facetsCache = { at: 0, rows: null };
+async function listingFacets() {
+  if (!facetsCache.rows || Date.now() - facetsCache.at > 60000) {
+    facetsCache = { at: Date.now(), rows: await api.listingFacets() };
+  }
+  return facetsCache.rows;
+}
 
 async function renderAll(params) {
-  const [rows, fresh] = await Promise.all([api.allListings(), freshnessLine()]);
   const hood = params.get("hood") || "";
   const site = params.get("site") || "";
   const match = ["yes", "no"].includes(params.get("match")) ? params.get("match") : "";
-  const sort = SORTS[params.get("sort")] ? params.get("sort") : "newest";
-  const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : SORTS[sort][2];
-  const limit = Math.max(ALL_PAGE, Number(params.get("limit")) || ALL_PAGE);
+  const sort = ALL_SORTS[params.get("sort")] ? params.get("sort") : "newest";
+  const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : ALL_SORTS[sort][1];
+  const size = PAGE_SIZES.includes(Number(params.get("size"))) ? Number(params.get("size")) : loadPageSize();
+  const page = Math.max(1, parseInt(params.get("page"), 10) || 1);
 
+  // Only the page asked for crosses the network, plus one small request for the filter lists.
+  const [facets, rows, fresh, mine] = await Promise.all([
+    listingFacets(),
+    api.allListingsPage({ hood, site, match, sort, dir, limit: size, offset: (page - 1) * size }),
+    freshnessLine(), api.searches().catch(() => null)]);
   const counts = new Map();
-  for (const r of rows) if (hasHood(r)) counts.set(r.neighborhood.trim(), (counts.get(r.neighborhood.trim()) || 0) + 1);
-  const noHood = rows.filter((r) => !hasHood(r)).length;
-  const sites = new Map(rows.map((r) => [String(r.site_id), r.site ? r.site.name : String(r.site_id)]));
+  const sites = new Map();
+  let noHood = 0;
+  let everything = 0;
+  for (const f of facets) {
+    const n = Number(f.n);
+    everything += n;
+    if (f.neighborhood) counts.set(f.neighborhood, (counts.get(f.neighborhood) || 0) + n); else noHood += n;
+    sites.set(String(f.site_id), f.site_name || String(f.site_id));
+  }
+  const total = rows.length ? Number(rows[0].total) : 0;
+  const pages = pageCount(total, size);
 
-  let visible = rows.filter((r) => {
-    if (hood === NO_HOOD ? hasHood(r) : hood && (r.neighborhood || "").trim().toLowerCase() !== hood.toLowerCase()) return false;
-    if (site && String(r.site_id) !== site) return false;
-    if (match === "yes" && !r.is_match) return false;
-    if (match === "no" && r.is_match) return false;
-    return true;
-  });
-  visible = sortRows(visible, sort, dir);
-
+  // Changing a filter, the sort or the page size goes back to page 1.
   const update = (k, v) => {
     const p = new URLSearchParams(params);
-    p.delete("limit");
+    p.delete("page");
     if (v === null || v === "") p.delete(k); else p.set(k, v);
     setParams(p);
   };
-  const select = (label, key, value, options) => el("label", { class: "inline-field" }, label,
-    el("select", { onchange: (e) => update(key, e.target.value) },
-      options.map(([v, text]) => el("option", { value: v, selected: v === value }, text))));
+  const goto = (n) => {
+    const p = new URLSearchParams(params);
+    if (n <= 1) p.delete("page"); else p.set("page", String(n));
+    setParams(p);
+    window.scrollTo({ top: 0 });
+  };
+  const select = (label, key, value, options, onchange = (e) => update(key, e.target.value)) =>
+    el("label", { class: "inline-field" }, label,
+      el("select", { onchange }, options.map(([v, text]) => el("option", { value: v, selected: v === value }, text))));
   const filters = el("div", { class: "filter-bar" },
     select("Neighborhood", "hood", hood, [["", "Any"], [NO_HOOD, `(no neighborhood) · ${noHood}`],
       ...[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([n, c]) => [n, `${n} · ${c}`])]),
     select("Site", "site", site, [["", "Any"], ...[...sites].sort(([, a], [, b]) => a.localeCompare(b))]),
     select("Matches a search", "match", match, [["", "Any"], ["yes", "Yes"], ["no", "No"]]),
-    select("Sort", "sort", sort, Object.entries(SORTS).map(([k, [label]]) => [k, label])),
-    select("Direction", "dir", dir, [["asc", "Ascending"], ["desc", "Descending"]]));
+    select("Sort", "sort", sort, Object.entries(ALL_SORTS).map(([k, [label]]) => [k, label])),
+    select("Direction", "dir", dir, [["asc", "Ascending"], ["desc", "Descending"]]),
+    select("Per page", "size", String(size), PAGE_SIZES.map((n) => [String(n), String(n)]), (e) => {
+      savePageSize(Number(e.target.value));
+      update("size", e.target.value);
+    }));
 
-  const shown = visible.slice(0, limit);
-  const body = shown.map((r) => el("tr", {},
-    el("td", { "data-label": "Neighborhood" }, hasHood(r) ? r.neighborhood : el("span", { class: "badge badge-muted",
+  const body = rows.map((r) => el("tr", {},
+    el("td", { "data-label": "Neighborhood" }, r.neighborhood ? r.neighborhood : el("span", { class: "badge badge-muted",
       title: "No neighborhood in the listing data, so it cannot match a neighborhood filter." }, "none")),
     el("td", { "data-label": "Property" }, r.property_type || "—", r.status === "reserved"
       ? el("span", { class: "badge badge-reserved" }, "RESERVED") : null),
@@ -375,24 +531,34 @@ async function renderAll(params) {
     el("td", { class: "num", "data-label": "Cost/m²" }, r.cost_per_m2 ? `USD ${num(r.cost_per_m2)}/m²` : "—"),
     el("td", { class: "num", "data-label": "m²" }, r.m2 ? dec(r.m2) : "—"),
     el("td", { class: "num", "data-label": "Rooms" }, r.rooms ?? "—"),
-    el("td", { "data-label": "Site" }, r.site ? r.site.name : ""),
+    el("td", { "data-label": "Site" }, r.site_name || ""),
     el("td", { "data-label": "First seen" }, ago(r.first_seen)),
     el("td", { "data-label": "Matches" }, r.is_match ? "yes" : el("span", { class: "muted" }, "no"))));
   const table = el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "all-table" },
     el("thead", {}, el("tr", {}, ["Neighborhood", "Property", "Address", "Price (USD)", "Cost/m²", "m²", "Rooms", "Site",
       "First seen", "Matches"].map((h, i) => el("th", { class: [3, 4, 5, 6].includes(i) ? "num" : "" }, h)))),
     el("tbody", {}, body)));
-  const more = visible.length > shown.length
-    ? el("button", { class: "btn", type: "button", onclick: () => {
-      const p = new URLSearchParams(params); p.set("limit", String(limit + ALL_PAGE)); setParams(p); } },
-    `Show more (${visible.length - shown.length} left)`) : null;
+
+  const first = (page - 1) * size + 1;
+  const range = el("p", { class: "muted kind", id: "all-range" }, rows.length
+    ? `Showing ${first}–${first + rows.length - 1} of ${total}.` : "");
+  const pageButton = (label, n, extra = {}) => el("button", { type: "button", class: "btn btn-small page-btn", ...extra,
+    onclick: () => goto(n) }, label);
+  const pager = rows.length ? el("nav", { class: "pager", "aria-label": "Pagination", id: "all-pager" },
+    pageButton("‹ Previous", page - 1, { disabled: page <= 1 }),
+    pageWindow(page, pages).map((n) => n === "…" ? el("span", { class: "pager-gap", "aria-hidden": "true" }, "…")
+      : pageButton(String(n), n, n === page ? { "aria-current": "page", class: "btn btn-small page-btn on" } : {})),
+    pageButton("Next ›", page + 1, { disabled: page >= pages }),
+    el("span", { class: "muted kind pager-count" }, `Page ${page} of ${pages}`)) : null;
 
   mount(main, el("h1", {}, "All listings"),
-    el("p", { class: "sub" }, `${rows.length} active listing(s), whether or not they match a search. A listing with no neighborhood can never match a neighborhood filter: pick "(no neighborhood)" to review those.`),
-    fresh, rows.length ? filters : null,
-    visible.length ? el("p", { class: "muted kind" }, `Showing ${shown.length} of ${visible.length}.`) : null,
-    visible.length ? table : el("p", { class: "empty" }, rows.length ? "No listings with these filters." : "No active listings yet."),
-    more);
+    el("p", { class: "sub" }, `${everything} active listing(s), whether or not they match a search. A listing with no neighborhood can never match a neighborhood filter: pick "(no neighborhood)" to review those.`),
+    fresh, mine && mine.length === 0 ? noSearchBanner() : null, everything ? filters : null,
+    range,
+    rows.length ? table : el("p", { class: "empty" }, page > 1 ? "There is nothing on this page." : everything
+      ? "No listings with these filters." : "No active listings yet."),
+    page > 1 && !rows.length ? el("p", {}, el("button", { class: "btn", type: "button", onclick: () => goto(1) }, "Back to page 1")) : null,
+    pager);
 }
 
 // ---- listing ----------------------------------------------------------------------
@@ -497,14 +663,31 @@ function laptopLine(seen) {
     : { text, warn: false };
 }
 
+const RUN_GAP_MINUTES = 5;  // the database refuses a new request sooner than this after the last (Issue #165)
+
+// Who asked: "you" or "another admin" (the id of the person is never shown).
+function runAsker(req) {
+  if (!req || !req.requested_by) return "";
+  return req.requested_by === currentUserId() ? " (asked by you)" : " (asked by another admin)";
+}
+
 function runStateLine(req) {
   if (!req) return "No run requested yet.";
-  if (req.status === "pending") return "Requested. Waiting for the laptop to pick it up…";
-  if (req.status === "running") return `Running on the laptop since ${ago(req.started_at)}…`;
+  if (req.status === "pending") return `Requested${runAsker(req)}. Waiting for the laptop to pick it up…`;
+  if (req.status === "running") return `Running on the laptop since ${ago(req.started_at)}${runAsker(req)}…`;
   const when = ago(req.finished_at || req.updated_at);
   return req.status === "done"
-    ? `Last run finished ${when}: ${req.result || "done"}`
-    : `Last run failed ${when}: ${req.result || "unknown error"}`;
+    ? `Last run finished ${when}${runAsker(req)}: ${req.result || "done"}`
+    : `Last run failed ${when}${runAsker(req)}: ${req.result || "unknown error"}`;
+}
+
+// When a new run may be asked for again: RUN_GAP_MINUTES after the last one was asked for or finished.
+function nextRunAt(req) {
+  if (!req) return null;
+  // As in the database: 5 minutes after the later of "asked for" and "finished".
+  const last = Math.max(new Date(req.requested_at).getTime(), req.finished_at ? new Date(req.finished_at).getTime() : 0);
+  const next = last + RUN_GAP_MINUTES * 60000;
+  return next > Date.now() ? new Date(next) : null;
 }
 
 async function runNowCard() {
@@ -513,13 +696,16 @@ async function runNowCard() {
   // A cycle can outlast the 5-minute poll, which then skips its check-ins: while a run is in
   // progress the laptop is obviously alive, so don't warn that it went quiet.
   const laptop = req && req.status === "running" ? { text: "The laptop is working on it.", warn: false } : laptopLine(seen);
-  const button = el("button", { class: "btn btn-primary", type: "button", disabled: Boolean(open), onclick: async () => {
+  const waitUntil = open ? null : nextRunAt(req);
+  const button = el("button", { class: "btn btn-primary", type: "button", disabled: Boolean(open || waitUntil), onclick: async () => {
     button.disabled = true;
     try {
       await api.requestRun();
       toast("Requested. Your laptop starts it within a few minutes.");
     } catch (err) {
-      toast(err.status === 409 ? "A run is already waiting or running." : `Couldn't request: ${err.message}`);
+      toast(err.status === 409 ? "A run is already waiting or running."
+        : /less than 5 minutes/.test(err.message) ? "A run was asked for or finished a moment ago: try again in a few minutes."
+          : `Couldn't request: ${err.message}`);
     }
     route();
   } }, open ? "Run requested" : "Run now");
@@ -535,42 +721,59 @@ async function runNowCard() {
   }
   return el("section", { class: "card run-now" },
     el("h2", {}, "Run now"),
-    el("p", { class: "muted" }, "Ask your laptop for a full cycle: apply your filter edits, check requested sites, crawl, and publish the results here."),
+    el("p", { class: "muted" }, "Ask your laptop for a full cycle: apply your filter edits, check requested sites, crawl, and publish the results here. A run refreshes everyone's data, so it is limited to admins and runs cannot follow each other within 5 minutes."),
     el("div", { class: `banner ${laptop.warn ? "warn" : "ok"}` }, laptop.text),
     state,
+    waitUntil ? el("p", { class: "muted kind", id: "next-run" },
+      `The next run can be asked for at ${waitUntil.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`) : null,
     el("div", { class: "run-actions" }, button, cancel));
 }
 
+// A site's name and address as links to the agency's own page (Issue #184). Only http(s) URLs become links.
+function siteLinks(site) {
+  const href = safeUrl(site.base_url);
+  const host = (site.base_url || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const link = (text) => href
+    ? el("a", { href, target: "_blank", rel: "noopener noreferrer", title: `Open ${host} in a new tab` }, text) : text;
+  const sameAsName = host.replace(/^www\./, "") === (site.name || "").replace(/^www\./, "");
+  return el("div", {}, link(site.name),
+    host && !sameAsName ? el("div", { class: "kind" }, link(host)) : null);
+}
+
 async function renderSites() {
-  const [sites, runs, fresh, proposals, runCard, admin] = await Promise.all([
-    api.sites(), api.runs(), freshnessLine(), api.proposals(), runNowCard(), api.isAdmin()]);
+  // Members see the list of sites and when the laptop last synced; the Run now card, the paused-site
+  // banners and the run history are the admin's (Issue #184), and are not even requested for members.
+  const admin = await api.isAdmin();
+  const [sites, fresh, runs, proposals, runCard] = await Promise.all([
+    api.sites(), freshnessLine(),
+    admin ? api.runs() : [], admin ? api.proposals() : [], admin ? runNowCard() : null]);
   const paused = sites.filter((s) => s.paused);
-  mount(main, 
+  mount(main,
     el("h1", {}, "Sites & runs"), fresh, runCard,
-    paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id), admin)),
-    el("div", { class: "table-wrap" }, el("table", { class: "stack" },
+    admin ? paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id))) : null,
+    el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "sites-table" },
       el("thead", {}, el("tr", {}, ["Site", "Platform", "Status", "Last run", "Last success"].map((h) => el("th", {}, h)))),
       el("tbody", {}, sites.map((s) => el("tr", {},
-        el("td", { "data-label": "Site" }, s.name),
+        el("td", { "data-label": "Site" }, siteLinks(s)),
         el("td", { "data-label": "Platform" }, s.platform || "—"),
         el("td", { "data-label": "Status" }, s.paused ? el("span", { class: "badge badge-bad" }, "paused")
           : s.enabled ? el("span", { class: "badge badge-ok" }, "on") : el("span", { class: "badge badge-muted" }, "off")),
         el("td", { "data-label": "Last run" }, ago(s.last_run_at)),
         el("td", { "data-label": "Last success" }, ago(s.last_success_at))))))),
-    el("h2", {}, "Recent runs"),
-    runs.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
+    admin ? el("h2", {}, "Recent runs") : null,
+    admin ? (runs.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
       el("thead", {}, el("tr", {}, ["Started", "Trigger", "Status", "Summary"].map((h) => el("th", {}, h)))),
       el("tbody", {}, runs.map((r) => el("tr", {},
         el("td", { "data-label": "Started" }, `${fmtDate(r.started_at, true)} · ${ago(r.started_at)}`),
         el("td", { "data-label": "Trigger" }, r.trigger),
         el("td", { "data-label": "Status" }, el("span", {
           class: `badge ${r.status === "ok" ? "badge-ok" : r.status === "failed" ? "badge-bad" : "badge-warn"}` }, r.status)),
-        el("td", { "data-label": "Summary" }, r.summary)))))) : el("p", { class: "empty" }, "No runs synced yet."));
+        el("td", { "data-label": "Summary" }, r.summary)))))) : el("p", { class: "empty" }, "No runs synced yet.")) : null);
 }
 
 // A paused site's banner: what the laptop's generated replacement config
 // found, with Apply / Dismiss (recorded here, carried out by the laptop).
-function pausedBanner(site, p, admin) {
+function pausedBanner(site, p) {
   const banner = el("div", { class: "banner bad" }, el("div", {}, `⚠ ${site.name} is paused (parse anomaly). `, site.note || ""));
   if (!p) {
     banner.append(el("div", { class: "banner-detail" }, "The laptop looks for a replacement scraper config on its next run."));
@@ -583,10 +786,6 @@ function pausedBanner(site, p, admin) {
   const act = (label, decision, cls = "btn btn-small") => el("button", { class: cls, type: "button", onclick: async () => {
     try { await api.decideProposal(p.id, decision); route(); } catch (err) { toast(`Couldn't save: ${err.message}`); }
   } }, label);
-  if (!admin) {
-    banner.append(el("div", { class: "banner-detail" }, "The owner decides whether to use it."));
-    return banner;
-  }
   banner.append(p.decision
     ? el("div", { class: "request-decision" },
       el("span", {}, `${p.decision === "apply" ? "Apply" : "Dismiss"}: carried out on the laptop's next run.`),
@@ -772,6 +971,51 @@ function requestActions(r, admin) {
     act("✕ Reject", () => api.decideRequest(r.id, "reject")));
 }
 
+// ---- account (Issue #164) -------------------------------------------------------------
+
+// The person's own settings, kept in user_state.prefs. More sections land here (language, delete my data).
+async function renderAccount() {
+  const state = await api.userState().catch(() => null);
+  const prefs = (state && state.prefs) || {};
+  const email = currentEmail() || "";
+  const digest = el("input", { type: "checkbox", id: "pref-digest", checked: prefs.digest === true });
+  const drops = el("input", { type: "checkbox", id: "pref-drops", checked: prefs.digest_drops !== false });
+  const language = el("select", { id: "pref-lang", onchange: async (e) => {
+    setLang(e.target.value);
+    try {                      // mirror it in the preferences so another browser starts in the same language
+      const fresh = await api.userState().catch(() => null);
+      await api.saveVisit({ prefs: { ...((fresh && fresh.prefs) || {}), lang: e.target.value } });
+    } catch { /* the browser keeps it anyway */ }
+    route();
+  } }, [["es", "Español"], ["en", "English"]].map(([v, label]) => el("option", { value: v, selected: v === getLang() }, label)));
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, t("account.save"));
+  const status = el("p", { class: "muted kind", role: "status", id: "account-status" });
+  const form = el("form", { class: "card", onsubmit: async (e) => {
+    e.preventDefault();
+    save.disabled = true;
+    try {
+      // Keep any other preference already stored: only these two keys change.
+      const fresh = await api.userState().catch(() => null);
+      const merged = { ...((fresh && fresh.prefs) || {}), digest: digest.checked, digest_drops: drops.checked };
+      await api.saveVisit({ prefs: merged });
+      status.textContent = digest.checked ? t("account.saved.on") : t("account.saved.off");
+    } catch (err) {
+      status.textContent = t("account.err", { message: err.message });
+    }
+    save.disabled = false;
+  } },
+    el("h2", {}, t("account.digest.title")),
+    el("p", { class: "muted" }, t("account.digest.body", { email: email || "—" })),
+    el("label", { class: "seen-toggle" }, digest, t("account.digest.on")),
+    el("label", { class: "seen-toggle" }, drops, t("account.digest.drops")),
+    el("p", {}, save), status);
+  mount(main, el("h1", {}, t("account.title")),
+    el("p", { class: "muted" }, t("account.signed", { email: email || "—" })),
+    el("section", { class: "card" }, el("label", { class: "field", for: "pref-lang" }, el("span", {}, t("account.lang")), language)),
+    form,
+    el("p", {}, el("a", { href: "#/welcome" }, t("account.howto"))));
+}
+
 // ---- searches (the filters) -------------------------------------------------------
 
 const OPERATION_OPTIONS = [["sale", "Sale"], ["rent", "Rent"]];
@@ -884,7 +1128,7 @@ async function renderSearches() {
     : null;
   mount(main, el("h1", {}, "Searches"),
     el("p", { class: "muted" }, "A listing is a match if it fits any enabled search. Changes are applied by your laptop on its next sync, which also recomputes the matches."),
-    searches.length ? searches.map(searchCard) : el("p", { class: "empty" }, "No searches yet. Add one; your laptop picks it up on its next sync."),
+    searches.length ? searches.map(searchCard) : welcomeCard(),
     limitNote, add);
 }
 

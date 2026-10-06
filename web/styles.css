@@ -50,6 +50,8 @@ textarea:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--accen
 .topbar-end { display:flex; gap:var(--space-2); align-items:center; }
 
 main { max-width:1180px; margin:var(--space-6) auto; padding:0 var(--space-6); outline:none; }
+.app-version { margin:var(--space-1) 0 0; }
+.app-version.warn { color:var(--warn-ink, var(--text-1)); font-weight:600; }
 .app-footer { max-width:1180px; margin:var(--space-8) auto var(--space-6); padding:0 var(--space-6);
               color:var(--text-2); font-size:.8rem; }
 h1 { margin:0 0 var(--space-1); font-size:1.5rem; letter-spacing:-.01em; }
@@ -187,6 +189,7 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
   main { padding:0 var(--space-3); margin:var(--space-4) auto; }
   h1 { font-size:1.3rem; }
   .matches { grid-template-columns:1fr; }
+  #hood-filter { min-height:40px; }
   input[type=checkbox] { width:24px; height:24px; }
   .stat-value { font-size:1.15rem; }
   table.stack thead { display:none; }
@@ -203,3 +206,29 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
   #all-table td { display:flex; justify-content:space-between; gap:var(--space-4); border:none; padding:var(--space-1) var(--space-3); text-align:right; }
   #all-table td::before { content:attr(data-label); color:var(--text-1); font-weight:600; text-align:left; }
 }
+
+/* Paging under the All listings table (Issue #182). */
+.pager { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2); margin:var(--space-4) 0; }
+.pager .page-btn { min-width:36px; min-height:36px; }
+.pager .page-btn.on { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
+.pager .page-btn[disabled] { opacity:.5; cursor:default; }
+.pager-gap { color:var(--text-2); padding:0 var(--space-1); }
+.pager-count { margin-left:auto; }
+
+/* Welcome and first search (Issue #163). */
+.welcome ol { padding-left:1.2rem; margin:var(--space-2) 0 var(--space-4); }
+.welcome li { margin:var(--space-1) 0; }
+.preset-row { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2); margin:var(--space-3) 0; }
+.hood-list { display:flex; flex-wrap:wrap; gap:var(--space-1) var(--space-4); max-height:14rem; overflow:auto;
+             border:1px solid var(--border); border-radius:var(--radius); padding:var(--space-2) var(--space-3); margin-top:var(--space-2); }
+.hood-option[hidden] { display:none; }
+
+/* The count of new matches on the Matches tab (Issue #164). */
+.nav-badge { display:inline-block; margin-left:var(--space-1); min-width:1.4em; padding:0 .4em; border-radius:999px;
+             background:var(--accent-bg); color:var(--accent-ink); font-size:.75rem; font-weight:700; text-align:center; }
+.nav-badge[hidden] { display:none; }
+
+/* "Since your last visit" under the Matches heading (Issue #159). */
+.since-strip { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2); padding:var(--space-2) var(--space-3);
+               margin:var(--space-2) 0; border-radius:var(--radius); background:var(--accent-bg); color:var(--text-0); font-size:.92rem; }
+.since-strip strong { color:var(--accent-ink); }

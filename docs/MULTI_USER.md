@@ -31,7 +31,7 @@ notes and alerts. Built on Supabase + Vercel, no new infrastructure.
 | 6 | SSO | Supabase Auth as an OAuth 2.1 / OIDC server, Zalonline as the identity provider, the viewer as a PKCE client (tokens are Supabase JWTs, so RLS is unchanged). Fallbacks: custom domain with a shared cookie, or a URL-fragment handoff. Needs a spike in the Zalonline project first (#155). | Proposed |
 | 7 | Roles | `member` (own data, submit sites, read shared data) and `admin` (approve sites, apply configs, disable sites, cancel runs), from Zalonline's grants; standalone: `PW_OWNER_EMAIL` is admin. Enforced in RLS, not only in the UI. | Proposed |
 | 8 | Alerts for others | In-app "new for me" counter plus an opt-in e-mail digest: one per run per user, counts only (same rule as #144), never listing details. The owner's Windows toast stays. | Proposed |
-| 9 | E-mail provider | Free-tier SMTP or API, secret only in the runner's store. | **Needs owner** |
+| 9 | E-mail provider | The laptop's own SMTP settings (`PW_SMTP_*`, already used for the owner's alerts): no new service or secret. Decided in #164. | Decided |
 | 10 | Zalonline changes | Authorization/consent page and client registration live in the Zalonline repo; I only see this repo. | **Needs owner** |
 | 11 | What admins can read | Admins do not read other people's notes or criteria through the UI. | Proposed |
 
@@ -89,7 +89,7 @@ the migration must be safe when that user does not exist yet). Per-user rows ref
 - [x] Per-user ownership with `on delete cascade` (#156)
 - [ ] SSO with PKCE and `state` (#155)
 - [x] SSRF protection on submitted URLs (#161)
-- [x] Quotas in the database: searches (#158), submissions (#161); [ ] Run now (#165)
+- [x] Quotas in the database: searches (#158), submissions (#161); [x] Run now (#165)
 - [x] Admin-only actions in RLS (#162)
 - [x] Notes rendered as text, length-capped (2 000), UI asks not to enter personal data
 - [x] `SECRET_KEY` from the environment (`PW_SECRET_KEY`, `cloud_check` warns); [ ] secret scanning / push protection (needs GitHub Advanced Security on a private repo: owner); [ ] service_role rotated if in doubt (owner)
@@ -107,6 +107,12 @@ Each step ships on its own and keeps the single-owner setup working.
 6. Privacy, quotas, deletion, feature flag `PW_MULTI_USER` for the web until step 4 is done (#166)
 
 Rollback: every migration is additive until the old columns are dropped in a separate, later migration.
+
+## First login
+
+The welcome, the guided first search and the Account page live in `web/onboarding.js` and `web/i18n.js` (Spanish by
+default, English on request). `DemoCloud` has a newcomer with access and no searches (`DEMO_NEWCOMER`) so the state is
+covered by tests; the `welcome`, `start` and `account` pages are in the screenshot audit.
 
 ## Questions for the owner
 

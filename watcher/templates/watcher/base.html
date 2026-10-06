@@ -104,6 +104,7 @@
     .nav-label { overflow:hidden; text-overflow:ellipsis; }
     .sidebar-footer { padding:var(--space-2); border-top:1px solid var(--border); }
     .sidebar-footer .theme-toggle { width:100%; background:none; border:none; cursor:pointer; font-size:.92rem; }
+    .app-version { margin:var(--space-1) var(--space-3) 0; color:var(--text-2); font-size:.75rem; }
 
     html[data-sidebar-collapsed="1"] .sidebar { width:60px; }
     html[data-sidebar-collapsed="1"] .sidebar-header { justify-content:center; }
@@ -186,6 +187,11 @@
     .segmented a + a{border-left:1px solid var(--border-strong);}
     .segmented a.on, .segmented button.on{background:var(--accent-bg);color:var(--accent-ink);font-weight:600;}
     .segmented a:hover, .segmented button:hover{text-decoration:none;background:var(--bg-2);}
+    .pager{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin:var(--space-4) 0;}
+    .pager .page-btn{min-width:36px;min-height:36px;justify-content:center;}
+    .pager .page-btn.on{background:var(--accent-bg);color:var(--accent-ink);font-weight:600;}
+    .pager-gap{color:var(--text-2);padding:0 var(--space-1);}
+    .pager-count{margin-left:auto;}
     .inline-field{display:inline-flex;align-items:center;gap:var(--space-2);font-size:.9rem;color:var(--text-1);min-height:36px;}
     .inline-field select{width:auto;min-height:36px;}
     .icon-btn{background:none;border:1px solid transparent;border-radius:var(--radius);color:var(--text-1);cursor:pointer;
@@ -407,6 +413,7 @@
         <button class="theme-toggle" type="button" onclick="pwToggleTheme()" title="Switch light / dark" aria-label="Toggle theme">
           <span class="nav-icon" aria-hidden="true">🌓</span><span class="nav-label">Theme</span>
         </button>
+        <p class="app-version nav-label" id="app-version" title="Property Watcher version (commit)">v{{ app_version_label }}</p>
       </div>
     </aside>
     <div class="app-main-wrap">
