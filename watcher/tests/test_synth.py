@@ -64,7 +64,7 @@ class _Fetcher:
     def __init__(self, routes):
         self.routes = routes
 
-    def get(self, url, headers=None, check_robots=True):
+    def get(self, url, headers=None, check_robots=True, redirect_guard=None):
         body = self.routes.get(url.rstrip("/"))
         return FakeResponse(body) if body is not None else FakeResponse("", status_code=404)
 

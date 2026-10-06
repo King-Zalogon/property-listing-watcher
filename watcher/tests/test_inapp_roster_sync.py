@@ -287,7 +287,7 @@ class _SlowInner:
     def __init__(self, clock, cost):
         self.clock, self.cost, self.urls = clock, cost, []
 
-    def get(self, url, headers=None, check_robots=True):
+    def get(self, url, headers=None, check_robots=True, redirect_guard=None):
         self.urls.append(url)
         self.clock.t += self.cost
         return _Resp("<html/>")

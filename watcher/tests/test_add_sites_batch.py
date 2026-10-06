@@ -29,7 +29,7 @@ class FakeFetcher:
         self.routes = routes
         self.user_agent = "PropertyWatcher/test"
 
-    def get(self, url, headers=None, check_robots=True):
+    def get(self, url, headers=None, check_robots=True, redirect_guard=None):
         body, status = self.routes.get(url, ("", 404))
         return FakeResponse(body, status)
 

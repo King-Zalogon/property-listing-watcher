@@ -179,7 +179,7 @@ class _Fetcher:
         self.routes = routes
         self.user_agent = "PropertyWatcher/test"
 
-    def get(self, url, headers=None, check_robots=True):
+    def get(self, url, headers=None, check_robots=True, redirect_guard=None):
         body = self.routes.get(url)
         return _Resp("", 404) if body is None else _Resp(body)
 
