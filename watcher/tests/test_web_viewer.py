@@ -227,7 +227,8 @@ def test_an_address_the_crawler_would_not_use_is_refused_with_a_plain_message(pa
 
 def test_stranger_sees_nothing(page):
     _sign_in(page, "stranger@example.com", "pw")
-    page.wait_for_selector("text=No matches yet")
+    expect(page.locator("#welcome")).to_be_visible()
+    assert page.locator("article.match").count() == 0
 
 
 def test_a_second_member_signs_in_and_a_stranger_is_still_locked_out(open_as):
@@ -239,7 +240,8 @@ def test_a_second_member_signs_in_and_a_stranger_is_still_locked_out(open_as):
     assert "Estomba al 2600" in ana.locator("article.match").inner_text()
     assert "Dismissed (0)" in ana.locator(".segmented[aria-label=Show]").inner_text()
     stranger = open_as(*cloudstack.DEMO_STRANGER)
-    stranger.wait_for_selector("text=No matches yet")
+    expect(stranger.locator("#welcome")).to_be_visible()
+    assert stranger.locator("article.match").count() == 0
 
 
 def test_back_to_zalonline_is_reachable_signed_out_and_signed_in_without_signing_out(page):
@@ -547,9 +549,11 @@ def test_the_first_search_form_explains_what_is_wrong_in_the_chosen_language(bro
         expect(pg.get_by_role("alert")).to_contain_text("El precio máximo no puede ser menor que el mínimo.")
         assert cloud.psql(f"select count(*) from search_criteria where user_id = '{cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])}'") == "0"
         pg.locator("#lang-toggle").click()                                                  # the form is drawn again, in English
+        expect(pg.get_by_text("Minimum price", exact=True)).to_be_visible()                 # wait for async route redraw
         pg.locator("#first-price-min").fill("abc")
         pg.locator("#first-save").click()
         expect(pg.get_by_role("alert")).to_contain_text("Minimum price must be a number.")
+        assert cloud.psql(f"select count(*) from search_criteria where user_id = '{cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])}'") == "0"
     finally:
         ctx.close()
 
