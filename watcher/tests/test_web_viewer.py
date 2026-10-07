@@ -189,6 +189,55 @@ def test_listing_page_chart_and_note(page, cloud):
     assert cloud.psql("select note from triage where listing_id = 2") == "Call Monday"
 
 
+def test_listing_facts_on_cards_and_detail_are_normalized_and_provenanced(page, cloud):
+    from urllib.parse import urlsplit
+
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Hakim Propiedades").filter(has_text="Monroe al 5100")
+    expect(card).to_contain_text("Monthly expenses: ARS 125,000.5")
+    expect(card).to_contain_text("No garage")
+    expect(card).to_contain_text("Has a balcony")
+
+    page.goto(cloud.url + "/#/listing/2")
+    expect(page.locator("#listing-facts-title")).to_have_text("Listing facts")
+    facts = page.locator(".listing-facts")
+    expect(facts).to_contain_text("ARS 125,000.5")
+    expect(facts).to_contain_text("12 years")
+    expect(facts).to_contain_text("No garage")
+    expect(facts).to_contain_text("Not a new build")
+    expect(facts).not_to_contain_text("Terrace")
+    expect(facts).to_contain_text("Rear-facing")
+    expect(facts).to_contain_text("61.5 m²")
+    expect(facts).to_contain_text("67 m²")
+    expect(facts.locator("details summary")).to_have_text("How these facts were obtained")
+    facts.locator("details summary").focus()
+    expect(facts.locator("details summary")).to_be_focused()
+    facts.locator("details summary").press("Enter")
+    expect(facts.locator("details")).to_have_attribute("open", "")
+    expect(facts.locator("details")).to_contain_text("Structured data from the site")
+    expect(facts.locator("details")).to_contain_text("Listing text")
+    assert page.locator(".listing-facts img").count() == 0
+    assert "OPORTUNIDAD PH" not in page.locator("main").inner_text()
+    assert all(urlsplit(url).netloc == urlsplit(cloud.url).netloc for url in requests), requests
+    page.set_viewport_size({"width": 360, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_listings_without_facts_omit_unknown_values(page, cloud):
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Av. Triunvirato al 4500")
+    assert card.locator(".match-facts").count() == 0
+    page.goto(cloud.url + "/#/listing/1")
+    expect(page.locator("main h1")).to_contain_text("Av. Triunvirato al 4500")
+    facts = page.locator(".listing-facts")
+    expect(facts).to_contain_text("Covered area")
+    expect(facts).to_contain_text("42 m²")
+    expect(facts).not_to_contain_text("Garage")
+    expect(facts).not_to_contain_text("Terrace")
+
+
 def test_request_a_site(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
@@ -507,6 +556,7 @@ def test_the_viewer_is_translated_across_sections_in_spanish(browser, cloud):
         pg.wait_for_selector("article.match")
         expect(pg.locator("header.topbar a[data-nav=matches]")).to_contain_text("Coincidencias")
         assert pg.locator("header.topbar").get_by_role("link", name="Volver a Zalonline").count() == 1
+        expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "EN — Cambiar idioma")
         expect(pg.locator("footer [data-i18n='footer.copy']")).to_contain_text("Visor privado")
         assert pg.locator("#app-version").count() == 1
         assert pg.locator("html").get_attribute("lang") == "es"
@@ -517,8 +567,13 @@ def test_the_viewer_is_translated_across_sections_in_spanish(browser, cloud):
             pg.goto(cloud.url + "/#" + path)
             expect(pg.locator("main h1")).to_have_text(heading)
         pg.goto(cloud.url + "/#/listing/2")
+        expect(pg.locator("#listing-facts-title")).to_have_text("Datos de la publicación")
+        expect(pg.locator(".listing-facts")).to_contain_text("Sin cochera")
         expect(pg.locator("main h2").filter(has_text="Historial de precios")).to_be_visible()
         pg.locator("#lang-toggle").click()
+        expect(pg.locator("#listing-facts-title")).to_have_text("Listing facts")
+        expect(pg.locator(".listing-facts")).to_contain_text("No garage")
+        expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "ES — Change language")
         expect(pg.locator("main h2").filter(has_text="Price history")).to_be_visible()
         assert pg.locator("html").get_attribute("lang") == "en"
     finally:

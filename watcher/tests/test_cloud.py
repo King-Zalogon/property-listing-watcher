@@ -210,6 +210,36 @@ def test_push_copies_matches_with_derived_fields(sb, cloud, match_world):
     assert row["address_block"] == "Calle Falsa 123"
 
 
+def test_push_copies_only_normalized_latest_observation_facts(sb, cloud, match_world):
+    observation = match_world.observations.get()
+    observation.expensas_ars = Decimal("125000.50")
+    observation.age_years = 0
+    observation.garage = False
+    observation.balcony = None
+    observation.apto_credito = True
+    observation.amenities = ["elevator", "sum"]
+    observation.covered_m2 = Decimal("42.50")
+    observation.total_m2 = Decimal("47")
+    observation.attribute_sources = {
+        "garage": "structured", "apto_credito": "description",
+        "expensas_ars": "structured",
+    }
+    observation.main_photo_url = "https://images.example.test/photo.jpg"
+    observation.save()
+
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+
+    assert Decimal(str(row["expensas_ars"])) == Decimal("125000.50")
+    assert row["age_years"] == 0 and row["garage"] is False and row["balcony"] is None
+    assert row["apto_credito"] is True and row["amenities"] == ["elevator", "sum"]
+    assert Decimal(str(row["covered_m2"])) == Decimal("42.50")
+    assert Decimal(str(row["total_m2"])) == Decimal("47")
+    assert row["attribute_sources"] == observation.attribute_sources
+    assert "main_photo_url" not in row and "description" not in row and "contact" not in row
+
+
 def test_price_points_are_incremental(sb, cloud, match_world):
     push(cloud)
     Observation.objects.create(listing=match_world, native_price=Decimal("55000"),
