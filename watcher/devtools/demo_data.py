@@ -11,10 +11,10 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
+from ..identity.resolve import resolve as resolve_identities
 from ..models import (
     ConfigProposal,
     Currency,
-    DuplicateFlag,
     Listing,
     ListingStatus,
     Observation,
@@ -157,9 +157,9 @@ def build_demo_data():
 
     _demo_runs(sites, now)
 
-    DuplicateFlag.objects.create(
-        listing_a=listings["7002"], listing_b=listings["m-312"],
-        match_reason="Same address block (monroe 5100), rooms 3, m² within 1%.")
+    # The identity model scores every cross-site pair (Issue #232): Monroe al 5100 on Hakim and
+    # Mandia lands in the review queue, as it would in a real run.
+    resolve_identities()
 
     RosterCandidate.objects.create(
         url="https://www.inmobiliaria-ejemplo.com.ar", platform="tokko",

@@ -82,6 +82,23 @@ class Site(models.Model):
         return settings.WATCHER["REQUEST_DELAY_SECONDS"]
 
 
+class Property(models.Model):
+    """One physical unit, however many sites publish it (Issue #232).
+
+    Listings are grouped into a Property by ``watcher.identity.resolve``: a
+    Fellegi-Sunter score above the auto-link threshold, or the owner's
+    "confirmed duplicate". Ids are kept stable across re-runs.
+    """
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name_plural = "properties"
+
+    def __str__(self):
+        return f"property {self.pk}"
+
+
 class Listing(models.Model):
     """Stable identity of a property as published on one site."""
 
@@ -102,6 +119,11 @@ class Listing(models.Model):
     # Pixel shared-listings network: the agency actually publishing the listing
     # (defaults to the site owner when not otherwise shown).
     source_agency = models.CharField(max_length=200, blank=True)
+
+    # The physical unit this listing publishes (Issue #232); set by identity resolution.
+    property = models.ForeignKey(
+        Property, null=True, blank=True, on_delete=models.SET_NULL, related_name="listings"
+    )
 
     first_seen = models.DateTimeField(default=timezone.now)
     last_seen = models.DateTimeField(default=timezone.now)
@@ -225,12 +247,23 @@ class Observation(models.Model):
 
 
 class DuplicateFlag(models.Model):
-    """A candidate cross-site duplicate awaiting human review (never auto-resolved)."""
+    """A scored pair of listings that may publish the same unit (Issue #232).
+
+    ``pending`` pairs wait for the owner. ``auto`` pairs scored above the auto-link
+    threshold and were linked without review; the owner can still reject them, and a
+    human ``rejected`` is a cannot-link the model never overrides (as ``confirmed``
+    is a must-link).
+    """
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending review"
+        AUTO = "auto", "Linked automatically"
         CONFIRMED = "confirmed", "Confirmed duplicate"
         REJECTED = "rejected", "Not a duplicate"
+
+    class DecidedBy(models.TextChoices):
+        HUMAN = "human", "Owner"
+        MODEL = "model", "Model"
 
     listing_a = models.ForeignKey(
         Listing, on_delete=models.CASCADE, related_name="dup_flags_a"
@@ -246,6 +279,11 @@ class DuplicateFlag(models.Model):
                   "comparing the two listings via their source links.",
     )
     user_decision_at = models.DateTimeField(null=True, blank=True)
+    # Who set a confirmed/rejected status: only the owner's decisions constrain the model.
+    decided_by = models.CharField(max_length=5, choices=DecidedBy.choices, blank=True)
+    # Match probability and its per-feature explanation (see watcher.identity.model.score).
+    score = models.FloatField(null=True, blank=True)
+    explanation = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

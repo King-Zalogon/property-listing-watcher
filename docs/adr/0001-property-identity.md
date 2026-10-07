@@ -1,0 +1,65 @@
+# ADR 0001: Property identity with a Fellegi–Sunter model
+
+- Status: accepted (2026-10-07)
+- Issue: #232, part of epic #242
+
+## Context
+
+The same apartment is often published by several agencies: Pixel's shared network makes
+this routine, and a unit is often listed by more than one broker. Until now a rule (same
+address block + covered m² within 2 + type + rooms) raised a `DuplicateFlag`, and *every*
+flag waited for the owner. The viewer showed both listings as separate matches, even for
+near-identical pairs such as the same door, the same m² and the same price on two sites.
+
+The rule also carried hard-won knowledge from real false positives: degenerate address
+keys (Prompt #21, #43, #65) and different exact door numbers in the same block (#44).
+
+## Decision
+
+1. Model the question as **record linkage** with the Fellegi–Sunter model, the standard
+   formulation (Fellegi & Sunter, 1969) and the model behind
+   [Splink](https://moj-analytical-services.github.io/splink/).
+   - Each pair gets a comparison vector: door, m² on the same basis, rooms, price,
+     publishing agency.
+   - Each level has `m = P(level | same unit)` and `u = P(level | different units in the
+     same block)`.
+   - The match weight is `log2(λ/(1-λ)) + Σ log2(m/u)`; the probability is its logistic.
+     A missing value is no evidence.
+2. **Blocking and hard rules stay** (`identity/compare.py`). Pairs are only compared when
+   they share the same type and a non-degenerate block key on different sites, and never
+   when they have two different exact doors. The same rules act as **cannot-links** while
+   clustering, so a chain A–B–C can't join A and C.
+3. **Learn from the owner.** The priors are domain estimates. Every confirmed pair updates
+   `m` and every rejected pair updates `u` (Dirichlet posterior mean, prior worth K = 20
+   observations). One rejection of an identical-looking pair is enough for the model to
+   ask again next time. That is right: in one building, flats on different floors can be
+   identical, because the door identifies the building, not the unit. The floor (#231)
+   will make that case decidable.
+4. **Thresholds** (`identity/model.py`):
+
+   | Probability | What happens |
+   |---|---|
+   | ≥ 0.98, with same-basis m² within 3% and no rooms conflict | linked to one `Property` without review, shown under "Linked automatically" |
+   | 0.35 – 0.98 | review queue, with the score and per-feature evidence |
+   | < 0.35 | kept separate |
+
+5. **The owner's decisions are constraints.** Confirmed is a must-link; rejected is a
+   cannot-link the model never overrides. Rejecting an automatic link splits it at once.
+   This amends the human-in-the-loop rule: near-certain pairs are linked by the model, but
+   every such link is visible and reversible. Approved with epic #242 (2026-10-06).
+6. **In-house, not Splink.** The data is a few thousand live listings. Splink would add
+   pandas, DuckDB, Altair and sqlglot to a Django app for a model that fits in a few
+   hundred lines, and its unsupervised EM is unstable at this size. What we need most is
+   per-pair explanations on the review page and constraints from labels, and both are
+   simpler in plain code. If the data grows by orders of magnitude, revisit.
+7. Every live listing belongs to a `Property`. Ids stay stable: a cluster keeps the id most
+   of its listings already had. Delisted listings keep theirs (needed for relists, #232
+   PR 3).
+
+## Consequences
+
+- `identity_eval` reports leave-one-out agreement with the owner's real decisions; run it
+  after any change to the priors or the thresholds.
+- Geocoding (#224) adds a distance feature, and attributes (#231) add floor, disposition
+  and bathrooms. Each is a new entry in `compare.COMPARISONS` and `model.PRIORS`.
+- The viewer can show one card per Property (#232 PR 2).

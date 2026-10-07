@@ -1,0 +1,36 @@
+<div class="card">
+  <div class="muted flag-meta">
+    Flag #{{ p.flag.pk }}{% if p.flag.score is not None %} · <strong class="dup-score">{% widthratio p.flag.score 1 100 %}% same unit</strong>{% endif %}
+  </div>
+  {% if p.evidence %}
+    <ul class="evidence">
+      {% for e in p.evidence %}
+        <li class="badge {% if e.positive %}badge-new{% else %}badge-up{% endif %}"
+            title="weight {{ e.weight|floatformat:1 }}">{{ e.text }}</li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <div class="muted flag-meta">{{ p.flag.match_reason }}</div>
+  {% endif %}
+  <div class="row2">
+    {% for side in p.sides %}
+      <div class="compare-panel">
+        <strong>{{ side.listing.property_type }}</strong> · {{ side.listing.neighborhood }}<br>
+        <a href="{% url 'watcher:listing' side.listing.pk %}">{{ side.listing.address_block|default:"(no address)" }}</a><br>
+        {{ side.price }} · {{ side.m2 }}<br>
+        <span class="muted">{{ side.listing.site.name }}</span> ·
+        <a href="{{ side.listing.canonical_url }}" target="_blank" rel="noopener">source ↗</a>
+      </div>
+    {% endfor %}
+  </div>
+  <form method="post" class="form-block-space">
+    {% csrf_token %}
+    <input type="hidden" name="flag_id" value="{{ p.flag.pk }}">
+    {% if confirm %}
+      <button class="btn btn-ok" name="decision" value="confirm"
+              title="These are the same property on both sites">Confirm duplicate</button>
+    {% endif %}
+    <button class="btn btn-danger" name="decision" value="reject"
+            title="These are actually different properties">Not a duplicate</button>
+  </form>
+</div>
