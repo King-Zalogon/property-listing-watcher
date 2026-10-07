@@ -110,7 +110,10 @@ def _amount(value, *, default_currency: str = "") -> tuple[Decimal | None, str]:
 
 def parse_rooms_from_text(value: str) -> int | None:
     """Parse explicit room labels such as ``2 amb`` or ``3 dormitorios``."""
-    match = re.search(r"\b(\d{1,2})\s*(?:amb(?:ientes?)?|dormitorios?|habitaciones?)\b", _fold(value))
+    match = re.search(
+        r"\b(\d{1,2})\s*(?:amb(?:ientes?)?|dormitorios?|habitacion(?:es)?)\b",
+        _fold(value),
+    )
     return int(match.group(1)) if match else None
 
 
@@ -132,10 +135,12 @@ def parse_floor(value: str) -> str:
     text = _fold(value)
     if re.search(r"\b(?:pb|planta baja)\b", text):
         return "PB"
-    basement = re.search(r"\b(\d*)\s*(?:er|do|to|ro|°|º)?\s*subsuelo\b", text)
+    # NFKD folds the ordinal sign ``º`` to ``o``; accept that normalized form
+    # alongside the literal symbols and common ordinal suffixes.
+    basement = re.search(r"\b(\d*)\s*(?:er|do|to|ro|o|°)?\s*subsuelo\b", text)
     if basement:
         return f"SS{basement.group(1) or '1'}"
-    numeric = re.search(r"\b(\d{1,2})\s*(?:er|do|to|ro|°|º)?\s*(?:piso|planta)\b", text)
+    numeric = re.search(r"\b(\d{1,2})\s*(?:er|do|to|ro|o|°)?\s*(?:piso|planta)\b", text)
     if numeric:
         return str(int(numeric.group(1)))
     words = rf"(?P<first>decimo|{_ORDINAL_WORDS})"
@@ -303,7 +308,7 @@ def _structured_value(field: str, value):
         for item in values:
             text = _fold(item)
             for canonical, aliases in _AMENITY_TERMS.items():
-                if any(_fold(alias) in text for alias in aliases):
+                if _fold(canonical) == text or any(_fold(alias) in text for alias in aliases):
                     found.add(canonical)
         if found:
             return sorted(found)
