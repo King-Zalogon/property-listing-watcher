@@ -202,6 +202,33 @@ class Observation(models.Model):
     )
     rooms = models.PositiveIntegerField(null=True, blank=True)
 
+    # Facts parsed from the existing listing payload. Every value belongs to
+    # the observation that saw it; missing values are distinct from explicit
+    # false/zero. Descriptions and downloaded images are never stored.
+    expensas_ars = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    age_years = models.PositiveSmallIntegerField(null=True, blank=True)
+    a_estrenar = models.BooleanField(null=True, blank=True)
+    garage = models.BooleanField(null=True, blank=True)
+    balcony = models.BooleanField(null=True, blank=True)
+    terrace = models.BooleanField(null=True, blank=True)
+    floor = models.CharField(max_length=12, blank=True)
+    disposition = models.CharField(
+        max_length=10, blank=True,
+        choices=[("front", "Front"), ("rear", "Rear"),
+                 ("interior", "Interior"), ("side", "Side")],
+    )
+    orientation = models.CharField(
+        max_length=2, blank=True,
+        choices=[(code, code) for code in ("N", "NE", "E", "SE", "S", "SW", "W", "NW")],
+    )
+    apto_credito = models.BooleanField(null=True, blank=True)
+    amenities = models.JSONField(null=True, blank=True, default=None)
+    bathrooms = models.PositiveSmallIntegerField(null=True, blank=True)
+    main_photo_url = models.URLField(max_length=1000, blank=True)
+    attribute_sources = models.JSONField(default=dict, blank=True)
+
     # USD per m² of whichever surface match_m2 reflects (Prompt #10b). Stored
     # at ingest time so historical trends can be queried without recomputing;
     # the matches view derives its own copy at render time regardless (see

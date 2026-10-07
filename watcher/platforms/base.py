@@ -29,6 +29,22 @@ class ParsedListing:
     source_agency: str = ""
     # "available" | "sold" | "reserved" — sold/reserved are not active matches.
     availability: str = "available"
+    # Normalized optional facts only. Source descriptions are deliberately not
+    # retained; these keys record the origin of each successfully parsed fact.
+    expensas_ars: Decimal | None = None
+    age_years: int | None = None
+    a_estrenar: bool | None = None
+    garage: bool | None = None
+    balcony: bool | None = None
+    terrace: bool | None = None
+    floor: str = ""
+    disposition: str = ""
+    orientation: str = ""
+    apto_credito: bool | None = None
+    amenities: list[str] | None = None
+    bathrooms: int | None = None
+    main_photo_url: str = ""
+    attribute_sources: dict = field(default_factory=dict)
 
     def has_core_fields(self):
         """Minimum needed to treat the card as a real, non-broken listing."""

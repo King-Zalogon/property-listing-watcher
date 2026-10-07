@@ -20,6 +20,7 @@ from ..normalize import (
     parse_price,
     parse_rooms,
 )
+from .attributes import extract_attributes, photo_candidate
 from .base import Adapter, CrawlResult, ParsedListing
 
 _CODE_RE = re.compile(r"[Cc]ódigo:\s*(\d+)")
@@ -120,7 +121,7 @@ class PixelAdapter(Adapter):
         if featured:
             availability = _SOLD_WORDS.get(_clean(featured.text()).lower(), "available")
 
-        return ParsedListing(
+        parsed = ParsedListing(
             publication_id=publication_id,
             canonical_url=canonical_url,
             operation_type=self.operation_default,
@@ -135,6 +136,26 @@ class PixelAdapter(Adapter):
             rooms=rooms,
             availability=availability,
         )
+        structured = {}
+        for item in card.css(".post_author, .ft_area, .area_price span, [class*='feature']"):
+            value = _clean(item.text(deep=True))
+            label, separator, raw = value.partition(":")
+            if separator and label and raw:
+                structured[label] = raw.strip()
+        photo = next((photo_candidate(img) for img in card.css("img")
+                      if photo_candidate(img)), "")
+        initial = {name: getattr(parsed, name) for name in ("covered_m2", "total_m2", "rooms")
+                   if getattr(parsed, name) is not None}
+        sources = {name: "card" for name in initial}
+        values, sources = extract_attributes(
+            structured=structured, text=text, base_url=self.site.base_url,
+            photo_url=photo, initial=initial, initial_sources=sources,
+        )
+        for name, value in values.items():
+            if hasattr(parsed, name):
+                setattr(parsed, name, value)
+        parsed.attribute_sources = sources
+        return parsed
 
     def crawl(self):
         result = CrawlResult()
