@@ -1,5 +1,6 @@
 """Run history: run_watch records a WatchRun + SiteRuns; freshness/prune helpers."""
 from datetime import timedelta
+from io import StringIO
 
 import pytest
 from django.core.management import call_command
@@ -66,6 +67,24 @@ def test_run_watch_all_ok_is_ok(no_network, monkeypatch):
     run = WatchRun.objects.get()
     assert run.status == WatchRun.Status.OK
     assert run.trigger == WatchRun.Trigger.CLI
+
+
+def test_run_watch_prints_optional_attribute_coverage(monkeypatch):
+    site = Site.objects.create(name="Hakim", base_url="https://a", platform=Platform.TOKKO)
+    report = RunReport(
+        site=site, pages_fetched=1, seen=2, complete=True,
+        attribute_coverage={
+            "expensas_ars": {"present": 1, "total": 2, "percent": 50.0},
+            "balcony": {"present": 0, "total": 2, "percent": 0.0},
+        },
+    )
+    monkeypatch.setattr(rw, "ingest_site", lambda *args, **kwargs: report)
+    output = StringIO()
+
+    rw.Command(stdout=output)._run_one(site, fx=None, fetcher=None)
+
+    assert "[Hakim] pages=1 seen=2" in output.getvalue()
+    assert "attribute coverage: expensas_ars=1/2 (50%); balcony=0/2 (0%)" in output.getvalue()
 
 
 def test_run_watch_crash_marks_run_failed(no_network, monkeypatch):

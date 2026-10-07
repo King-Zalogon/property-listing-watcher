@@ -57,12 +57,14 @@ def test_backfill_fills_existing_rows_and_skips_uncomputable():
         executor = MigrationExecutor(connection)
         executor.migrate([(APP, AFTER)])
 
-        # 3. Check via the real (current) model.
-        from watcher.models import Observation as CurrentObservation
+        # 3. Check with the historical model at the migration's target state;
+        # the live model may have fields added by migrations after this one.
+        current_state = executor.loader.project_state((APP, AFTER))
+        MigratedObservation = current_state.apps.get_model(APP, "Observation")
 
-        assert CurrentObservation.objects.get(pk=computable.pk).cost_per_m2 == Decimal("1330.06")
-        assert CurrentObservation.objects.get(pk=no_price.pk).cost_per_m2 is None
-        assert CurrentObservation.objects.get(pk=zero_m2.pk).cost_per_m2 is None
+        assert MigratedObservation.objects.get(pk=computable.pk).cost_per_m2 == Decimal("1330.06")
+        assert MigratedObservation.objects.get(pk=no_price.pk).cost_per_m2 is None
+        assert MigratedObservation.objects.get(pk=zero_m2.pk).cost_per_m2 is None
     finally:
         # Always leave the test DB at the latest schema for the rest of the suite.
         executor = MigrationExecutor(connection)
