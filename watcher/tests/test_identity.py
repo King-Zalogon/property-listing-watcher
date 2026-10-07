@@ -1,0 +1,272 @@
+"""Property identity across agencies (Issue #232): scoring, clustering, owner decisions."""
+from decimal import Decimal
+
+import pytest
+
+from watcher.identity import model as fs
+from watcher.identity.compare import compare, record_for
+from watcher.identity.resolve import resolve
+from watcher.models import (
+    Currency,
+    DuplicateFlag,
+    Listing,
+    ListingStatus,
+    Observation,
+    Operation,
+    Platform,
+    Property,
+    Site,
+)
+
+Status = DuplicateFlag.Status
+
+
+@pytest.fixture
+def sites(db):
+    return [Site.objects.create(name=n, base_url=f"https://{n.lower()}", platform=Platform.TOKKO)
+            for n in ("Hakim", "Mandia", "Elite")]
+
+
+def _listing(site, pid, addr, *, price, m2, rooms=3, kind="covered", agency="", ptype="Departamento"):
+    li = Listing.objects.create(
+        site=site, publication_id=pid, canonical_url=f"{site.base_url}/{pid}",
+        operation_type=Operation.SALE, property_type=ptype, neighborhood="Villa Urquiza",
+        address_block=addr, source_agency=agency or site.name)
+    Observation.objects.create(listing=li, native_price=Decimal(price), native_currency=Currency.USD,
+                               covered_m2=Decimal(m2) if kind == "covered" else None,
+                               total_m2=Decimal(m2) if kind != "covered" else None,
+                               surface_kind=kind, rooms=rooms)
+    return li
+
+
+def _refresh(*listings):
+    return [Listing.objects.get(pk=li.pk) for li in listings]
+
+
+def _flag(a, b):
+    lo, hi = sorted((a.pk, b.pk))
+    return DuplicateFlag.objects.get(listing_a_id=lo, listing_b_id=hi)
+
+
+def _decide(a, b, status):
+    flag = _flag(a, b)
+    flag.status, flag.decided_by = status, DuplicateFlag.DecidedBy.HUMAN
+    flag.save()
+
+
+# --- scoring ---------------------------------------------------------------------
+
+def test_explanation_adds_up_and_matches_the_probability(sites):
+    a = _listing(sites[0], "1", "Monroe al 5100", price="78500", m2="61.5")
+    b = _listing(sites[1], "2", "Monroe 5100", price="78500", m2="62")
+    a, b = _refresh(a, b)
+    s = fs.score(compare(record_for(a), record_for(b)))
+    e = s.explanation
+    assert e["weight"] == pytest.approx(e["prior_weight"] + sum(f["weight"] for f in e["features"]), abs=0.05)
+    assert s.probability == pytest.approx(1 / (1 + 2 ** -s.weight))
+    assert [f["feature"] for f in e["features"]] == ["door", "m2", "rooms", "price", "agency"]
+
+
+def test_missing_values_are_no_evidence():
+    vec = {"door": "block", "m2": None, "rooms": None, "price": None, "agency": None}
+    s = fs.score(vec)
+    assert s.weight == pytest.approx(s.explanation["prior_weight"] + s.explanation["features"][0]["weight"], abs=0.01)
+
+
+def test_learning_from_rejections_lowers_similar_pairs():
+    pattern = {"door": "block", "m2": "le3", "rooms": "eq", "price": "le12", "agency": "diff"}
+    before = fs.score(pattern).probability
+    after = fs.score(pattern, fs.learn([], [pattern] * 8)).probability
+    assert after < before / 2
+
+
+def test_learning_from_confirmations_raises_similar_pairs():
+    pattern = {"door": "block", "m2": "le3", "rooms": "eq", "price": "le12", "agency": "diff"}
+    assert fs.score(pattern, fs.learn([pattern] * 8, [])).probability > fs.score(pattern).probability
+
+
+# --- resolution ------------------------------------------------------------------
+
+def test_near_identical_pair_is_linked_automatically_into_one_property(sites):
+    a = _listing(sites[0], "1", "Bauness 2345", price="79000", m2="74")
+    b = _listing(sites[1], "2", "Bauness 2345", price="79000", m2="74.5")
+    result = resolve()
+    a, b = _refresh(a, b)
+    assert len(result.linked) == 1
+    assert _flag(a, b).status == Status.AUTO
+    assert a.property_id == b.property_id is not None
+    assert Property.objects.count() == 1
+
+
+def test_plausible_pair_is_queued_for_review_and_stays_two_properties(sites):
+    a = _listing(sites[0], "1", "Monroe al 5100", price="78500", m2="61.5")
+    b = _listing(sites[1], "2", "Monroe 5100", price="82000", m2="62")
+    result = resolve()
+    a, b = _refresh(a, b)
+    flag = _flag(a, b)
+    assert flag.status == Status.PENDING and fs.REVIEW <= flag.score < fs.AUTO_LINK
+    assert result.new_pending == [(a, b)]
+    assert a.property_id != b.property_id
+    assert "same unit" in flag.match_reason
+
+
+def test_owner_confirmation_links_and_rejection_unlinks_for_good(sites):
+    a = _listing(sites[0], "1", "Monroe al 5100", price="78500", m2="61.5")
+    b = _listing(sites[1], "2", "Monroe 5100", price="82000", m2="62")
+    resolve()
+    _decide(a, b, Status.CONFIRMED)
+    resolve()
+    a, b = _refresh(a, b)
+    assert a.property_id == b.property_id
+
+    c = _listing(sites[0], "3", "Bauness 2345", price="79000", m2="74")
+    d = _listing(sites[1], "4", "Bauness 2345", price="79000", m2="74")
+    resolve()
+    _decide(c, d, Status.REJECTED)             # the owner reverses an automatic link
+    for _ in range(2):
+        resolve()
+    c, d = _refresh(c, d)
+    assert c.property_id != d.property_id
+    assert _flag(c, d).status == Status.REJECTED
+
+
+def test_a_cannot_link_blocks_transitive_merges(sites):
+    a = _listing(sites[0], "1", "Bauness 2345", price="79000", m2="74")
+    b = _listing(sites[1], "2", "Bauness 2345", price="79000", m2="74")
+    c = _listing(sites[2], "3", "Bauness 2345", price="79000", m2="74.2")
+    resolve()
+    a, b, c = _refresh(a, b, c)
+    assert a.property_id == b.property_id == c.property_id
+    _decide(a, c, Status.REJECTED)
+    resolve()
+    a, b, c = _refresh(a, b, c)
+    assert a.property_id != c.property_id
+    # The rejection is also a lesson: identical-looking units can be different flats in one
+    # building (the door is the building's, not the unit's), so b now goes to the owner
+    # with each of them rather than being linked by the model.
+    assert {_flag(a, b).status, _flag(b, c).status} <= {Status.AUTO, Status.PENDING}
+
+
+def test_property_ids_are_stable_across_runs_and_growth(sites):
+    a = _listing(sites[0], "1", "Bauness 2345", price="79000", m2="74")
+    b = _listing(sites[1], "2", "Bauness 2345", price="79000", m2="74")
+    resolve()
+    first = _refresh(a)[0].property_id
+    resolve()
+    assert _refresh(a)[0].property_id == first
+    c = _listing(sites[2], "3", "Bauness 2345", price="79000", m2="74.3")
+    resolve()
+    assert {li.property_id for li in _refresh(a, b, c)} == {first}
+
+
+def test_delisted_listings_keep_their_property(sites):
+    a = _listing(sites[0], "1", "Bauness 2345", price="79000", m2="74")
+    b = _listing(sites[1], "2", "Bauness 2345", price="79000", m2="74")
+    resolve()
+    pid = _refresh(a)[0].property_id
+    Listing.objects.filter(pk=a.pk).update(status=ListingStatus.DELISTED)
+    resolve()
+    a, b = _refresh(a, b)
+    assert a.property_id == pid and b.property_id == pid
+    assert Property.objects.filter(pk=pid).exists()
+
+
+def test_dry_run_writes_nothing(sites):
+    _listing(sites[0], "1", "Bauness 2345", price="79000", m2="74")
+    _listing(sites[1], "2", "Bauness 2345", price="79000", m2="74")
+    result = resolve(dry_run=True)
+    assert len(result.linked) == 1
+    assert DuplicateFlag.objects.count() == 0 and Property.objects.count() == 0
+
+
+# --- evaluation on labelled cases ------------------------------------------------
+# Each case: (address a, address b, a fields, b fields, truth). Truths come from the cases
+# the owner and earlier prompts settled by hand (Issues #43, #44, #65, Prompt #21) plus
+# clear same-unit pairs as Pixel's shared network publishes them.
+
+SAME, DIFFERENT = True, False
+CASES = [
+    ("Bauness 2345", "Bauness 2345", dict(price="79000", m2="74"), dict(price="79000", m2="74.5"), SAME),
+    ("Monroe al 5100", "Monroe 5100", dict(price="78500", m2="61.5"), dict(price="78500", m2="62"), SAME),
+    ("Av. San Martin 4978", "San Martín 4978", dict(price="80000", m2="47"), dict(price="85000", m2="48"), SAME),
+    ("Olazabal 4950", "Olazábal 4950", dict(price="60000", m2="44", agency="Red"),
+     dict(price="61000", m2="44", agency="Red"), SAME),
+    ("Victorica al 3136", "Victorica 3140", dict(price="99000", m2="50"), dict(price="99000", m2="50"), DIFFERENT),
+    ("Monroe 5120", "Monroe 5180", dict(price="78500", m2="62"), dict(price="78500", m2="62"), DIFFERENT),
+    ("Triunvirato 4500", "Triunvirato 4500", dict(price="69000", m2="42", rooms=2),
+     dict(price="69000", m2="42", rooms=3), DIFFERENT),
+    ("Congreso al 4700", "Congreso 4700", dict(price="65000", m2="48"), dict(price="120000", m2="75"), DIFFERENT),
+    ("Estomba 2600", "Estomba 2600", dict(price="71000", m2="50"), dict(price="71000", m2="58"), DIFFERENT),
+    ("25 de Mayo al 700", "11 de Septiembre 2800", dict(price="69500", m2="43", rooms=2),
+     dict(price="69500", m2="43", rooms=2), DIFFERENT),
+]
+
+
+def test_labelled_cases_no_false_link_and_every_true_pair_found(sites):
+    outcome = {}
+    for i, (addr_a, addr_b, fa, fb, truth) in enumerate(CASES):
+        a = _listing(sites[0], f"a{i}", addr_a, **fa)
+        b = _listing(sites[1], f"b{i}", addr_b, **fb)
+        outcome[i] = (a, b, truth)
+    resolve()
+    false_links, missed = [], []
+    for i, (a, b, truth) in outcome.items():
+        a, b = _refresh(a, b)
+        linked = a.property_id == b.property_id
+        flagged = DuplicateFlag.objects.filter(listing_a__in=(a, b), listing_b__in=(a, b),
+                                               status__in=(Status.AUTO, Status.PENDING)).exists()
+        if linked and not truth:
+            false_links.append(CASES[i][:2])
+        if truth and not (linked or flagged):
+            missed.append(CASES[i][:2])
+    assert false_links == []                    # precision 1.0 on the auto links
+    assert missed == []                         # every true pair is linked or reviewed
+
+
+
+# --- review page and commands ----------------------------------------------------
+
+def test_review_page_shows_score_and_evidence_and_rejecting_an_auto_link_splits_it(admin_client, sites):
+    a = _listing(sites[0], "1", "Bauness 2345", price="79000", m2="74")
+    b = _listing(sites[1], "2", "Bauness 2345", price="79000", m2="74")
+    resolve()
+    flag = _flag(a, b)
+    page = admin_client.get("/duplicates/").content.decode()
+    assert "Linked automatically (1)" in page and "To review (0)" in page
+    assert "% same unit" in page and "m² within 1%" in page and "same door number" in page
+    admin_client.post("/duplicates/", {"flag_id": flag.pk, "decision": "reject"})
+    flag.refresh_from_db()
+    assert flag.status == Status.REJECTED and flag.decided_by == DuplicateFlag.DecidedBy.HUMAN
+    a, b = _refresh(a, b)
+    assert a.property_id != b.property_id      # split right away, not at the next crawl
+
+
+def test_resolve_identities_command_and_explain(sites, capsys):
+    from django.core.management import call_command
+    a = _listing(sites[0], "1", "Bauness 2345", price="79000", m2="74")
+    _listing(sites[1], "2", "Bauness 2345", price="79000", m2="74")
+    call_command("resolve_identities", "--dry-run")
+    out = capsys.readouterr().out
+    assert "1 pair(s) scored; would link 1 automatically" in out
+    assert Property.objects.count() == 0
+    call_command("resolve_identities", "--explain", str(a.pk))
+    out = capsys.readouterr().out
+    assert "door exact" in out and "m2 le1" in out and out.rstrip().endswith("AUTO")
+
+
+def test_identity_eval_is_leave_one_out(sites, capsys):
+    from django.core.management import call_command
+    pairs = [("Bauness 2345", "79000", "74", "74.2", Status.CONFIRMED),
+             ("Monroe 5120", "78500", "62", "62.3", Status.CONFIRMED),
+             ("Estomba 2610", "71000", "50", "58", Status.REJECTED)]
+    for i, (addr, price, m2a, m2b, status) in enumerate(pairs):
+        a = _listing(sites[0], f"a{i}", addr, price=price, m2=m2a)
+        b = _listing(sites[1], f"b{i}", addr, price=price, m2=m2b)
+        lo, hi = sorted((a, b), key=lambda li: li.pk)
+        DuplicateFlag.objects.create(listing_a=lo, listing_b=hi, status=status,
+                                     decided_by=DuplicateFlag.DecidedBy.HUMAN)
+    call_command("identity_eval")
+    out = capsys.readouterr().out
+    assert "confirmed (same unit)    auto    2  review    0  separate    0" in out
+    assert "rejected (different)     auto    0  review    0  separate    1" in out
+    assert "auto-link precision: 100.0%" in out

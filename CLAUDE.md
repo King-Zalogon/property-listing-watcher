@@ -55,6 +55,8 @@ Read-only means:
 - `watcher/fetch/`: robots-aware, rate-limited httpx client (`Fetcher`, `SiteClient`).
 - `watcher/platforms/`: one adapter per platform (`tokko`, `pixel`, `xintel`,
   `generic` config-driven), all yielding `ParsedListing`.
+- `watcher/identity/`: which listings publish the same unit (Fellegi-Sunter scoring,
+  clustering into `Property`, learning from the owner's duplicate decisions; ADR 0001).
 - `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
   crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
   (price change, delisting), `matching`, `dedup`, `alerts`, `health_alerts`,
@@ -82,8 +84,11 @@ Read-only means:
   viewer loads it from the source; the image is never downloaded or stored), and structured
   attributes may be **extracted** from a description at scrape time (expensas, age, garage...)
   as long as the description text itself is never stored.
-- **Human-in-the-loop**: duplicates and parse anomalies are flagged for review, never
-  auto-resolved. Onboarding is the exception by design (Issue #108): a new site is enabled
+- **Human-in-the-loop**: parse anomalies are flagged for review, never auto-resolved.
+  Duplicates (Issue #232, `docs/adr/0001-property-identity.md`): a probabilistic model links
+  only near-certain pairs (>= 0.98, same-basis m² within 3%, no rooms conflict) and queues the
+  rest for review; every automatic link is shown and reversible, and the owner's confirm/reject
+  decisions are constraints the model never overrides. Onboarding is the exception by design (Issue #108): a new site is enabled
   without a human when it passes the objective quality gates (`services/site_quality`:
   complete enumeration, plausible prices, links on its own host, a location on most
   listings), then stays on probation (`SiteHealth.probation_runs_left`): its first runs are

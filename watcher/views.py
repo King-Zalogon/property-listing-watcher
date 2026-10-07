@@ -16,6 +16,7 @@ from django.utils.dateparse import parse_datetime
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 
 from .forms import SearchCriteriaForm
+from .identity.resolve import resolve as resolve_identities
 from .models import (
     ConfigProposal,
     DuplicateFlag,
@@ -378,15 +379,40 @@ def duplicates_view(request):
             messages.error(request, "Unknown action.")
             return redirect("watcher:duplicates")
         flag.user_decision_at = timezone.now()
-        flag.save(update_fields=["status", "user_decision_at"])
+        # The owner's call is a constraint the identity model never overrides (Issue #232).
+        flag.decided_by = DuplicateFlag.DecidedBy.HUMAN
+        flag.save(update_fields=["status", "user_decision_at", "decided_by"])
+        resolve_identities()
         messages.success(request, f"Flag #{flag.pk} marked {flag.get_status_display()}.")
         return redirect("watcher:duplicates")
 
-    flags = (DuplicateFlag.objects.filter(status=DuplicateFlag.Status.PENDING)
-             .select_related("listing_a__site", "listing_b__site"))
-    pairs = [{"flag": f, "sides": [_listing_card(f.listing_a), _listing_card(f.listing_b)]}
-             for f in flags]
-    return render(request, "watcher/duplicates.html", {"active": "duplicates", "pairs": pairs})
+    def pairs(status):
+        flags = (DuplicateFlag.objects.filter(status=status)
+                 .select_related("listing_a__site", "listing_b__site").order_by("-score", "pk"))
+        return [{"flag": f, "evidence": _evidence(f),
+                 "sides": [_listing_card(f.listing_a), _listing_card(f.listing_b)]} for f in flags]
+    return render(request, "watcher/duplicates.html", {
+        "active": "duplicates", "pairs": pairs(DuplicateFlag.Status.PENDING),
+        "auto_pairs": pairs(DuplicateFlag.Status.AUTO)})
+
+
+_EVIDENCE_LABELS = {
+    "door": {"exact": "same door number", "block": "same block (door not exact)"},
+    "m2": {"le1": "m² within 1%", "le3": "m² within 3%", "le6": "m² within 6%", "gt6": "m² differ > 6%",
+           "basis_ok": "covered vs total m², consistent", "basis_bad": "m² contradict each other"},
+    "rooms": {"eq": "same rooms", "diff": "different rooms"},
+    "price": {"le1": "price within 1%", "le5": "price within 5%", "le12": "price within 12%",
+              "gt12": "price differs > 12%"},
+    "agency": {"same": "same publishing agency", "diff": "different agencies"},
+}
+
+
+def _evidence(flag):
+    """The model's per-feature weights as readable chips, strongest first (Issue #232)."""
+    feats = [f for f in (flag.explanation or {}).get("features", []) if f.get("level")]
+    return [{"text": _EVIDENCE_LABELS.get(f["feature"], {}).get(f["level"], f"{f['feature']} {f['level']}"),
+             "weight": f["weight"], "positive": f["weight"] >= 0}
+            for f in sorted(feats, key=lambda f: -abs(f["weight"]))]
 
 
 @login_required

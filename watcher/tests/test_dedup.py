@@ -70,11 +70,24 @@ def test_distinct_properties_not_flagged(two_sites):
     assert DuplicateFlag.objects.count() == 0
 
 
-def test_mismatched_surface_basis_not_flagged(two_sites):
-    # Same address/size but one is "total" and the other "covered" -> not comparable.
+def test_mismatched_surface_basis_is_reviewed_never_auto_linked(two_sites):
+    # Same door, price and rooms, but one figure is "total" and the other "covered": the
+    # figures aren't comparable (Prompt #21), so they are weak evidence rather than a veto
+    # (Issue #232). The pair goes to the owner and is never linked by the model alone.
     hakim, mandia = two_sites
     _obs(_listing(hakim, "1"), price="80000", m2="47", kind="total")
     _obs(_listing(mandia, "2"), price="80000", m2="47", kind="covered")
+    find_duplicate_candidates()
+    flag = DuplicateFlag.objects.get()
+    assert flag.status == DuplicateFlag.Status.PENDING
+    assert flag.explanation["features"][1] == {"feature": "m2", "level": "basis_ok", "weight": -0.32}
+
+
+def test_contradicting_surfaces_are_not_flagged(two_sites):
+    # 30 m2 covered can't be the same unit as 47 m2 total.
+    hakim, mandia = two_sites
+    _obs(_listing(hakim, "1"), price="80000", m2="47", kind="total", rooms=2)
+    _obs(_listing(mandia, "2"), price="95000", m2="30", kind="covered", rooms=3)
     find_duplicate_candidates()
     assert DuplicateFlag.objects.count() == 0
 
