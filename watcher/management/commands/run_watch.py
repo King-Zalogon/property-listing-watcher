@@ -164,7 +164,7 @@ class Command(BaseCommand):
             f"[{site.name}] pages={report.pages_fetched} seen={report.seen} "
             f"new={len(report.new_listings)} reactivated={len(report.reactivated)} "
             f"price_changes={len(report.price_changes)} delisted={len(report.delisted)} "
-            f"complete={report.complete}"
+            f"complete={report.complete} quality={report.quality_verdict}"
         ))
         for ch in report.price_changes:
             pct = f"{ch.pct:+.1f}%" if ch.pct is not None else "n/a"

@@ -32,7 +32,7 @@ def _outcome(report):
         return SiteRun.Outcome.FAILED
     if report.anomaly:
         return SiteRun.Outcome.ANOMALY
-    if not report.complete:
+    if not report.complete or getattr(report, "quality_verdict", "ok") == "suspect":
         return SiteRun.Outcome.INCOMPLETE
     return SiteRun.Outcome.OK
 

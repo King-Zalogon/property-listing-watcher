@@ -65,6 +65,15 @@ def test_new_match_alerts_exactly_once(world):
     assert n2.sends == []
 
 
+def test_suspect_crawl_does_not_alert_matches_from_that_site(world):
+    _match(world, "1")
+    report = RunReport(site=world, quality_verdict="suspect")
+    notifier = Recording()
+
+    assert run_alerts([report], notifier=notifier) == 0
+    assert notifier.sends == []
+
+
 def test_price_drop_alerts_once(world):
     listing = _match(world, "1", price=79000)
     run_alerts([], notifier=Recording())  # consume the new_match alert

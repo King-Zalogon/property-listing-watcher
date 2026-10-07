@@ -4,8 +4,8 @@ from decimal import Decimal
 
 import pytest
 
-from watcher.models import Currency, Listing, ListingStatus, Observation, Operation, Platform, Site
-from watcher.platforms.base import ParsedListing
+from watcher.models import Currency, Listing, ListingStatus, Observation, Operation, Platform, Site, SiteRun, WatchRun
+from watcher.platforms.base import CrawlResult, ParsedListing
 from watcher.services.currency import FxRate
 from watcher.services.ingest import _create_observation, ingest_site
 
@@ -83,6 +83,46 @@ def test_removed_listings_delisted_when_complete(site, settings):
     assert len(report.delisted) == 20
     assert Listing.objects.filter(status=ListingStatus.DELISTED).count() == 20
     assert Listing.objects.filter(status=ListingStatus.ACTIVE).count() == 20
+
+
+def test_suspect_half_catalog_is_ingested_without_delisting_missing_rows(site, settings):
+    settings.WATCHER = dict(settings.WATCHER, DELIST_AFTER_MISSES=1)
+    ingest_site(site, fx=None, client=FakeClient(_full_routes()))
+    run = WatchRun.objects.create(status=WatchRun.Status.OK)
+    SiteRun.objects.create(run=run, site=site, site_name=site.name, outcome=SiteRun.Outcome.OK, seen=40)
+    routes = {
+        f"{BASE_URL}/Venta": fixture("venta_page1.html"),
+        f"{BASE_URL}/Venta?p=2": fixture("venta_end.html"),
+    }
+
+    report = ingest_site(site, fx=None, client=FakeClient(routes))
+
+    assert report.quality_verdict == "suspect"
+    assert report.delisted == []
+    assert Listing.objects.filter(site=site, status=ListingStatus.DELISTED).count() == 0
+    assert Listing.objects.filter(site=site, status=ListingStatus.ACTIVE).count() == 40
+
+
+def test_failed_item_contract_preserves_the_last_published_catalog(site, monkeypatch):
+    ingest_site(site, fx=None, client=FakeClient(_full_routes()))
+    observations_before = Observation.objects.count()
+
+    class BrokenAdapter:
+        def crawl(self):
+            return CrawlResult(
+                listings=[_pl(f"broken-{i}", property_type="") for i in range(4)],
+                complete=True,
+                pages_fetched=1,
+            )
+
+    monkeypatch.setattr("watcher.services.ingest.build_adapter", lambda *_: BrokenAdapter())
+    report = ingest_site(site, fx=None, client=object())
+
+    assert report.quality_verdict == "failed" and report.anomaly
+    assert Listing.objects.filter(site=site).count() == 40
+    assert Observation.objects.count() == observations_before
+    site.health.refresh_from_db()
+    assert site.health.paused and site.health.parse_anomaly
 
 
 def test_breakage_pauses_site_and_writes_nothing(site):
