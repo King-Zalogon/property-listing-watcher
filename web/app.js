@@ -57,7 +57,10 @@ async function route() {
   document.querySelectorAll("[data-i18n]").forEach((node) => { node.textContent = t(node.dataset.i18n); });
   document.querySelectorAll("[data-i18n-aria]").forEach((node) => { node.setAttribute("aria-label", t(node.dataset.i18nAria)); });
   document.querySelectorAll("[data-i18n-title]").forEach((node) => { node.title = t(node.dataset.i18nTitle); });
-  if (langToggle) langToggle.textContent = getLang() === "es" ? "EN" : "ES";   // the language you would switch to
+  if (langToggle) {
+    langToggle.textContent = getLang() === "es" ? "EN" : "ES";   // the language you would switch to
+    langToggle.setAttribute("aria-label", `${langToggle.textContent} — ${t("nav.lang_title")}`);
+  }
   document.documentElement.lang = getLang();
   renderVersion();
   renderNewBadge();
@@ -452,6 +455,7 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
     el("div", { class: "match-meta" },
       [m.neighborhood, m.m2 ? `${dec(m.m2)} m² ${t(`listing.surface.${m.surface_kind}`)}` : null, m.rooms ? t("matches.rooms", { count: num(m.rooms) }) : null]
         .filter(Boolean).join(" · ")),
+    cardFactSummary(m),
     el("div", { class: "match-meta" }, `${m.site ? m.site.name : ""} · ${t("matches.first_seen", { when: ago(m.first_seen) })}`),
     m.converted ? el("div", { class: "kind" }, t("matches.converted")) : null,
     showSearches && m.searches && m.searches.length ? el("div", { class: "kind" }, `🔎 ${m.searches.join(", ")}`) : null,
@@ -460,6 +464,83 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
       el("label", { class: "seen-toggle" }, seen, t("matches.seen")), dismissBtn,
       source ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, t("matches.source")) : null));
   return card;
+}
+
+function listingFacts(m) {
+  const facts = [];
+  const addFact = (key, value, sourceKey = key) => {
+    if (value !== null && value !== undefined && value !== "") {
+      facts.push({ key, value, source: m.attribute_sources?.[sourceKey] || null });
+    }
+  };
+  addFact("expensas", m.expensas_ars);
+  addFact("age", m.age_years);
+  addFact("new", m.a_estrenar);
+  addFact("garage", m.garage);
+  addFact("balcony", m.balcony);
+  addFact("terrace", m.terrace);
+  addFact("floor", m.floor);
+  addFact("disposition", m.disposition);
+  addFact("orientation", m.orientation);
+  addFact("credit", m.apto_credito);
+  addFact("amenities", Array.isArray(m.amenities) && m.amenities.length ? m.amenities :
+    Array.isArray(m.amenities) ? [] : null);
+  addFact("bathrooms", m.bathrooms);
+  addFact("covered", m.covered_m2);
+  addFact("total", m.total_m2);
+  return facts;
+}
+
+function factValue(fact) {
+  const { key, value } = fact;
+  if (key === "expensas") return `ARS ${dec(value)}`;
+  if (key === "age") return t(`listing.fact.age_${value === 1 ? "one" : "many"}`, { count: num(value) });
+  if (key === "new" || key === "garage" || key === "balcony" || key === "terrace" || key === "credit") {
+    if (key === "new") return t(value ? "listing.fact.new_yes" : "listing.fact.new_no");
+    if (key === "garage") return t(value ? "listing.fact.garage_yes" : "listing.fact.garage_no");
+    if (key === "balcony") return t(value ? "listing.fact.balcony_yes" : "listing.fact.balcony_no");
+    if (key === "terrace") return t(value ? "listing.fact.terrace_yes" : "listing.fact.terrace_no");
+    return t(value ? "listing.fact.credit_yes" : "listing.fact.credit_no");
+  }
+  if (key === "disposition") return t(`listing.fact.disposition.${value}`);
+  if (key === "orientation") return t("listing.fact.orientation_value", { value });
+  if (key === "amenities") return value.length
+    ? value.map((amenity) => t(`listing.fact.amenity.${amenity}`)).join(", ")
+    : t("listing.fact.no_amenities");
+  if (key === "bathrooms") return t(`listing.fact.bathrooms_${value === 1 ? "one" : "many"}`, { count: num(value) });
+  if (key === "covered" || key === "total") return `${dec(value)} m²`;
+  return String(value);
+}
+
+function cardFactSummary(m) {
+  const facts = listingFacts(m).filter((fact) =>
+    ["expensas", "garage", "balcony", "bathrooms"].includes(fact.key));
+  if (!facts.length) return null;
+  return el("div", { class: "match-meta match-facts" }, facts.map((fact) =>
+    `${t(`listing.fact.${fact.key}`)}: ${factValue(fact)}`).join(" · "));
+}
+
+function listingFactsSection(m) {
+  const facts = listingFacts(m);
+  if (!facts.length) return null;
+  const groups = [
+    { key: "costs", facts: facts.filter((fact) => ["expensas", "covered", "total"].includes(fact.key)) },
+    { key: "property", facts: facts.filter((fact) => ["age", "new", "floor", "disposition", "orientation"].includes(fact.key)) },
+    { key: "amenities", facts: facts.filter((fact) => ["garage", "balcony", "terrace", "credit", "amenities", "bathrooms"].includes(fact.key)) },
+  ].filter((group) => group.facts.length);
+  const sourceLabels = { structured: t("listing.fact.source.structured"), description: t("listing.fact.source.description") };
+  const knownSources = facts.filter((fact) => sourceLabels[fact.source]);
+  return el("section", { class: "card listing-facts", "aria-labelledby": "listing-facts-title" },
+    el("h2", { id: "listing-facts-title" }, t("listing.fact.title")),
+    groups.map((group) => el("section", { class: "fact-group", "aria-labelledby": `listing-facts-${group.key}` },
+      el("h3", { id: `listing-facts-${group.key}` }, t(`listing.fact.group.${group.key}`)),
+      el("dl", { class: "fact-grid" }, group.facts.map((fact) =>
+        el("div", { class: "fact-item" }, el("dt", {}, t(`listing.fact.${fact.key}`)),
+          el("dd", {}, factValue(fact))))))),
+    knownSources.length ? el("details", { class: "fact-provenance" },
+      el("summary", {}, t("listing.fact.provenance")),
+      el("ul", {}, knownSources.map((fact) => el("li", {},
+        `${t(`listing.fact.${fact.key}`)}: ${sourceLabels[fact.source]}`)))) : null);
 }
 
 // ---- all listings -------------------------------------------------------------------
@@ -639,6 +720,7 @@ async function renderListing(id) {
         t(pts.length === 2 ? "listing.price_change_one" : "listing.price_change_many", { count: num(Math.max(0, pts.length - 1)) })),
       stat(t("listing.on_market"), days === null ? "—" : t(days === 1 ? "listing.days_one" : "listing.days_many", { count: num(days) }),
         m.first_seen ? t("listing.first_seen", { date: fmtDate(m.first_seen) }) : null)),
+    listingFactsSection(m),
     card,
     el("form", { class: "card", onsubmit: async (e) => {
       e.preventDefault();

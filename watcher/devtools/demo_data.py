@@ -135,7 +135,7 @@ def build_demo_data():
             native = Decimal(price)
             usd = native / FX_RATE if currency == Currency.ARS else None
             usd_price = usd if usd is not None else native
-            Observation.objects.create(
+            observation = Observation.objects.create(
                 listing=listing, native_price=native, native_currency=currency,
                 covered_m2=Decimal(m2), surface_kind=SurfaceKind.COVERED, rooms=rooms,
                 usd_equivalent=usd.quantize(Decimal("0.01")) if usd is not None else None,
@@ -146,6 +146,27 @@ def build_demo_data():
                 # Older observations first; the newest one lands "now".
                 scraped_at=first_seen + (now - first_seen) * (i / max(len(prices) - 1, 1))
                 if len(prices) > 1 else first_seen)
+            if pub_id == "7002" and i == len(prices) - 1:
+                observation.expensas_ars = Decimal("125000.50")
+                observation.age_years = 12
+                observation.a_estrenar = False
+                observation.garage = False
+                observation.balcony = True
+                observation.terrace = None
+                observation.floor = "5"
+                observation.disposition = "rear"
+                observation.orientation = "NE"
+                observation.apto_credito = True
+                observation.amenities = ["elevator", "sum"]
+                observation.bathrooms = 1
+                observation.covered_m2 = Decimal("61.50")
+                observation.total_m2 = Decimal("67")
+                observation.attribute_sources = {
+                    "expensas_ars": "structured", "garage": "description",
+                    "balcony": "structured", "apto_credito": "description",
+                    "orientation": "structured", "amenities": "structured",
+                }
+                observation.save()
         listings[pub_id] = listing
 
     # Triage states: one dismissed listing, one with a private note.
