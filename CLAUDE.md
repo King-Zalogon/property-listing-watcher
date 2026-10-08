@@ -66,7 +66,7 @@ Read-only means:
   `docs/valuation/MODEL_CARD.md`; Issue #233).
 - `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
   crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
-  (price change, delisting), `matching`, `dedup`, `alerts`, `health_alerts`,
+  (price change, delisting), `matching`, `dedup`, `alerts`, `push_alerts` (Telegram/ntfy, Issue #239), `health_alerts`,
   `manual_run`/`manual_sync` (in-app buttons), `roster_triage`.
 - `watcher/management/commands/`: CLI entry points (`run_watch` is the
   Task Scheduler target).

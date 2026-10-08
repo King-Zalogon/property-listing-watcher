@@ -103,6 +103,9 @@ reserved→active reopens — once per event. Configure the backend in `.env`
 - **Self-email** (`PW_NOTIFIER=email`): a summary to your own inbox via Gmail
   SMTP using a **Gmail App Password** in `.env` (never committed).
   **Recommended for Task Scheduler runs**, since toasts need an active session.
+- **Instant push** (`PW_PUSH=telegram` / `ntfy`, opt-in, on top of the above): one rich
+  message per new matching unit, with the photo link, price, valuation range and links.
+  Setup: [`docs/PUSH_ALERTS.md`](docs/PUSH_ALERTS.md).
 
 Use `run_watch --no-alerts` to skip sending.
 
