@@ -13,10 +13,12 @@ false positives and must hold whatever the probabilistic weights say:
   #43 and #65: a street with no number, a legacy "0" key, a "<month> de <year>"
   street);
 * two *exact* door numbers that differ are different buildings (Issue #44);
-* only listings on different sites are compared (a site does not publish the
-  same unit twice; relists are handled separately).
+* a site doesn't publish the same unit twice *at the same time*: two listings of one
+  site are only compared as a **relist** (one ended before the other began, within
+  ``RELIST_WINDOW``), which is how agencies reset a listing's age.
 """
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from ..normalize import (
@@ -25,6 +27,12 @@ from ..normalize import (
     exact_house_number,
     key_has_house_block,
 )
+
+# A listing that reappears within this window after the previous one ended is a relist candidate.
+RELIST_WINDOW = timedelta(days=180)
+# Crawls are a few hours apart: a new id seen this soon before the old one's last sighting
+# still counts as "after" it.
+OVERLAP_TOLERANCE = timedelta(days=2)
 
 
 @dataclass(frozen=True)
@@ -39,6 +47,9 @@ class Record:
     rooms: int | None
     usd: Decimal | None
     agency: str
+    first_seen: datetime | None = None
+    last_seen: datetime | None = None
+    live: bool = True         # active or reserved; False = delisted
 
 
 def _norm(text):
@@ -63,6 +74,9 @@ def record_for(listing):
         rooms=obs.rooms if obs else None,
         usd=obs.usd_price if obs else None,
         agency=_norm(listing.source_agency),
+        first_seen=listing.first_seen,
+        last_seen=listing.last_seen,
+        live=listing.status != "delisted",
     )
 
 
@@ -78,10 +92,35 @@ def is_degenerate_key(key):
     return not key_has_house_block(key)
 
 
+def overlapping(a, b):
+    """Both were published at the same time (beyond the crawl-interval tolerance)."""
+    if a.live and b.live:
+        return True
+    if None in (a.first_seen, a.last_seen, b.first_seen, b.last_seen):
+        return True
+    earlier, later = (a, b) if a.first_seen <= b.first_seen else (b, a)
+    return later.first_seen + OVERLAP_TOLERANCE < earlier.last_seen
+
+
+def relist_gap(a, b):
+    """For a pair that didn't overlap: how long after the earlier one ended the later one began."""
+    earlier, later = (a, b) if a.first_seen <= b.first_seen else (b, a)
+    return later.first_seen - earlier.last_seen
+
+
+def is_relist(a, b):
+    return not overlapping(a, b)
+
+
 def candidate(a, b):
     """True when the pair may be the same unit and is worth scoring (blocking + hard rules)."""
-    if a.site_id == b.site_id:
+    if not (a.live or b.live):
         return False
+    if is_relist(a, b):
+        if relist_gap(a, b) > RELIST_WINDOW:
+            return False
+    elif a.site_id == b.site_id:
+        return False                   # one site, at the same time: two units
     if a.property_type != b.property_type:
         return False
     if is_degenerate_key(a.block_key) or is_degenerate_key(b.block_key) or a.block_key != b.block_key:

@@ -56,6 +56,10 @@ _LISTINGS = [
      2, "50", "USD", ["71000"], "active", False, 2),  # outside neighborhoods
     ("elite", "e-91", "Departamento", "Villa Urquiza", "Olazábal al 4900",
      2, "44", "USD", ["64000", "60000"], "active", True, 20),
+    # Elite took Estomba down 5 days ago and relisted it as e-90 (Issue #232): the card says
+    # "relisted" and counts the days from this first listing.
+    ("elite", "e-80", "Departamento", "Coghlan", "Estomba al 2600",
+     2, "50", "USD", ["74000", "71000"], "delisted", False, 60),
     # The same flat as Hakim's 7001 (Issue #232): linked automatically, shown as one card.
     ("elite", "e-93", "Departamento", "Villa Urquiza", "Triunvirato 4521",
      2, "42", "USD", ["69500"], "active", False, 1),
@@ -181,6 +185,7 @@ def build_demo_data():
 
     _demo_runs(sites, now)
 
+    Listing.objects.filter(pk=listings["e-80"].pk).update(last_seen=now - timedelta(days=5))
     # The identity model scores every cross-site pair (Issue #232): Monroe al 5100 on Hakim and
     # Mandia lands in the review queue, as it would in a real run.
     resolve_identities()

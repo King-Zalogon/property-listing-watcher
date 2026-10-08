@@ -270,3 +270,68 @@ def test_identity_eval_is_leave_one_out(sites, capsys):
     assert "confirmed (same unit)    auto    2  review    0  separate    0" in out
     assert "rejected (different)     auto    0  review    0  separate    1" in out
     assert "auto-link precision: 100.0%" in out
+
+
+# --- relists and true time on market (part 3) -------------------------------------
+
+def _age(listing, *, first_days, last_days=0, status=ListingStatus.ACTIVE):
+    from datetime import timedelta
+
+    from django.utils import timezone
+    now = timezone.now()
+    Listing.objects.filter(pk=listing.pk).update(
+        first_seen=now - timedelta(days=first_days), last_seen=now - timedelta(days=last_days), status=status)
+
+
+def test_a_relist_on_the_same_site_continues_the_property_and_its_days_on_market(sites):
+    from watcher.identity.market import market_facts
+    old = _listing(sites[2], "e-80", "Estomba 2615", price="71000", m2="50")
+    _age(old, first_days=60, last_days=5, status=ListingStatus.DELISTED)
+    new = _listing(sites[2], "e-90", "Estomba 2615", price="71000", m2="50")
+    _age(new, first_days=2)
+    result = resolve()
+    old, new = _refresh(old, new)
+    assert [(p.relist, p.auto) for p in result.pairs] == [(True, True)]
+    assert old.property_id == new.property_id is not None
+    assert _flag(old, new).explanation["relist"] is True
+    since, relisted = market_facts()[new.pk]
+    assert relisted is True and since == old.first_seen
+
+
+def test_two_live_listings_of_one_site_are_never_compared(sites):
+    a = _listing(sites[0], "1", "Bauness 2345", price="79000", m2="74")
+    b = _listing(sites[0], "2", "Bauness 2345", price="79000", m2="74")
+    assert resolve().pairs == []
+    a, b = _refresh(a, b)
+    assert a.property_id != b.property_id
+
+
+def test_a_relist_after_the_window_is_a_new_property(sites):
+    old = _listing(sites[2], "e-80", "Estomba 2615", price="71000", m2="50")
+    _age(old, first_days=400, last_days=200, status=ListingStatus.DELISTED)
+    _listing(sites[2], "e-90", "Estomba 2615", price="71000", m2="50")
+    assert resolve().pairs == []
+
+
+def test_another_agency_listing_it_first_sets_the_market_start_but_is_no_relist(sites):
+    from watcher.identity.market import market_facts
+    first = _listing(sites[0], "1", "Bauness 2345", price="79000", m2="74")
+    _age(first, first_days=40)
+    later = _listing(sites[1], "2", "Bauness 2345", price="79000", m2="74")
+    _age(later, first_days=3)
+    resolve()
+    first, later = _refresh(first, later)
+    assert market_facts()[later.pk] == (first.first_seen, False)
+
+
+def test_a_property_whose_listings_are_all_gone_is_not_split(sites):
+    a = _listing(sites[0], "1", "Bauness 2345", price="79000", m2="74")
+    b = _listing(sites[1], "2", "Bauness 2345", price="79000", m2="74")
+    resolve()
+    pid = _refresh(a)[0].property_id
+    for li in (a, b):
+        _age(li, first_days=30, last_days=1, status=ListingStatus.DELISTED)
+    resolve()
+    a, b = _refresh(a, b)
+    assert a.property_id == b.property_id == pid
+    assert _flag(a, b).status == Status.AUTO
