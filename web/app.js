@@ -318,6 +318,34 @@ function saveHideSeen(on) {
   try { localStorage.setItem(HIDE_SEEN_KEY, on ? "1" : "0"); } catch { /* storage blocked: stay per-URL */ }
 }
 
+// Listings of one Property (the same flat on several sites, Issue #232) become one card. The lead is
+// fixed whatever the sort (the cheapest, then the earliest seen) so a card keeps its title and its place
+// is the lead's; the others are listed under "Also at".
+const leadOrder = (a, b) => (sortNum(a.usd_price) ?? Infinity) - (sortNum(b.usd_price) ?? Infinity)
+  || new Date(a.first_seen) - new Date(b.first_seen) || a.id - b.id;
+
+function groupByProperty(rows) {
+  const groups = [];
+  const byProperty = new Map();
+  for (const r of rows) {
+    const key = r.property_id;
+    const known = key !== null && key !== undefined ? byProperty.get(key) : undefined;
+    if (known) { known.push(r); continue; }
+    const members = [r];
+    groups.push(members);
+    if (key !== null && key !== undefined) byProperty.set(key, members);
+  }
+  return groups.map((members) => {
+    const [lead, ...others] = [...members].sort(leadOrder);
+    return { lead, others };
+  });
+}
+
+function propertyCards(rows, sort, dir) {
+  const groups = new Map(groupByProperty(rows).map((g) => [g.lead, g]));
+  return sortRows([...groups.keys()], sort, dir).map((lead) => groups.get(lead));
+}
+
 async function renderMatches(params) {
   const seq = routeSeq;
   const [rows, fresh, drops, baseline] = await Promise.all([api.matches(), freshnessLine(), api.priceDrops(), trackVisit()]);
@@ -342,10 +370,12 @@ async function renderMatches(params) {
     && drops.get(r.id) && new Date(drops.get(r.id)) > baseline) : [];
   const changedOnly = params.get("changed") === "1";
   if (changedOnly) visible = visible.filter((r) => sinceNew.includes(r) || sinceDrops.includes(r));
-  const seenCount = visible.filter((r) => triageOf(r).seen).length;  // what the toggle would hide
-  if (hideSeen) visible = visible.filter((r) => !triageOf(r).seen);
   const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : SORTS[sort][2];
-  visible = sortRows(visible, sort, dir);
+  // What the toggle would hide: cards whose lead is seen (ticking a card marks all its listings).
+  const seenCount = groupByProperty(visible).filter((g) => triageOf(g.lead).seen).length;
+  const cards = propertyCards(hideSeen ? visible.filter((r) => !triageOf(r).seen) : visible, sort, dir);
+  const openCards = groupByProperty(scoped.filter((r) => !r.eff_dismissed)).length;
+  const dismissedCards = groupByProperty(dismissed).length;
 
   const update = (k, v) => {
     const p = new URLSearchParams(params);
@@ -376,8 +406,8 @@ async function renderMatches(params) {
   const onSeenChange = (delta) => { seenN += delta; hideSeenBtn.textContent = t("matches.hide_seen", { count: num(seenN) }); };
   const filters = el("div", { class: "filter-bar" },
     el("div", { class: "segmented", role: "group", "aria-label": t("matches.show") },
-      seg("open", t("matches.open", { count: num(scoped.length - dismissed.length) })),
-      seg("dismissed", t("matches.dismissed", { count: num(dismissed.length) }))),
+      seg("open", t("matches.open", { count: num(openCards) })),
+      seg("dismissed", t("matches.dismissed", { count: num(dismissedCards) }))),
     searches.length > 1 ? el("label", { class: "inline-field" }, t("matches.search"),
       el("select", { onchange: (e) => update("search", e.target.value) },
         el("option", { value: "" }, t("matches.all_searches")),
@@ -397,8 +427,8 @@ async function renderMatches(params) {
     : (baseline ? el("p", { class: "muted kind", id: "since-strip" }, t("matches.nothing_new", { when: ago(baseline) })) : null);
 
   const noSearches = !rows.length && (await api.searches().catch(() => [null])).length === 0;
-  const list = visible.length
-    ? el("div", { class: "matches" }, visible.map((m) => matchCard(m, searches.length > 1, onSeenChange)))
+  const list = cards.length
+    ? el("div", { class: "matches" }, cards.map((g) => matchCard(g.lead, searches.length > 1, onSeenChange, g.others)))
     : noSearches ? welcomeCard()
       : el("p", { class: "empty" }, t(rows.length ? "matches.no_listings" : "matches.none_yet"));
 
@@ -411,8 +441,9 @@ async function renderMatches(params) {
     fresh, strip, rows.length ? filters : null, list);
 }
 
-function matchCard(m, showSearches, onSeenChange = () => {}) {
+function matchCard(m, showSearches, onSeenChange = () => {}, others = []) {
   const triage = triageOf(m);
+  const members = [m, ...others];   // seen / dismiss apply to the whole Property
   const source = safeUrl(m.canonical_url);
   const card = el("article", { class: `match${triage.seen ? " seen" : ""}` });
   const seen = el("input", { type: "checkbox", checked: triage.seen,
@@ -420,7 +451,7 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
   seen.addEventListener("change", async () => {
     seen.disabled = true;
     try {
-      await saveTriage(m, { seen: seen.checked });
+      await Promise.all(members.map((x) => saveTriage(x, { seen: seen.checked })));
       card.classList.toggle("seen", seen.checked);
       onSeenChange(seen.checked ? 1 : -1);
     } catch (err) {
@@ -437,7 +468,8 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
   dismissBtn.addEventListener("click", async () => {
     dismissBtn.disabled = true;
     try {
-      await saveTriage(m, { dismissed_at: dismissed ? null : new Date().toISOString() });
+      const at = dismissed ? null : new Date().toISOString();
+      await Promise.all(members.map((x) => saveTriage(x, { dismissed_at: at })));
       toast(t(dismissed ? "matches.restored" : "matches.dismissed_toast"));
       route();
     } catch (err) {
@@ -457,6 +489,7 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
         .filter(Boolean).join(" · ")),
     cardFactSummary(m),
     el("div", { class: "match-meta" }, `${m.site ? m.site.name : ""} · ${t("matches.first_seen", { when: ago(m.first_seen) })}`),
+    others.length ? alsoAt(others) : null,
     m.converted ? el("div", { class: "kind" }, t("matches.converted")) : null,
     showSearches && m.searches && m.searches.length ? el("div", { class: "kind" }, `🔎 ${m.searches.join(", ")}`) : null,
     triage.note ? el("div", { class: "note-snippet" }, `📝 ${triage.note}`) : null,
@@ -464,6 +497,15 @@ function matchCard(m, showSearches, onSeenChange = () => {}) {
       el("label", { class: "seen-toggle" }, seen, t("matches.seen")), dismissBtn,
       source ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, t("matches.source")) : null));
   return card;
+}
+
+function alsoAt(others) {
+  return el("div", { class: "also-at", title: t("matches.also_at_title") }, `${t("matches.also_at")}: `,
+    others.flatMap((o, i) => {
+      const href = safeUrl(o.canonical_url);
+      const label = `${o.site ? o.site.name : ""} · ${money("USD", o.usd_price)}`;
+      return [i ? " · " : null, href ? el("a", { href, target: "_blank", rel: "noopener noreferrer" }, `${label} ↗`) : label];
+    }));
 }
 
 function listingFacts(m) {
