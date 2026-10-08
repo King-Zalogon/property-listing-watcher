@@ -840,6 +840,10 @@ def test_delete_a_search_is_a_soft_delete(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/searches")
+    page.wait_for_selector("form.search-form")
+    # Self-contained (#221): create the search it deletes instead of relying on an earlier test.
+    page.get_by_role("button", name="Add a search").click()
+    expect(page.locator("form.search-form", has_text="New search")).to_have_count(1)
     page.once("dialog", lambda d: d.accept())
     page.locator("form.search-form", has_text="New search").get_by_role("button", name="Delete").click()
     page.wait_for_selector("text=Deleted.")
