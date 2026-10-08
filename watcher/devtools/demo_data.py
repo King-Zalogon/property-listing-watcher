@@ -37,7 +37,7 @@ FX_RATE = Decimal("1200")
 # (site key, pub id, type, neighborhood, address, rooms, m2, currency,
 #  price history oldest->newest, status, seen, days since first seen)
 _LISTINGS = [
-    ("hakim", "7001", "Departamento", "Villa Urquiza", "Av. Triunvirato al 4500",
+    ("hakim", "7001", "Departamento", "Villa Urquiza", "Av. Triunvirato 4521",
      2, "42", "USD", ["69000"], "active", False, 0),
     ("hakim", "7002", "Departamento", "Villa Urquiza", "Monroe al 5100",
      3, "61.5", "USD", ["84000", "82000", "82000", "78500"], "active", False, 12),
@@ -56,6 +56,9 @@ _LISTINGS = [
      2, "50", "USD", ["71000"], "active", False, 2),  # outside neighborhoods
     ("elite", "e-91", "Departamento", "Villa Urquiza", "Olazábal al 4900",
      2, "44", "USD", ["64000", "60000"], "active", True, 20),
+    # The same flat as Hakim's 7001 (Issue #232): linked automatically, shown as one card.
+    ("elite", "e-93", "Departamento", "Villa Urquiza", "Triunvirato 4521",
+     2, "42", "USD", ["69500"], "active", False, 1),
     # No neighborhood (as on the Antar/Bercovich/Cohen sites): never matches a neighborhood
     # filter, so it only shows on the All listings page (Issue #137).
     ("elite", "e-92", "Departamento", "", "Cabildo al 3200",

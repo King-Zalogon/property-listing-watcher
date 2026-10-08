@@ -131,6 +131,8 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .match-title { font-weight:600; }
 .match-title a { color:var(--text-0); }
 .match-meta { color:var(--text-1); font-size:.88rem; }
+/* The same flat on other sites (Issue #232). */
+.also-at { color:var(--text-1); font-size:.85rem; }
 .match-actions { display:flex; align-items:center; gap:var(--space-3); margin-top:auto; padding-top:var(--space-2);
                  border-top:1px solid var(--border); flex-wrap:wrap; }
 .match-actions a { margin-left:auto; }

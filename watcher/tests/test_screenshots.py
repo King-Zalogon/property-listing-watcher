@@ -24,7 +24,9 @@ def test_seed_demo_refuses_the_real_database(settings):
 def test_demo_data_covers_every_page_state():
     build_demo_data()
     matches = all_matches()
-    assert len(matches) == 8                      # in-range listings across both searches
+    assert len(matches) == 9                      # in-range listings across both searches
+    # One flat on two sites (Issue #232): linked automatically, and a pair waiting for review.
+    assert set(DuplicateFlag.objects.values_list("status", flat=True)) == {"auto", "pending"}
     assert any(len(m.searches) == 2 for m in matches)
     assert any(m.is_new for m in matches)
     assert any(m.price_change for m in matches)
@@ -35,7 +37,7 @@ def test_demo_data_covers_every_page_state():
     assert Site.objects.filter(enabled=False).exists()
     assert DuplicateFlag.objects.filter(status="pending").count() == 1
     assert RosterCandidate.objects.filter(status="needs_review").count() == 2
-    assert Listing.objects.count() == 10
+    assert Listing.objects.count() == 11
 
 
 def test_write_report_lists_findings(tmp_path):

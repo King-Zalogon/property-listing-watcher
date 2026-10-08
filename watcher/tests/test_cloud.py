@@ -240,6 +240,17 @@ def test_push_copies_only_normalized_latest_observation_facts(sb, cloud, match_w
     assert "main_photo_url" not in row and "description" not in row and "contact" not in row
 
 
+def test_push_carries_the_property_id_the_identity_model_set(sb, cloud, match_world):
+    """Issue #232: listings of one Property share property_id, so the viewer shows one card."""
+    from watcher.models import Property
+    prop = Property.objects.create()
+    Listing.objects.filter(pk=match_world.pk).update(property=prop)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert row["property_id"] == prop.pk
+
+
 def test_price_points_are_incremental(sb, cloud, match_world):
     push(cloud)
     Observation.objects.create(listing=match_world, native_price=Decimal("55000"),

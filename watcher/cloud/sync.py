@@ -135,6 +135,7 @@ def listing_rows():
             canonical_url=listing.canonical_url, operation_type=listing.operation_type,
             property_type=listing.property_type, neighborhood=listing.neighborhood,
             address_block=listing.address_block, source_agency=listing.source_agency,
+            property_id=listing.property_id,
             status=listing.status, first_seen=listing.first_seen, last_seen=listing.last_seen,
             native_price=obs.native_price if obs else None,
             native_currency=(obs.native_currency if obs else "") or "",
