@@ -110,7 +110,16 @@ class Listing(models.Model):
 
     operation_type = models.CharField(max_length=10, choices=Operation.choices)
     property_type = models.CharField(max_length=60, blank=True)
+    # The barrio used everywhere (matching, area medians, the viewer): the official name when the
+    # published text names a CABA barrio, else the published text, else one inferred from other
+    # listings on the same street block (Issue #224; ``neighborhood_source`` says which).
     neighborhood = models.CharField(max_length=120, blank=True)
+    neighborhood_published = models.CharField(
+        max_length=120, blank=True, help_text="The neighborhood as the site published it.")
+    neighborhood_source = models.CharField(
+        max_length=10, blank=True, choices=[("published", "published"), ("inferred", "inferred")],
+        help_text="published = from the listing itself; inferred = from other listings on the "
+                  "same street block (watcher.geo.gazetteer); empty = unknown.")
     address_block = models.CharField(max_length=200, blank=True)
     # Canonical, cross-platform key for the address block (accent-folded,
     # de-abbreviated street + block-rounded number) used for dedup matching.

@@ -58,7 +58,7 @@ class ListingAdmin(admin.ModelAdmin):
         "consecutive_misses",
         "last_seen",
     )
-    list_filter = ("status", "operation_type", "property_type", "neighborhood", "site")
+    list_filter = ("status", "operation_type", "property_type", "neighborhood_source", "neighborhood", "site")
     search_fields = ("publication_id", "address_block", "canonical_url")
     readonly_fields = ("first_seen", "last_seen", "canonical_url")
     inlines = [ObservationInline]
