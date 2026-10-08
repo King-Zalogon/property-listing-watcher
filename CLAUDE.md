@@ -16,6 +16,7 @@ python manage.py web_dev               # web viewer on the local Supabase emulat
 python manage.py run_watch --site X    # live crawl (hits real sites; avoid in dev)
 python manage.py cycle                 # scheduled job: pull triage, site requests, crawl, push
 python manage.py cloud_check           # diagnose the Supabase config
+python manage.py value_listings        # train + backtest the valuation model, store estimates (offline)
 python manage.py synth_eval            # unknown-site config synthesizer vs known adapters (offline)
 scripts/check.sh                       # the merge gate: lint, tests, strict screenshots (--fast skips screenshots)
 scripts\check.ps1                      # same on native Windows (one-time: scripts\setup-local-stack.ps1, docs/DEV_SETUP.md)
@@ -60,6 +61,9 @@ Read-only means:
   clustering into `Property`, learning from the owner's duplicate decisions; ADR 0001).
 - `watcher/geo/`: canonical CABA barrios (`barrios`) and the street-block gazetteer that infers a
   missing barrio from other listings (`gazetteer`, `infer_barrios [--eval]`; Issue #224).
+- `watcher/valuation/`: hedonic gradient-boosting price estimate with split-conformal intervals,
+  temporal backtest and a quality gate (`value_listings`, offline only; model card in
+  `docs/valuation/MODEL_CARD.md`; Issue #233).
 - `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
   crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
   (price change, delisting), `matching`, `dedup`, `alerts`, `health_alerts`,

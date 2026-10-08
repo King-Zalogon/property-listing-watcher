@@ -4,6 +4,7 @@ httpx>=0.27             # BSD
 selectolax>=1.0.0,<2.0 # MIT
 winotify>=1.1           # MIT, Windows desktop toast (optional; lazy-imported)
 PyYAML>=6.0             # MIT, batch-onboarding candidate config
+scikit-learn>=1.5,<1.8  # BSD-3, valuation model (Issue #233); brings numpy/scipy (BSD)
 
 # dev / test
 pytest>=8.0             # MIT

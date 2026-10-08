@@ -8,6 +8,8 @@ certifi==2026.7.22
     # via
     #   httpcore
     #   httpx
+cloudpickle==3.1.2
+    # via joblib
 colorama==0.4.6 ; sys_platform == 'win32'
     # via pytest
 django==5.1.15
@@ -28,6 +30,16 @@ idna==3.20
     #   httpx
 iniconfig==2.3.0
     # via pytest
+joblib==1.6.0
+    # via scikit-learn
+numpy==2.4.6 ; python_full_version < '3.12'
+    # via
+    #   scikit-learn
+    #   scipy
+numpy==2.5.3 ; python_full_version >= '3.12'
+    # via
+    #   scikit-learn
+    #   scipy
 packaging==26.3
     # via pytest
 pillow==12.3.0
@@ -50,12 +62,20 @@ pyyaml==6.0.3
     # via -r requirements.txt
 ruff==0.16.9
     # via -r requirements-dev.txt
+scikit-learn==1.7.2
+    # via -r requirements.txt
+scipy==1.17.1 ; python_full_version < '3.12'
+    # via scikit-learn
+scipy==1.18.1 ; python_full_version >= '3.12'
+    # via scikit-learn
 selectolax==1.0.0
     # via -r requirements.txt
 sortedcontainers==2.4.0
     # via hypothesis
 sqlparse==0.6.0
     # via django
+threadpoolctl==3.7.0
+    # via scikit-learn
 typing-extensions==4.16.0
     # via
     #   anyio
