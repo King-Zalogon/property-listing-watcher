@@ -399,6 +399,7 @@ def test_cycle_rejects_out_of_range_request_limit_before_cloud_access(monkeypatc
 
 # --- in-app wrappers --------------------------------------------------------
 
+@pytest.mark.django_db
 def test_run_now_refuses_when_lock_held_by_another_process():
     _hold_elsewhere()
     with patch("subprocess.run") as run:
@@ -408,12 +409,14 @@ def test_run_now_refuses_when_lock_held_by_another_process():
     assert manual_run.is_running()
 
 
+@pytest.mark.django_db
 def test_run_now_maps_busy_exit_code():
-    class P:
-        returncode, stdout, stderr = crawl_lock.EXIT_BUSY, "", "CRAWL_BUSY"
-    with patch("subprocess.run", return_value=P()):
-        r = manual_run.run_now()
-    assert not r.ok and "already in progress" in r.message
+    request = manual_run.ManualRunRequest.objects.create()
+    _hold_elsewhere()
+    assert manual_run.run_request(request.pk) is False
+    request.refresh_from_db()
+    assert request.status == manual_run.ManualRunRequest.Status.ERROR
+    assert "already in progress" in request.error
 
 
 def test_sync_and_approve_refuse_when_lock_held():

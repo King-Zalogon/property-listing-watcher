@@ -3,6 +3,8 @@
 Fetches the FX rate once, ingests each enabled (non-paused) site, runs cross-site
 duplicate detection, and prints a run summary.
 """
+import argparse
+
 from django.core.management.base import BaseCommand
 
 from watcher.fetch.fetcher import build_fetcher
@@ -42,6 +44,9 @@ class Command(BaseCommand):
             "--trigger", choices=WatchRun.Trigger.values, default=WatchRun.Trigger.CLI,
             help="Recorded in run history (scheduled_run.bat passes 'scheduled').",
         )
+        parser.add_argument(
+            "--manual-request-id", type=int, help=argparse.SUPPRESS,
+        )
 
     def handle(self, *args, **options):
         preflight.require_migrated()
@@ -62,6 +67,13 @@ class Command(BaseCommand):
         # Every invocation is recorded (WatchRun + per-site SiteRun) so the UI
         # can show run history / "last checked" without parsing this output.
         run = start_run(trigger=options["trigger"], site_filter=options["site"])
+        if options.get("manual_request_id"):
+            from watcher.models import ManualRunRequest
+
+            ManualRunRequest.objects.filter(
+                pk=options["manual_request_id"],
+                status=ManualRunRequest.Status.RUNNING,
+            ).update(watch_run=run)
         try:
             self._handle(run, options)
         except BaseException as exc:  # incl. KeyboardInterrupt: never leave a run "running"

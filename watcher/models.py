@@ -583,6 +583,44 @@ class WatchRun(models.Model):
         return self.finished_at - self.started_at
 
 
+class ManualRunRequest(models.Model):
+    """Durable handoff from the local web UI to its detached crawl worker."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RUNNING = "running", "Running"
+        DONE = "done", "Done"
+        ERROR = "error", "Error"
+
+    site_filter = models.CharField(max_length=200, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    active_key = models.CharField(max_length=8, null=True, blank=True, default="active", editable=False)
+    requested_at = models.DateTimeField(default=timezone.now, db_index=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    worker_pid = models.PositiveIntegerField(null=True, blank=True)
+    watch_run = models.OneToOneField(
+        WatchRun, null=True, blank=True, on_delete=models.SET_NULL, related_name="manual_request"
+    )
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-requested_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["active_key"],
+                condition=models.Q(active_key__isnull=False),
+                name="one_active_manual_run_request",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(status__in=["pending", "running"], active_key="active")
+                    | models.Q(status__in=["done", "error"], active_key__isnull=True)
+                ),
+                name="manual_run_request_active_key_matches_status",
+            ),
+        ]
+
 class SiteRun(models.Model):
     """Per-site outcome within a WatchRun (mirrors ingest.RunReport)."""
 
