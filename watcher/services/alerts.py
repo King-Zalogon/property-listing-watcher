@@ -61,6 +61,9 @@ def collect_events(reports, matches=None):
     if matches is None:
         matches = all_matches()
     reopened_ids = {l.id for r in reports for l in r.reopened}
+    timed_out_sites = {
+        r.site.pk for r in reports if getattr(r, "timed_out", False) and r.site.pk
+    }
     price_drops = {}
     for r in reports:
         for ch in r.price_changes:
@@ -73,6 +76,8 @@ def collect_events(reports, matches=None):
     events = []
     for match in matches:
         lid = match.listing.id
+        if match.listing.site_id in timed_out_sites:
+            continue
         if match.listing.site_id in on_probation:
             continue
         # A dismissed listing stays quiet; a price drop restores it during

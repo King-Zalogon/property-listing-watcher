@@ -106,6 +106,22 @@ reserved→active reopens — once per event. Configure the backend in `.env`
 
 Use `run_watch --no-alerts` to skip sending.
 
+### Crawl time limits and slow sites
+
+Each HTTP request has a 30-second timeout (`REQUEST_TIMEOUT_SECONDS`) and up to
+three attempts (`MAX_RETRIES`), with the configured polite delay between requests.
+Separately, each site has a 15-minute wall-clock budget
+(`SITE_CRAWL_BUDGET_SECONDS`). It is checked at request boundaries: a request
+already in flight is allowed to finish, while no next request starts after the
+site budget expires. The 15-minute default allows three times the 250-second
+minimum-delay baseline for a 50-page catalog, leaving room for retries, robots,
+and detail requests. This budget resets for every site; there is no separate
+global run deadline, so a multi-site run may take longer than 90 seconds overall.
+The run history labels a site `Timed out`,
+records pages, request attempts, retries, elapsed time, and a query-free progress
+marker. Timed-out sites are incomplete; their existing listings are preserved
+and absence-based delisting is skipped. Page caps and robots rules still apply.
+
 ### Operational health (making silence trustworthy)
 
 Because *silence means "nothing matched"*, failures must be loud. `run_watch`

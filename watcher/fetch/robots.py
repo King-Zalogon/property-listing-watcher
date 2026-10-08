@@ -8,6 +8,8 @@ from urllib.robotparser import RobotFileParser
 
 from django.utils import timezone
 
+from .exceptions import CrawlBudgetExceeded
+
 
 class RobotsPolicy:
     """Allow/deny decisions for one site's robots.txt body (or allow-all)."""
@@ -47,6 +49,8 @@ def load_robots(fetcher, site):
             body = resp.text
         elif 500 <= resp.status_code <= 599:
             unreachable = True
+    except CrawlBudgetExceeded:
+        raise
     except Exception:
         # RFC 9309 §2.3.1.4: when robots.txt is unreachable due to network
         # errors, assume complete disallow until its rules can be retrieved.

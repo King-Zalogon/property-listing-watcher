@@ -47,6 +47,20 @@ def test_run_failure_alerts_on_transition_then_recovers(site):
     assert not Notification.objects.filter(kind="run_failure").exists()
 
 
+def test_timed_out_run_does_not_emit_false_recovery(site):
+    failed = RunReport(site=site, error="ConnectError: boom")
+    run_operational_alerts([failed], FRESH_FX, notifier=Recording())
+
+    timeout = RunReport(site=site, timed_out=True, note="budget exceeded")
+    assert run_operational_alerts([timeout], FRESH_FX, notifier=Recording()) == 0
+    assert Notification.objects.filter(kind="run_failure", key=str(site.id)).exists()
+
+    recovered = RunReport(site=site)
+    notifier = Recording()
+    assert run_operational_alerts([recovered], FRESH_FX, notifier=notifier) == 1
+    assert "RECOVERED" in notifier.sends[0][1][0].title
+
+
 def test_site_paused_transition_and_resume(site):
     site.health.paused = True
     site.health.note = "no cards"

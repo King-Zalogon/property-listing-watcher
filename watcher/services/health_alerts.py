@@ -44,9 +44,13 @@ def _checks(reports, fx, now):
     # Per-site run failure (an exception during crawl, captured in the report).
     for r in reports:
         s = r.site
+        timed_out = getattr(r, "timed_out", False)
+        failed = bool(r.error) or timed_out
+        title = f"RUN TIMED OUT: {s.name}" if timed_out else f"RUN FAILED: {s.name}"
+        detail = r.note if timed_out else r.error or ""
         checks.append(_Check(
-            Notification.Kind.RUN_FAILURE, str(s.id), bool(r.error),
-            AlertItem("run_failure", f"RUN FAILED: {s.name}", r.error or "", s.base_url),
+            Notification.Kind.RUN_FAILURE, str(s.id), failed,
+            AlertItem("run_failure", title, detail, s.base_url),
             AlertItem("run_failure", f"RECOVERED: {s.name} run succeeded", "", s.base_url),
         ))
 
