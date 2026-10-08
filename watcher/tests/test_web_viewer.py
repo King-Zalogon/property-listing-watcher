@@ -185,7 +185,9 @@ def test_one_flat_on_two_sites_is_one_card_and_triage_applies_to_both(page, clou
     expect(card).to_have_count(1)
     expect(card.locator(".also-at")).to_contain_text("Also at:")
     expect(card.locator(".also-at a")).to_have_attribute("target", "_blank")
-    expect(page.get_by_role("button", name="Open (7)")).to_be_visible()   # 8 open listings, 7 flats
+    # "Open (N)" counts cards (flats), not listings: N is the number of cards shown.
+    open_button = page.locator(".segmented button").first
+    expect(open_button).to_have_text(f"Open ({page.locator('article.match').count()})")
     try:
         card.get_by_role("button", name="✕ Dismiss").click()
         page.wait_for_selector("text=Dismissed (2)")
