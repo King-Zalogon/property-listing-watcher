@@ -51,10 +51,12 @@ class ScoredPair:
     vector: dict
     score: fs.Score
     relist: bool = False    # one ended before the other began: the same unit listed again
+    commodity: bool = False  # garages, storage units: many identical ones in one building
 
     @property
     def auto(self):
-        return self.score.probability >= fs.AUTO_LINK and fs.auto_eligible(self.vector)
+        return (not self.commodity and self.score.probability >= fs.AUTO_LINK
+                and fs.auto_eligible(self.vector))
 
 
 @dataclass
@@ -66,6 +68,15 @@ class Result:
     review: list = field(default_factory=list)         # ScoredPairs in the review band (pending), dry run too
     clusters: dict = field(default_factory=dict)       # listing id -> cluster root id
     params: fs.Params | None = None
+
+
+# Units a building has many identical copies of (same m2, same price): a match on every
+# feature is still not proof, so they always go to the owner (owner data, 2026-10-08).
+COMMODITY_TYPES = ("cochera", "garage", "garaje", "baulera", "box")
+
+
+def is_commodity(record):
+    return any(word in record.property_type for word in COMMODITY_TYPES)
 
 
 def candidate_pairs(records):
@@ -152,7 +163,8 @@ def resolve(*, dry_run=False):
     population = {ordered(a.listing_id, b.listing_id): compare(a, b) for a, b in candidates}
     params = learned_params(decisions, population)
     result = Result(params=params)
-    result.pairs = [ScoredPair(a.listing_id, b.listing_id, vec, fs.score(vec, params), is_relist(a, b))
+    result.pairs = [ScoredPair(a.listing_id, b.listing_id, vec, fs.score(vec, params), is_relist(a, b),
+                               is_commodity(a))
                     for a, b in candidates
                     for vec in (population[ordered(a.listing_id, b.listing_id)],)]
 
