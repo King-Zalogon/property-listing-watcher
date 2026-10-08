@@ -60,6 +60,9 @@ def collect_events(reports, matches=None):
     """Build the full candidate event list (before idempotency filtering)."""
     if matches is None:
         matches = all_matches()
+    untrusted_sites = {
+        r.site.id for r in reports if getattr(r, "quality_verdict", "ok") != "ok"
+    }
     reopened_ids = {l.id for r in reports for l in r.reopened}
     timed_out_sites = {
         r.site.pk for r in reports if getattr(r, "timed_out", False) and r.site.pk
@@ -76,7 +79,7 @@ def collect_events(reports, matches=None):
     events = []
     for match in matches:
         lid = match.listing.id
-        if match.listing.site_id in timed_out_sites:
+        if match.listing.site_id in untrusted_sites or match.listing.site_id in timed_out_sites:
             continue
         if match.listing.site_id in on_probation:
             continue
@@ -102,6 +105,8 @@ def collect_events(reports, matches=None):
                .select_related("listing_a__site", "listing_b__site"))
     for flag in pending:
         a, b = flag.listing_a, flag.listing_b
+        if a.site_id in untrusted_sites or b.site_id in untrusted_sites:
+            continue
         events.append(_Event(
             "duplicate", str(flag.id),
             AlertItem(

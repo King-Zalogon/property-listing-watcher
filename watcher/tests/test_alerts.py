@@ -65,6 +65,15 @@ def test_new_match_alerts_exactly_once(world):
     assert n2.sends == []
 
 
+def test_suspect_crawl_does_not_alert_matches_from_that_site(world):
+    _match(world, "1")
+    report = RunReport(site=world, quality_verdict="suspect")
+    notifier = Recording()
+
+    assert run_alerts([report], notifier=notifier) == 0
+    assert notifier.sends == []
+
+
 def test_timed_out_site_does_not_emit_catalog_dependent_match_alert(world):
     _match(world, "not-yet-alerted")
     timeout = RunReport(site=world, timed_out=True, complete=False)

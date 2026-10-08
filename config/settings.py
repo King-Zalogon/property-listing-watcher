@@ -108,6 +108,12 @@ WATCHER = {
     # Consecutive fully-successful runs a listing must be missing before
     # it is marked delisted (kickstart §5; never on a single miss).
     "DELIST_AFTER_MISSES": 3,
+    # Per-crawl data-quality contract (issue #222). Small catalogs are exempt
+    # from percentage-drop checks to avoid treating one listing change as an outage.
+    "QUALITY_MAX_INVALID_RATE": 0.10,
+    "QUALITY_MAX_DUPLICATE_RATE": 0.05,
+    "QUALITY_MAX_CATALOG_DROP": 0.30,
+    "QUALITY_MIN_BASELINE_FOR_DROP": 10,
     # Free FX source for ARS->USD (blue / MEP, NOT official).
     "FX_URL_BLUE": "https://dolarapi.com/v1/dolares/blue",
     "FX_URL_MEP": "https://dolarapi.com/v1/dolares/bolsa",

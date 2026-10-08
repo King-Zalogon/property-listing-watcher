@@ -14,12 +14,14 @@ from ..models import (
     ListingStatus,
     Observation,
     SiteHealth,
+    SiteRun,
 )
 from ..normalize import address_block_key, compute_cost_per_m2
 from ..platforms.attributes import attribute_coverage
 from ..platforms.registry import resolve_adapter
 from . import site_quality
 from .changes import apply_delisting, detect_price_change
+from .run_quality import assess as assess_run_quality
 
 
 @dataclass
@@ -37,6 +39,8 @@ class RunReport:
     anomaly: bool = False
     error: str = ""  # set by run_watch when the crawl raised (operational alert)
     note: str = ""
+    quality_verdict: str = "ok"
+    quality_metrics: dict = field(default_factory=dict)
     attribute_coverage: dict = field(default_factory=dict)
     duration_seconds: float = 0.0
     requests_attempted: int = 0
@@ -223,27 +227,64 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         health.save()
         return report
 
+    previous = SiteRun.objects.filter(site=site, outcome=SiteRun.Outcome.OK).first()
+    quality = assess_run_quality(
+        result.listings,
+        previous_success_count=previous.seen if previous else None,
+        complete=result.complete,
+        max_invalid_rate=settings.WATCHER["QUALITY_MAX_INVALID_RATE"],
+        max_duplicate_rate=settings.WATCHER["QUALITY_MAX_DUPLICATE_RATE"],
+        max_catalog_drop=settings.WATCHER["QUALITY_MAX_CATALOG_DROP"],
+        min_baseline_for_drop=settings.WATCHER["QUALITY_MIN_BASELINE_FOR_DROP"],
+    )
+    report.quality_verdict = quality.verdict
+    report.quality_metrics = quality.metrics
+    metrics = quality.metrics
+    metric_note = (
+        f"quality metrics: {metrics['valid_count']}/{metrics['listing_count']} valid, "
+        f"duplicates={metrics['duplicate_count']}, coverage price/area/location/type="
+        f"{metrics['price_coverage']:.0%}/{metrics['area_coverage']:.0%}/"
+        f"{metrics['location_coverage']:.0%}/{metrics['type_coverage']:.0%}"
+    )
+    report.note = (report.note + " | " if report.note else "") + metric_note
+    if quality.failures:
+        report.note = (report.note + " | " if report.note else "") + (
+            f"quality {quality.verdict}: " + "; ".join(quality.failures)
+        )
+        if quality.samples:
+            report.note += "; sample publication IDs: " + ", ".join(quality.samples)
+
+    if quality.verdict == "failed":
+        # Fail closed: none of this run's observations, matches, or absence signal
+        # may replace the previously published catalog.
+        report.anomaly = True
+        health.parse_anomaly = True
+        health.expected_fields_present = False
+        health.paused = True
+        health.note = report.note
+        health.save()
+        return report
+
     on_probation = health.probation_runs_left > 0
     if on_probation:
         # An auto-enabled site is re-checked against the quality gates before anything it
         # reads is written; a failure is a breakage (pause + alert), like a parse anomaly.
-        quality = site_quality.assess([pl for pl in result.listings if pl.has_core_fields()],
+        probation_quality = site_quality.assess(quality.accepted,
                                       site.base_url, min_listings=1)
-        if not quality.ok:
+        if not probation_quality.ok:
             report.anomaly = True
+            report.quality_verdict = "failed"
             health.parse_anomaly = True
             health.expected_fields_present = False
             health.paused = True
-            health.note = "probation check failed: " + "; ".join(quality.failures)
+            health.note = "probation check failed: " + "; ".join(probation_quality.failures)
             health.save()
             return report
 
     threshold = settings.WATCHER["DELIST_AFTER_MISSES"]
     seen_ids = set()
     with transaction.atomic():
-        for pl in result.listings:
-            if not pl.has_core_fields():
-                continue
+        for pl in quality.accepted:
             seen_ids.add(pl.publication_id)
             listing, created, prev_status = _upsert_listing(site, pl)
             _create_observation(listing, pl, fx)
@@ -273,16 +314,15 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         report.seen = len(seen_ids)
 
         # Delisting only on a fully successful enumeration (M1 Change #5).
-        if result.complete:
+        if result.complete and quality.verdict == "ok":
             report.delisted = apply_delisting(site, seen_ids, threshold)
-        else:
-            report.note = (report.note + " | " if report.note else "") + (
-                "incomplete enumeration: delisting skipped"
-            )
+        elif quality.verdict != "suspect":
+            reason = "incomplete enumeration: delisting skipped"
+            report.note = (report.note + " | " if report.note else "") + reason
 
     health.parse_anomaly = False
     health.expected_fields_present = True
-    if result.complete:
+    if result.complete and quality.verdict == "ok":
         health.last_success_at = timezone.now()
     if on_probation:
         health.probation_runs_left -= 1

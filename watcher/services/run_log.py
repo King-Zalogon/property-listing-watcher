@@ -34,7 +34,7 @@ def _outcome(report):
         return SiteRun.Outcome.ANOMALY
     if getattr(report, "timed_out", False):
         return SiteRun.Outcome.TIMED_OUT
-    if not report.complete:
+    if not report.complete or getattr(report, "quality_verdict", "ok") == "suspect":
         return SiteRun.Outcome.INCOMPLETE
     return SiteRun.Outcome.OK
 
