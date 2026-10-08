@@ -18,11 +18,12 @@ from dataclasses import dataclass, field
 from itertools import combinations
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from ..models import DuplicateFlag, Listing, ListingStatus, Property
 from . import model as fs
-from .compare import candidate, compare, record_for
+from .compare import RELIST_WINDOW, candidate, compare, is_relist, overlapping, record_for
 
 LIVE = (ListingStatus.ACTIVE, ListingStatus.RESERVED)
 Status = DuplicateFlag.Status
@@ -40,6 +41,7 @@ class ScoredPair:
     b: int
     vector: dict
     score: fs.Score
+    relist: bool = False    # one ended before the other began: the same unit listed again
 
     @property
     def auto(self):
@@ -84,9 +86,12 @@ def learned_params(decisions):
 
 
 def conflict(a, b):
-    """Records that can never be one unit, so no chain of links may join them: the same
-    site (a site doesn't publish a unit twice) or two different exact doors (Issue #44)."""
-    return a.site_id == b.site_id or (a.door is not None and b.door is not None and a.door != b.door)
+    """Records that can never be one unit, so no chain of links may join them: the same site
+    at the same time (a site doesn't publish a unit twice at once) or two different exact
+    doors (Issue #44)."""
+    if a.site_id == b.site_id and overlapping(a, b):
+        return True
+    return a.door is not None and b.door is not None and a.door != b.door
 
 
 class Clusters:
@@ -119,14 +124,16 @@ class Clusters:
 
 
 def resolve(*, dry_run=False):
-    listings = list(Listing.objects.filter(status__in=LIVE)
+    # Live listings, plus the recently delisted ones a relist could continue.
+    recent = timezone.now() - RELIST_WINDOW
+    listings = list(Listing.objects.filter(Q(status__in=LIVE) | Q(last_seen__gte=recent))
                     .select_related("site").prefetch_related("observations"))
     by_id = {li.pk: li for li in listings}
     records = [record_for(li) for li in listings]
     decisions = human_decisions()
     params = learned_params(decisions)
     result = Result(params=params)
-    result.pairs = [ScoredPair(a.listing_id, b.listing_id, vec, fs.score(vec, params))
+    result.pairs = [ScoredPair(a.listing_id, b.listing_id, vec, fs.score(vec, params), is_relist(a, b))
                     for a, b in candidate_pairs(records)
                     for vec in (compare(a, b),)]
 
@@ -153,13 +160,14 @@ def _save_flags(result, by_id, decisions):
     now = timezone.now()
     linked = {ordered(p.a, p.b) for p in result.linked}
     flags = {ordered(f.listing_a_id, f.listing_b_id): f for f in
-             DuplicateFlag.objects.filter(listing_a__status__in=LIVE, listing_b__status__in=LIVE)}
+             DuplicateFlag.objects.filter(listing_a__in=by_id, listing_b__in=by_id)}
     scored = set()
     for pair in result.pairs:
         key = ordered(pair.a, pair.b)
         scored.add(key)
         flag = flags.get(key)
-        fields = {"score": pair.score.probability, "explanation": pair.score.explanation}
+        fields = {"score": pair.score.probability,
+                  "explanation": {**pair.score.explanation, "relist": pair.relist}}
         if key in decisions:                         # the owner's call stands; refresh the score
             _update(flag, fields)
             continue
@@ -187,7 +195,8 @@ def _save_flags(result, by_id, decisions):
     # Machine flags the blocking no longer produces (a fixed normalizer, an edited
     # address): not the same unit any more, as the old stale-flag cleanup did.
     for key, flag in flags.items():
-        if key not in scored and flag.decided_by != HUMAN and flag.status in (Status.PENDING, Status.AUTO):
+        if (key not in scored and flag.decided_by != HUMAN and flag.status in (Status.PENDING, Status.AUTO)
+                and (by_id[key[0]].status in LIVE or by_id[key[1]].status in LIVE)):
             _reject(flag, now, {}, result)
 
 
@@ -208,20 +217,27 @@ def _reject(flag, now, fields, result):
 
 
 def _assign_properties(clusters, by_id):
-    """Give every cluster a Property, keeping the id most of its listings already had."""
+    """Give every cluster with a live listing a Property, keeping the id most of its listings
+    (delisted ones included, so a relist continues its Property) already had. Delisted listings
+    are history: they keep the Property they had."""
     groups = defaultdict(list)
     for listing_id, root in clusters.items():
         groups[root].append(by_id[listing_id])
     taken, changed, need_new = set(), [], []
     for group in sorted(groups.values(), key=lambda g: (-len(g), min(li.pk for li in g))):
+        live = [li for li in group if li.status in LIVE]
+        if not live:
+            continue
+        # Delisted listings that never had a Property (older than identity resolution) join it.
+        live += [li for li in group if li.status not in LIVE and li.property_id is None]
         counts = Counter(li.property_id for li in group if li.property_id)
         keep = next((pid for pid, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
                      if pid not in taken), None)
         if keep is None:
-            need_new.append(group)
+            need_new.append(live)
             continue
         taken.add(keep)
-        changed += _point(group, keep)
+        changed += _point(live, keep)
     for group, prop in zip(need_new, Property.objects.bulk_create([Property() for _ in need_new]),
                            strict=True):
         changed += _point(group, prop.pk)

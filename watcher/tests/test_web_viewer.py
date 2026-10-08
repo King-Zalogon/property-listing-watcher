@@ -198,6 +198,17 @@ def test_one_flat_on_two_sites_is_one_card_and_triage_applies_to_both(page, clou
                    "(select id from listings where publication_id in ('7001', 'e-93'))")
 
 
+def test_a_relisted_flat_says_so_and_counts_days_from_its_first_listing(page, cloud):
+    """Issue #232: Elite took Estomba down and relisted it; the card and the listing page say so."""
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Estomba al 2600")
+    expect(card.locator(".badge", has_text="RELISTED")).to_be_visible()
+    expect(card).to_contain_text("on the market since 60 days ago")
+    card.locator(".match-title a").click()
+    expect(page.locator(".stat-row")).to_contain_text("60 days")
+    expect(page.locator(".stat-row")).to_contain_text("with earlier listings")
+
+
 def test_listing_page_chart_and_note(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")

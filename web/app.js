@@ -262,9 +262,19 @@ function isDismissed(listing, drops) {
   return !(dropped && new Date(dropped) > new Date(t.dismissed_at));
 }
 
+// When the unit first appeared on any site (Issue #232): earlier than this listing when it was relisted or
+// another agency had it first. Null when it adds nothing to first_seen.
+const MARKET_TOLERANCE_MS = 2 * 86400e3;
+function marketSince(listing) {
+  if (!listing.market_since || !listing.first_seen) return null;
+  const since = new Date(listing.market_since);
+  return new Date(listing.first_seen) - since > MARKET_TOLERANCE_MS ? since : null;
+}
+
 function badges(listing) {
   const out = [];
   if (listing.is_new) out.push(el("span", { class: "badge badge-new" }, t("matches.new_badge")));
+  if (listing.relisted) out.push(el("span", { class: "badge badge-reserved", title: t("matches.relisted_title") }, t("matches.relisted_badge")));
   if (listing.status === "reserved") out.push(el("span", { class: "badge badge-reserved" }, t("matches.reserved")));
   if (listing.price_change_pct !== null && listing.price_change_pct !== undefined) {
     const down = listing.price_change_pct < 0;
@@ -488,7 +498,8 @@ function matchCard(m, showSearches, onSeenChange = () => {}, others = []) {
       [m.neighborhood, m.m2 ? `${dec(m.m2)} m² ${t(`listing.surface.${m.surface_kind}`)}` : null, m.rooms ? t("matches.rooms", { count: num(m.rooms) }) : null]
         .filter(Boolean).join(" · ")),
     cardFactSummary(m),
-    el("div", { class: "match-meta" }, `${m.site ? m.site.name : ""} · ${t("matches.first_seen", { when: ago(m.first_seen) })}`),
+    el("div", { class: "match-meta" }, [m.site ? m.site.name : "", t("matches.first_seen", { when: ago(m.first_seen) }),
+      marketSince(m) ? t("matches.on_market", { when: ago(marketSince(m)) }) : null].filter(Boolean).join(" · ")),
     others.length ? alsoAt(others) : null,
     m.converted ? el("div", { class: "kind" }, t("matches.converted")) : null,
     showSearches && m.searches && m.searches.length ? el("div", { class: "kind" }, `🔎 ${m.searches.join(", ")}`) : null,
@@ -726,7 +737,8 @@ async function renderListing(id) {
   }));
   const first = pts[0], last = pts[pts.length - 1];
   const totalPct = pts.length > 1 && first.currency === last.currency ? ((last.price - first.price) / first.price) * 100 : null;
-  const days = m.first_seen ? Math.floor((new Date(m.last_seen || Date.now()) - new Date(m.first_seen)) / 86400e3) : null;
+  const start = marketSince(m) || (m.first_seen ? new Date(m.first_seen) : null);   // true days on market (#232)
+  const days = start ? Math.floor((new Date(m.last_seen || Date.now()) - start) / 86400e3) : null;
 
   const seen = el("input", { type: "checkbox", checked: triage.seen, id: "seen" });
   seen.addEventListener("change", async () => {
@@ -761,7 +773,8 @@ async function renderListing(id) {
       stat(t("listing.change"), totalPct === null ? "—" : pct(totalPct),
         t(pts.length === 2 ? "listing.price_change_one" : "listing.price_change_many", { count: num(Math.max(0, pts.length - 1)) })),
       stat(t("listing.on_market"), days === null ? "—" : t(days === 1 ? "listing.days_one" : "listing.days_many", { count: num(days) }),
-        m.first_seen ? t("listing.first_seen", { date: fmtDate(m.first_seen) }) : null)),
+        marketSince(m) ? t("listing.market_since", { date: fmtDate(marketSince(m)) })
+          : m.first_seen ? t("listing.first_seen", { date: fmtDate(m.first_seen) }) : null)),
     listingFactsSection(m),
     card,
     el("form", { class: "card", onsubmit: async (e) => {

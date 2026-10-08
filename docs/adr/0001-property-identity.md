@@ -53,8 +53,14 @@ keys (Prompt #21, #43, #65) and different exact door numbers in the same block (
    per-pair explanations on the review page and constraints from labels, and both are
    simpler in plain code. If the data grows by orders of magnitude, revisit.
 7. Every live listing belongs to a `Property`. Ids stay stable: a cluster keeps the id most
-   of its listings already had. Delisted listings keep theirs (needed for relists, #232
-   PR 3).
+   of its listings already had. Delisted listings keep theirs.
+8. **Relists** (PR 3). Agencies take a unit down and publish it again under a new id, which
+   resets its age. Listings delisted in the last 180 days stay in the model. Two listings of
+   one site are compared only when one ended before the other began (a 2-day tolerance for
+   the crawl interval); while both are live, one site means two units (a cannot-link). A
+   linked relist continues the old Property, and `identity.market` gives every live listing
+   its true market start (the Property's first appearance on any site) and a `relisted`
+   flag. The viewer shows both on the card and on the listing page.
 
 ## Consequences
 
