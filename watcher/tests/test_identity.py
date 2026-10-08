@@ -73,11 +73,28 @@ def test_missing_values_are_no_evidence():
     assert s.weight == pytest.approx(s.explanation["prior_weight"] + s.explanation["features"][0]["weight"], abs=0.01)
 
 
-def test_learning_from_rejections_lowers_similar_pairs():
+def test_u_is_learned_from_the_candidate_population_not_from_rejections():
+    """A pattern that is common among candidate pairs carries less weight; a handful of
+    rejections (flagged because they looked alike) don't sink confirmed duplicates."""
     pattern = {"door": "block", "m2": "le3", "rooms": "eq", "price": "le12", "agency": "diff"}
-    before = fs.score(pattern).probability
-    after = fs.score(pattern, fs.learn([], [pattern] * 8)).probability
-    assert after < before / 2
+    other = {"door": "block", "m2": "gt6", "rooms": "diff", "price": "gt12", "agency": "diff"}
+    assert fs.score(pattern, fs.learn([], [pattern] * 8)).probability == fs.score(pattern).probability
+    common = fs.learn([], [pattern] * 40 + [other] * 40)
+    assert fs.score(pattern, common).probability < fs.score(pattern).probability
+
+
+def test_owner_rejections_do_not_lower_confirmed_duplicates(sites):
+    # The owner's real data (2026-10-08): rejected look-alikes taught the old model that looking
+    # alike is normal, and every confirmed duplicate fell below the review threshold.
+    for i in range(12):
+        a = _listing(sites[0], f"r{i}a", f"Gascon {chr(97 + i) * 3} 1500", price="80000", m2="50")
+        b = _listing(sites[1], f"r{i}b", f"Gascon {chr(97 + i) * 3} 1500", price="80000", m2="50.5")
+        resolve()
+        _decide(a, b, Status.REJECTED)
+    c = _listing(sites[0], "c1", "Monroe al 5100", price="78500", m2="61.5")
+    d = _listing(sites[1], "c2", "Monroe 5100", price="78500", m2="62")
+    resolve()
+    assert _flag(c, d).status == Status.PENDING
 
 
 def test_learning_from_confirmations_raises_similar_pairs():
@@ -270,6 +287,10 @@ def test_identity_eval_is_leave_one_out(sites, capsys):
     assert "confirmed (same unit)    auto    2  review    0  separate    0" in out
     assert "rejected (different)     auto    0  review    0  separate    1" in out
     assert "auto-link precision: 100.0%" in out
+    call_command("identity_eval", "--pairs")
+    out = capsys.readouterr().out
+    assert "SAME -> auto" in out and "DIFF -> separate" in out
+    assert "Estomba 2610" in out and "m2=gt6" in out
 
 
 # --- relists and true time on market (part 3) -------------------------------------

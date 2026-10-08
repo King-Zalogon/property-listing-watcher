@@ -24,10 +24,11 @@ class Command(BaseCommand):
         groups = len(set(result.clusters.values()))
         self.stdout.write(self.style.SUCCESS(
             f"{len(result.pairs)} pair(s) scored; {verb} {len(result.linked)} automatically; "
-            f"{len(result.new_pending)} new for review; {len(result.rejected)} stale flag(s) dropped; "
+            f"{len(result.review)} in the review band ({len(result.new_pending)} new this run); "
+            f"{len(result.rejected)} stale flag(s) dropped; "
             f"{len(result.clusters)} live listing(s) in {groups} propert(ies). "
-            f"Learned from {result.params.labelled_matches} confirmed and "
-            f"{result.params.labelled_non_matches} rejected pair(s)."))
+            f"Learned m from {result.params.labelled_matches} confirmed pair(s) and u from "
+            f"{result.params.labelled_non_matches} candidate pair(s)."))
 
     def _explain(self, result, listing_id):
         pairs = [p for p in result.pairs if listing_id in (p.a, p.b)]

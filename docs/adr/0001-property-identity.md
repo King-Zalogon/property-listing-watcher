@@ -29,12 +29,22 @@ keys (Prompt #21, #43, #65) and different exact door numbers in the same block (
    they share the same type and a non-degenerate block key on different sites, and never
    when they have two different exact doors. The same rules act as **cannot-links** while
    clustering, so a chain A–B–C can't join A and C.
-3. **Learn from the owner.** The priors are domain estimates. Every confirmed pair updates
-   `m` and every rejected pair updates `u` (Dirichlet posterior mean, prior worth K = 20
-   observations). One rejection of an identical-looking pair is enough for the model to
-   ask again next time. That is right: in one building, flats on different floors can be
-   identical, because the door identifies the building, not the unit. The floor (#231)
-   will make that case decidable.
+3. **Learn from data, and from the owner's confirmations.**
+   - `m` (how a true duplicate looks) starts from the priors and is updated with every pair
+     the owner confirmed (a Dirichlet posterior mean, with the prior worth K = 20
+     observations).
+   - `u` (how different units in one block look) comes from the population of candidate
+     pairs, as Splink estimates it from random pairs. Each pair counts as a non-match with
+     weight 1 − P(same), one EM step, so duplicates in the population don't count. Below 50
+     candidate pairs the priors stand.
+   - Rejected pairs are cannot-links, not a `u` sample.
+   - Amended 2026-10-08. The first version learned `u` from the owner's rejections. Those
+     pairs had been flagged *because* they looked alike, so the model learned that looking
+     alike is normal between different units. On the owner's data (4 confirmed, 13
+     rejected, 638 candidate pairs), every confirmed duplicate fell below the review
+     threshold. `identity_eval --pairs` shows each labelled pair's levels and probability.
+   - In one building, identical flats on different floors look the same: the door identifies
+     the building, not the unit. The floor (#231) will make that case decidable.
 4. **Thresholds** (`identity/model.py`):
 
    | Probability | What happens |

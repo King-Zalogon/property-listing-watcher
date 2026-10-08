@@ -27,6 +27,8 @@ REVIEW = 0.35
 
 # How many pseudo-observations the prior is worth against labelled decisions.
 K = 20
+# Below this many candidate pairs the data says too little about u: the priors stand.
+MIN_POPULATION = 50
 
 # feature -> level -> (m, u). Within a feature both columns sum to 1.
 PRIORS = {
@@ -58,22 +60,39 @@ def _blend(prior_probs, counts, total):
     return {lv: (K * p + counts.get(lv, 0)) / (K + total) for lv, p in prior_probs.items()}
 
 
-def learn(matches, non_matches):
-    """Params updated with labelled comparison vectors (lists of {feature: level})."""
-    params = Params(labelled_matches=len(matches), labelled_non_matches=len(non_matches))
+def learn(matches, population):
+    """Params updated from data (lists of {feature: level} vectors).
+
+    ``m`` comes from the owner's confirmed pairs. ``u`` comes from the *population* of
+    candidate pairs (every same-type, same-block pair on different sites), most of which are
+    different units: the estimate Splink makes from random pairs. Each population pair counts
+    as a non-match with weight 1 - P(same) under the m-updated model, one EM step, so the true
+    duplicates among them don't teach the model that looking alike is common.
+
+    The owner's rejected pairs are deliberately not used for ``u``: they were flagged *because*
+    they looked alike, and learning from them pushed confirmed duplicates below the review
+    threshold (seen on the owner's data, 2026-10-08). They stay cannot-links.
+    """
+    base = Params(labelled_matches=len(matches))
     for feature, levels in PRIORS.items():
-        m0 = {lv: mu[0] for lv, mu in levels.items()}
-        u0 = {lv: mu[1] for lv, mu in levels.items()}
-        m_counts, u_counts = {}, {}
+        counts = {}
         for vec in matches:
             if vec.get(feature) is not None:
-                m_counts[vec[feature]] = m_counts.get(vec[feature], 0) + 1
-        for vec in non_matches:
+                counts[vec[feature]] = counts.get(vec[feature], 0) + 1
+        m = _blend({lv: mu[0] for lv, mu in levels.items()}, counts, sum(counts.values()))
+        base.levels[feature] = {lv: (m[lv], levels[lv][1]) for lv in levels}
+
+    if len(population) < MIN_POPULATION:
+        population = []
+    weights = [1 - score(vec, base).probability for vec in population]
+    params = Params(labelled_matches=len(matches), labelled_non_matches=len(population))
+    for feature, levels in base.levels.items():
+        counts = {}
+        for vec, w in zip(population, weights, strict=True):
             if vec.get(feature) is not None:
-                u_counts[vec[feature]] = u_counts.get(vec[feature], 0) + 1
-        m = _blend(m0, m_counts, sum(m_counts.values()))
-        u = _blend(u0, u_counts, sum(u_counts.values()))
-        params.levels[feature] = {lv: (m[lv], u[lv]) for lv in levels}
+                counts[vec[feature]] = counts.get(vec[feature], 0) + w
+        u = _blend({lv: mu[1] for lv, mu in levels.items()}, counts, sum(counts.values()))
+        params.levels[feature] = {lv: (levels[lv][0], u[lv]) for lv in levels}
     return params
 
 
