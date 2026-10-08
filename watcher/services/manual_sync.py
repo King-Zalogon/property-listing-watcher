@@ -1,8 +1,9 @@
 """Manual "Check for new agencies" trigger for the Sites page (Prompt #24 Part B).
 
-Same shape as manual_run.py: a synchronous subprocess call to a management
-command (`sync_roster`), guarded by an in-process lock and a hard timeout. No
-task queue — this is a single-user local tool. The subprocess persists
+Unlike the durable background crawl in `manual_run.py`, these roster actions
+remain synchronous subprocess calls to management commands (`sync_roster`,
+`approve_candidate`), guarded by an in-process lock and hard timeout. This is a
+single-user local tool. Each subprocess persists
 RosterCandidate rows itself; the view reads them back for display, so the
 parsed summary here is only for the flash banner.
 

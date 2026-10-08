@@ -498,7 +498,7 @@ def repair_view(request):
 @login_required
 def run_site_view(request):
     """"Run now" (one site) / "Run all" (all enabled sites) from the Sites
-    page -- a synchronous subprocess call to run_watch (Prompt #11 Part C).
+    page -- enqueue a durable background crawl request.
     Manual, on-demand only; scheduled_run.bat + Task Scheduler remain the
     automatic path."""
     if request.method != "POST":

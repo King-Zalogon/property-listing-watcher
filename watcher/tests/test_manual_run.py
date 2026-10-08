@@ -1,167 +1,171 @@
-"""Prompt #11 Part C: the Sites page "Run now" / "Run all" manual trigger.
-
-Unit tests exercise services.manual_run.run_now directly (subprocess.run
-mocked -- never trigger a real crawl in the test suite). Integration tests
-exercise the view/URL wiring (run_now itself mocked there, since the
-subprocess-level behavior is already covered by the unit tests).
-"""
-import subprocess
+"""Durable async worker and Sites-page entry point for manual crawls."""
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
 
-from watcher.models import Platform, Site, SiteRun, WatchRun
+from watcher.models import ManualRunRequest, Platform, Site, SiteRun, WatchRun
 from watcher.services import manual_run
-from watcher.services.manual_run import RunResult, is_running, run_now
+from watcher.services.manual_run import RunResult, is_running, run_now, run_request
 from watcher.services.run_log import finish_run, start_run
-
-
-class _FakeCompleted:
-    def __init__(self, stdout="", stderr="", returncode=0):
-        self.stdout = stdout
-        self.returncode = returncode
-        self.stderr = stderr
-
-
-def _child_records_run(outcome=SiteRun.Outcome.OK, status_error=""):
-    """subprocess.run stand-in that does what the real run_watch child does:
-    record a manual WatchRun with one SiteRun, then exit 0."""
-    def fake_run(cmd, **kwargs):
-        site, _ = Site.objects.get_or_create(name="Hakim", base_url="https://h",
-                                             platform=Platform.TOKKO)
-        run = start_run(trigger=WatchRun.Trigger.MANUAL)
-        SiteRun.objects.create(run=run, site=site, site_name="Hakim", outcome=outcome,
-                               pages_fetched=2, seen=70)
-        finish_run(run, error=status_error)
-        return _FakeCompleted(stdout="(output format is irrelevant now)")
-    return fake_run
-
-
-# --- unit: services.manual_run -----------------------------------------------
 
 pytestmark = pytest.mark.django_db
 
 
-def test_run_now_success_summarizes_recorded_run():
-    with patch("watcher.services.manual_run.subprocess.run", side_effect=_child_records_run()) as m:
+class _FakeProcess:
+    pid = 42123
+
+
+def _spawned():
+    return patch("watcher.services.manual_run.subprocess.Popen", return_value=_FakeProcess())
+
+
+def test_run_now_returns_promptly_after_starting_detached_worker():
+    with _spawned() as popen:
         result = run_now(site_name="Hakim")
+
+    request = ManualRunRequest.objects.get()
     assert result.ok is True
-    assert "Hakim: 70 listings checked, 0 new, 0 price changes" in result.message
-    args = m.call_args[0][0]
-    assert "run_watch" in args
-    assert "--site" in args and "Hakim" in args
-    assert args[args.index("--trigger") + 1] == "manual"
+    assert "queued" in result.message.lower()
+    assert request.status == ManualRunRequest.Status.PENDING
+    assert request.site_filter == "Hakim"
+    args, kwargs = popen.call_args
+    assert args[0][-2:] == ["run_manual_request", str(request.pk)]
+    assert kwargs["stdin"] == manual_run.subprocess.DEVNULL
+    assert kwargs["stdout"] is not None
+    assert "timeout" not in kwargs
 
 
-def test_run_now_all_sites_omits_site_flag():
-    with patch("watcher.services.manual_run.subprocess.run", side_effect=_child_records_run()) as m:
-        run_now(site_name=None)
-    args = m.call_args[0][0]
-    assert "--site" not in args
-
-
-def test_run_now_reports_anomaly_from_run_record():
-    with patch("watcher.services.manual_run.subprocess.run",
-               side_effect=_child_records_run(outcome=SiteRun.Outcome.ANOMALY)):
+def test_run_all_queues_without_a_site_filter():
+    with _spawned():
         result = run_now()
-    assert "Hakim: parse anomaly, paused" in result.message
+    assert result.ok
+    assert ManualRunRequest.objects.get().site_filter == ""
 
 
-def test_run_now_failed_run_is_not_ok():
-    with patch("watcher.services.manual_run.subprocess.run",
-               side_effect=_child_records_run(status_error="RuntimeError: boom")):
+def test_only_one_active_manual_request_can_be_queued():
+    with _spawned() as popen:
+        first = run_now()
+        second = run_now()
+
+    assert first.ok
+    assert not second.ok
+    assert "already queued or running" in second.message
+    assert popen.call_count == 1
+    assert ManualRunRequest.objects.filter(active_key="active").count() == 1
+
+
+def test_worker_launch_failure_is_persisted_for_the_ui():
+    with patch("watcher.services.manual_run.subprocess.Popen", side_effect=OSError("no process")):
         result = run_now()
-    assert result.ok is False
-    assert "boom" in result.message
+
+    request = ManualRunRequest.objects.get()
+    assert not result.ok
+    assert request.status == ManualRunRequest.Status.ERROR
+    assert request.active_key is None
+    assert "no process" in request.error
 
 
-def test_run_now_nonzero_exit_is_failure():
-    with patch("watcher.services.manual_run.subprocess.run",
-               return_value=_FakeCompleted(stdout="", stderr="boom", returncode=1)):
-        result = run_now()
-    assert result.ok is False
-    assert "exit 1" in result.message
-    assert "boom" in result.message
+def test_running_request_claim_is_atomic_and_records_run(monkeypatch):
+    request = ManualRunRequest.objects.create(site_filter="Hakim")
+
+    def fake_call_command(name, **kwargs):
+        assert name == "run_watch"
+        assert kwargs["site"] == "Hakim"
+        assert kwargs["trigger"] == WatchRun.Trigger.MANUAL
+        run = start_run(trigger=WatchRun.Trigger.MANUAL, site_filter="Hakim")
+        Site.objects.create(name="Hakim", base_url="https://h", platform=Platform.TOKKO)
+        SiteRun.objects.create(run=run, site_name="Hakim", outcome=SiteRun.Outcome.OK, seen=70)
+        finish_run(run)
+        ManualRunRequest.objects.filter(pk=request.pk).update(watch_run=run)
+
+    with patch("django.core.management.call_command", side_effect=fake_call_command):
+        assert run_request(request.pk) is True
+        assert run_request(request.pk) is False  # a duplicate worker cannot claim it twice
+
+    request.refresh_from_db()
+    assert request.status == ManualRunRequest.Status.DONE
+    assert request.active_key is None
+    assert request.worker_pid is not None
+    assert request.watch_run.status == WatchRun.Status.OK
 
 
-def test_run_now_timeout_is_reported_and_closes_the_run_record():
-    def slow_child(cmd, **kwargs):
-        start_run(trigger=WatchRun.Trigger.MANUAL)  # child starts, then is killed
-        raise subprocess.TimeoutExpired(cmd="run_watch", timeout=90)
+def test_worker_exception_closes_request_and_cannot_leave_it_active():
+    request = ManualRunRequest.objects.create()
+    with patch("django.core.management.call_command", side_effect=RuntimeError("worker boom")):
+        assert run_request(request.pk) is False
 
-    with patch("watcher.services.manual_run.subprocess.run", side_effect=slow_child):
-        result = run_now()
-    assert result.ok is False
-    assert "timed out" in result.message
-    assert "90" in result.message
-    run = WatchRun.objects.get()
+    request.refresh_from_db()
+    assert request.status == ManualRunRequest.Status.ERROR
+    assert request.active_key is None
+    assert "worker boom" in request.error
+
+
+def test_recovery_marks_dead_worker_and_its_watch_run_failed():
+    request = ManualRunRequest.objects.create(
+        status=ManualRunRequest.Status.RUNNING,
+        started_at=timezone.now() - timedelta(minutes=1),
+        worker_pid=999999999,
+    )
+    run = start_run(trigger=WatchRun.Trigger.MANUAL)
+    request.watch_run = run
+    request.save(update_fields=["watch_run"])
+
+    with patch("watcher.services.manual_run.crawl_lock._pid_alive", return_value=False):
+        manual_run.recover_requests()
+
+    request.refresh_from_db()
+    run.refresh_from_db()
+    assert request.status == ManualRunRequest.Status.ERROR
+    assert request.active_key is None
+    assert "stopped" in request.error.lower()
     assert run.status == WatchRun.Status.FAILED
-    assert "Timed out" in run.error
+    assert run.finished_at is not None
 
 
-def test_run_now_already_running_skips_subprocess():
-    assert manual_run._lock.acquire(blocking=False)
-    try:
-        assert is_running() is True
-        with patch("watcher.services.manual_run.subprocess.run") as m:
-            result = run_now()
-        m.assert_not_called()
-        assert result.ok is False
-        assert "already in progress" in result.message
-    finally:
-        manual_run._lock.release()
-
-
-def test_run_now_releases_lock_after_completion():
-    with patch("watcher.services.manual_run.subprocess.run", side_effect=_child_records_run()):
-        run_now()
+def test_is_running_includes_durable_request():
+    request = ManualRunRequest.objects.create()
+    assert is_running() is True
+    request.status = ManualRunRequest.Status.DONE
+    request.active_key = None
+    request.save(update_fields=["status", "active_key"])
     assert is_running() is False
 
-
-def test_run_now_without_a_run_record_falls_back_to_output_tail():
-    # e.g. a child from an older checkout that doesn't record runs yet.
-    with patch("watcher.services.manual_run.subprocess.run",
-               return_value=_FakeCompleted(stdout="some unexpected output format")):
-        result = run_now()
-    assert result.ok is True
-    assert "some unexpected output format" in result.message
-
-
-# --- integration: view/URL wiring (run_now mocked) --------------------------
 
 @pytest.fixture
 def site(db):
     return Site.objects.create(name="Hakim", base_url="https://h", platform=Platform.TOKKO)
 
 
-def test_run_now_view_single_site_success(admin_client, site):
-    with patch("watcher.views.run_now", return_value=RunResult(ok=True, message="70 listings checked, 0 new")) as m:
-        resp = admin_client.post("/sites/run/", {"site_id": site.pk}, follow=True)
-    assert resp.status_code == 200
-    m.assert_called_once_with(site_name="Hakim")
-    assert b"70 listings checked" in resp.content
+def test_run_now_view_single_site_reports_queued(admin_client, site):
+    with patch("watcher.views.run_now", return_value=RunResult(ok=True, message="Run queued")) as mocked:
+        response = admin_client.post("/sites/run/", {"site_id": site.pk}, follow=True)
+    assert response.status_code == 200
+    mocked.assert_called_once_with(site_name="Hakim")
+    assert b"Run queued" in response.content
 
 
-def test_run_all_view_no_site_id(admin_client, db):
-    with patch("watcher.views.run_now", return_value=RunResult(ok=True, message="ok")) as m:
-        resp = admin_client.post("/sites/run/", {}, follow=True)
-    assert resp.status_code == 200
-    m.assert_called_once_with(site_name=None)
+def test_run_all_view_without_site_id(admin_client, db):
+    with patch("watcher.views.run_now", return_value=RunResult(ok=True, message="Run queued")) as mocked:
+        response = admin_client.post("/sites/run/", {}, follow=True)
+    assert response.status_code == 200
+    mocked.assert_called_once_with(site_name=None)
 
 
 def test_run_now_view_failure_shows_error_message(admin_client, site):
-    with patch("watcher.views.run_now", return_value=RunResult(ok=False, message="A run is already in progress. Try again in a moment.")):
-        resp = admin_client.post("/sites/run/", {"site_id": site.pk}, follow=True)
-    assert b"already in progress" in resp.content
+    with patch("watcher.views.run_now", return_value=RunResult(ok=False, message="A run is already queued")):
+        response = admin_client.post("/sites/run/", {"site_id": site.pk}, follow=True)
+    assert b"already queued" in response.content
 
 
 def test_run_now_requires_login(client, site):
-    resp = client.post("/sites/run/", {"site_id": site.pk})
-    assert resp.status_code == 302
-    assert resp.url.startswith("/admin/login/")
+    response = client.post("/sites/run/", {"site_id": site.pk})
+    assert response.status_code == 302
+    assert response.url.startswith("/admin/login/")
 
 
-def test_sites_page_shows_run_in_progress_banner(admin_client, db):
-    with patch("watcher.views.is_running", return_value=True):
-        resp = admin_client.get("/sites/")
-    assert b"A run is already in progress" in resp.content
+def test_sites_page_shows_run_in_progress_banner(admin_client):
+    ManualRunRequest.objects.create()
+    response = admin_client.get("/sites/")
+    assert b"A run is already in progress" in response.content
