@@ -5,6 +5,12 @@ interval, so the viewer can say "estimated USD 71k–84k; asking 69k → below t
 **asking prices**, not closing prices: Buenos Aires deals close below asking, and the model has no
 way to know by how much.
 
+**Where it shows.** The web viewer's listing page has an "Estimated price" card with the range and
+where the asking price falls; match cards say "below estimate" / "above estimate" only when the
+price is outside the range. A price below the range is called *unusually cheap* and the owner is
+asked to check it (a typo or a scam looks the same); nothing is decided automatically. Estimates
+reach the cloud only when the latest run passed the gate (`cloud.sync.shown_valuations`).
+
 **Code.** `watcher/valuation/` (`features.py`, `model.py`, `service.py`), run by
 `python manage.py value_listings [--folds N] [--dry-run]`. Offline only: it never runs during a
 scheduled crawl, and no LLM is involved.

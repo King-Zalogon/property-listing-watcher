@@ -17,6 +17,7 @@ from ..models import (
     Currency,
     Listing,
     ListingStatus,
+    ListingValuation,
     ManualRunRequest,
     Observation,
     Operation,
@@ -27,6 +28,7 @@ from ..models import (
     SiteHealth,
     SiteRun,
     SurfaceKind,
+    ValuationRun,
     WatchRun,
 )
 from ..normalize import address_block_key, compute_cost_per_m2
@@ -191,6 +193,15 @@ def build_demo_data():
         triage_updated_at=now - timedelta(days=1))
 
     _demo_runs(sites, now)
+
+    # A valuation run that passed its gate (Issue #233): one asking price inside the estimated
+    # range, one above it and one below (the "unusually cheap, check it" state).
+    run = ValuationRun.objects.create(rows=812, passed=True, metrics={
+        "n": 648, "mape": 0.142, "median_ape": 0.11, "coverage": 0.79, "median_width": 0.41, "folds": []})
+    for pub_id, (estimate, low, high) in {"7001": (70000, 62000, 79000), "7002": (66000, 58000, 74000),
+                                          "e-91": (76000, 67000, 86000)}.items():
+        ListingValuation.objects.create(listing=listings[pub_id], run=run, estimate_usd=estimate,
+                                        low_usd=low, high_usd=high)
 
     Listing.objects.filter(pk=listings["e-80"].pk).update(last_seen=now - timedelta(days=5))
     # The identity model scores every cross-site pair (Issue #232): Monroe al 5100 on Hakim and

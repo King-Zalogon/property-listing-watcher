@@ -219,6 +219,20 @@ def test_a_relisted_flat_says_so_and_counts_days_from_its_first_listing(page, cl
     expect(page.locator(".stat-row")).to_contain_text("with earlier listings")
 
 
+def test_the_estimate_and_where_the_asking_price_falls(page, cloud):
+    """Issue #233: Elite's Olazábal flat asks less than the estimated range: the card says so and
+    the listing page warns it may be an error; Hakim's Triunvirato is inside its range."""
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Olazábal al 4900")
+    expect(card.locator(".deal.below")).to_have_text("below estimate")
+    expect(page.locator("article.match", has_text="Av. Triunvirato 4521").locator(".deal")).to_have_count(0)
+    card.locator(".match-title a").click()
+    stat = page.locator(".stat", has_text="Estimated price")
+    expect(stat).to_contain_text("USD 67k–86k")
+    expect(stat).to_contain_text("Unusually cheap")
+    expect(stat).to_contain_text("not closing prices")
+
+
 def test_an_inferred_barrio_is_marked(page, cloud):
     """Issue #224: Mandia published no barrio for m-312; the one inferred from the block says so."""
     _sign_in(page)
