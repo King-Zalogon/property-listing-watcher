@@ -27,7 +27,8 @@ keys (Prompt #21, #43, #65) and different exact door numbers in the same block (
      A missing value is no evidence.
 2. **Blocking and hard rules stay** (`identity/compare.py`). Pairs are only compared when
    they share the same type and a non-degenerate block key on different sites, and never
-   when they have two different exact doors. The same rules act as **cannot-links** while
+   when they have two different exact doors or both name a floor/unit that differs
+   ("7433 5ºD" vs "7433 8ºD"; added 2026-10-08). The same rules act as **cannot-links** while
    clustering, so a chain A–B–C can't join A and C.
 3. **Learn from data, and from the owner's confirmations.**
    - `m` (how a true duplicate looks) starts from the priors and is updated with every pair
@@ -43,6 +44,15 @@ keys (Prompt #21, #43, #65) and different exact door numbers in the same block (
      alike is normal between different units. On the owner's data (4 confirmed, 13
      rejected, 638 candidate pairs), every confirmed duplicate fell below the review
      threshold. `identity_eval --pairs` shows each labelled pair's levels and probability.
+   - Lessons from the same data (2026-10-08), now built into the priors:
+     - rooms that differ by exactly one are what "ambientes" on one site and "dormitorios"
+       on the other look like, so they are weak evidence (`diff1`), unlike a bigger gap
+       (`diff2`);
+     - the same flat is often listed at prices more than 12% apart by different agencies,
+       so price is weak evidence;
+     - sites often report different surface bases (covered vs total) for the same flat;
+     - floor and unit, read from the address ("PB B", "5ºD", "2° C") or the page's floor
+       attribute, are decisive when both listings name them.
    - In one building, identical flats on different floors look the same: the door identifies
      the building, not the unit. The floor (#231) will make that case decidable.
 4. **Thresholds** (`identity/model.py`):

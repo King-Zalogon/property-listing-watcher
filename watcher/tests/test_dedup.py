@@ -81,7 +81,7 @@ def test_mismatched_surface_basis_is_reviewed_never_auto_linked(two_sites):
     flag = DuplicateFlag.objects.get()
     assert flag.status == DuplicateFlag.Status.PENDING
     m2 = flag.explanation["features"][1]
-    assert m2["feature"] == "m2" and m2["level"] == "basis_ok" and m2["weight"] < 0
+    assert m2["feature"] == "m2" and m2["level"] == "basis_ok"
 
 
 def test_contradicting_surfaces_are_not_flagged(two_sites):

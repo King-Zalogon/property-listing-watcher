@@ -37,15 +37,22 @@ def evaluate():
         matches = [vec for other, (vec, s) in labelled.items() if s and other != pair]
         pop = [vec for other, vec in population.items() if other != pair and other not in confirmed]
         p = fs.score(vector, fs.learn(matches, pop)).probability
-        outcome = ("auto" if p >= fs.AUTO_LINK and fs.auto_eligible(vector)
+        compared = candidate(records[pair[0]], records[pair[1]])
+        # A pair the blocking or the hard rules never compare is kept separate by the real
+        # resolution, whatever its score (unless the owner confirmed it: a must-link).
+        outcome = ("separate" if not compared
+                   else "auto" if p >= fs.AUTO_LINK and fs.auto_eligible(vector)
                    else "review" if p >= fs.REVIEW else "separate")
         rows[same][outcome] += 1
         a, b = (listings[i] for i in pair)
         details.append({"pair": pair, "same": same, "p": p, "outcome": outcome, "vector": vector,
-                        "candidate": candidate(records[pair[0]], records[pair[1]]),
+                        "candidate": compared,
                         "a": f"{a.site.name}: {a.property_type} · {a.address_block}",
                         "b": f"{b.site.name}: {b.property_type} · {b.address_block}"})
     return rows, details
+
+
+NOT_COMPARED = " [never compared: different type/block, doors or one site at once]"
 
 
 class Command(BaseCommand):
@@ -77,5 +84,5 @@ class Command(BaseCommand):
                 levels = " ".join(f"{k}={v or '-'}" for k, v in d["vector"].items())
                 self.stdout.write(
                     f"\n{d['pair'][0]}~{d['pair'][1]} {'SAME' if d['same'] else 'DIFF'} -> {d['outcome']} "
-                    f"({d['p']:.1%}){'' if d['candidate'] else ' [not a candidate: different type/block or doors]'}\n"
+                    f"({d['p']:.1%}){'' if d['candidate'] else NOT_COMPARED}\n"
                     f"  {d['a']}\n  {d['b']}\n  {levels}")
