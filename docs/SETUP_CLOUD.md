@@ -29,7 +29,20 @@ GitHub repo → **Settings → Secrets and variables → Actions → New reposit
 | `SUPABASE_DB_URL` | Supabase Dashboard → **Connect** → **Session Pooler** → copy the connection URI and replace its password placeholder with the database password from step 1.1. URL-encode reserved characters in the password. Use the Session Pooler URI (IPv4, port 5432), not the direct database URI. |
 
 Then **Actions → Supabase migrations → Run workflow**. Future schema changes
-are applied automatically when they reach `main`. The final
+are applied automatically when they reach `main`.
+
+> **GitHub Actions is retired (owner decision, 2026-10-08)**: the workflow above is disabled,
+> so new migrations are applied by hand. When a promotion brings new files in
+> `supabase/migrations/`, copy them to the clipboard in order (PowerShell, repo root):
+>
+> ```powershell
+> Get-Content (Get-ChildItem supabase\migrations\<first-new>*.sql, ...) -Raw | Set-Clipboard
+> ```
+>
+> and paste into Supabase → **SQL Editor** → **Run**. The laptop's push sends every new column
+> right away, so apply them before (or right after) running the new code. Applied by hand,
+> they aren't recorded in Supabase's migration history; don't run `supabase db push` on top
+> without `supabase migration repair` first. The final
 `20261003000000_zalonline_integration.sql` migration restores the portal's
 authenticated grants after the older standalone setup migration and gates the
 viewer on the `property-listing-watcher` app grant. Run the full migration set

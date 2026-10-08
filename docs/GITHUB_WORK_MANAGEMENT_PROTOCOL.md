@@ -159,7 +159,8 @@ approval after planning; proceed unless you hit a blocker or an approval require
 - Inspect the final diff. Confirm no unrelated files, generated artifacts, local
   databases, venvs, tool binaries, credentials or secrets are included.
 - Run the full `scripts/check.sh` (not `--fast`). If its screenshot step can't run in
-  the environment, say why and rely on CI's `ui-screenshots` job before merging.
+  the environment, say why and don't merge until it ran somewhere (GitHub Actions is
+  retired, owner decision 2026-10-08).
 - For UI changes (templates, CSS, `web/`), also run the `ui-review` skill on the
   affected targets.
 - If the change adds a migration or rewrites stored data, say so explicitly in the PR
@@ -184,11 +185,10 @@ Issue to Review if a reachable Project status exists.
 Merge (**merge commit**, not squash or rebase) only when:
 
 - every acceptance criterion is met;
-- all CI checks on the current head commit have passed;
+- a full local `scripts/check.sh` passed on the PR head merged with its base, and its
+  result is in the PR's "Local verification" section (GitHub Actions is retired, owner
+  decision 2026-10-08);
 - there is no merge conflict and no unresolved review thread.
-
-While waiting for CI, end the turn and wait for the PR notification or a scheduled
-check-in. Don't poll in a loop.
 
 If the PR is already merged when you check (the user sometimes merges), don't redo
 anything: record who merged it and when, then continue with verification.
@@ -213,7 +213,7 @@ A **promotion PR** (`integration` → `main`) must:
 - bump `VERSION`: patch for fixes only, minor if any feature is promoted, major for a
   breaking schema or data change (see `CLAUDE.md`, "Version");
 - list every promoted Issue as `Fixes #n` (one per line), so the merge closes them;
-- pass the full CI like any other PR.
+- pass the full local `scripts/check.sh` like any other PR.
 
 After the merge, check that each listed Issue closed. Close any that were missed,
 with a comment naming the promotion PR.
@@ -233,7 +233,7 @@ mark every GitHub fact as verified or unverified.
 **Selection:** why this Issue; which selection rule decided; higher-ranked candidates skipped and why
 **Plan:** link to the plan comment + one line on what the second review changed
 **Environment:** Windows machine / cloud container · repository path
-**GitHub (verified):** branch · head SHA · PR # + URL · CI result per check · merged by + time · merge SHA · Issue state · Project status (or "not verifiable")
+**GitHub (verified):** branch · head SHA · PR # + URL · local `scripts/check.sh` result · merged by + time · merge SHA · Issue state · Project status (or "not verifiable")
 **Changes:** each file + a one-line purpose
 **Test changes:** existing tests or fixtures modified, and why (or none)
 **Risk flags:** migration Y/N · stored-data rewrite Y/N · schema Y/N · UI Y/N · dependencies Y/N · config Y/N · crawling behavior Y/N
