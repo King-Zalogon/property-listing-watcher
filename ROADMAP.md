@@ -45,6 +45,16 @@ This file tracks the "operate it from the app, and make it look right" track.
 - **Onboarding rungs 3–4 live validation** — wrapper induction and the local-LLM
   config author need a genuinely bespoke target site (tracked in Issue #1).
 
+## Direction (2026-10-06)
+
+The owner judged the app below a professional bar. Work now follows two epics on GitHub:
+#218 (engineering foundation: local verification, data contracts, observability, web
+engineering) and #242 (decision-intelligence layer: geocoding, a property identity graph
+across agencies, a valuation model with honest intervals, a private market index,
+negotiation signals, location and cost/financing, personal ranking, instant push alerts).
+Multi-user / SSO / cloud expansion is frozen until the data foundation and coverage are
+done. The web viewer is the one product UI; the Django panel is operations-only.
+
 ## Out of scope (by project design)
 
 JS-rendered / anti-bot sites (Playwright), multi-user/auth beyond the local

@@ -65,8 +65,7 @@ function build(points, until, { width, height, left, xTicks }) {
   const cross = svg("line", { class: "crosshair", x1: 0, x2: 0, y1: top, y2: top + ph });
   root.append(cross);
   const circles = markers.map(({ px, py, p }) => {
-    const c = svg("circle", { class: "marker", cx: px, cy: py, r: 4, tabindex: 0,
-      "aria-label": `${fmtDate(p.at)}: ${money(p.currency, p.price)}` });
+    const c = svg("circle", { class: "marker", cx: px, cy: py, r: 4 });
     root.append(c);
     return c;
   });
@@ -113,8 +112,4 @@ export function priceChart(container, points, until) {
     show(best);
   });
   chart.root.addEventListener("pointerleave", hide);
-  chart.circles.forEach((c, i) => {
-    c.addEventListener("focus", () => show(i));
-    c.addEventListener("blur", hide);
-  });
 }

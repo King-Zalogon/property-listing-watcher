@@ -28,9 +28,11 @@ architecture: [docs/CLOUD.md](docs/CLOUD.md).
 - **Polite rate limit**: ~1 request / 5s per site, honest contactable
   User-Agent. Configure in `config/settings.py → WATCHER`.
 - **Minimal data only**: source, publication id, URL, type, neighborhood,
-  address block, price+currency, m², rooms, timestamps. No descriptions, photos,
-  or owner/agent contact data. Nothing is republished: the optional web viewer
-  is a private, sign-in-only copy for the owner.
+  address block, price+currency, m², rooms, timestamps, and normalized property
+  attributes. Description text is parsed in memory and never stored; the main
+  photo URL may be stored, but the image is never downloaded. No owner/agent
+  contact data is collected. Nothing is republished: the optional web viewer is
+  a private, sign-in-only copy for the owner.
 - **Human-in-the-loop**: duplicates and parse anomalies are flagged for review,
   never auto-resolved.
 - **Mandia consent**: confirm the owner is fine with periodic gentle access
@@ -192,6 +194,11 @@ links, confirm parsed fields and inclusion/exclusion look right; the stored
 - **Surface kind** (`Observation.surface_kind`): the card exposes one surface
   (total built / covered / land); the kind is stored and shown ("47 m² total")
   so the basis is explicit and comparable.
+- **Structured listing facts** (`Observation`): expensas, age, garage, balcony,
+  terrace, floor, disposition, orientation, mortgage eligibility, amenities,
+  bathrooms, and a URL for the main photo when the existing catalog payload
+  provides them. Each parsed field records its source. `run_watch` prints field
+  coverage per site; missing or ambiguous values stay unknown.
 - **Cross-site dedup** (`watcher/services/dedup.py`): candidates match on
   address block + comparable m² (same surface kind) + type + rooms — never
   price; each creates a *pending* `DuplicateFlag` for human review in admin.

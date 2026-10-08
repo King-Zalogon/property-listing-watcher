@@ -20,6 +20,8 @@ httpcore==1.0.9
     # via httpx
 httpx==0.28.1
     # via -r requirements.txt
+hypothesis==6.168.5
+    # via -r requirements-dev.txt
 idna==3.20
     # via
     #   anyio
@@ -50,6 +52,8 @@ ruff==0.16.9
     # via -r requirements-dev.txt
 selectolax==1.0.0
     # via -r requirements.txt
+sortedcontainers==2.4.0
+    # via hypothesis
 sqlparse==0.6.0
     # via django
 typing-extensions==4.16.0

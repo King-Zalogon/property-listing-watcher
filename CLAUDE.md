@@ -55,6 +55,8 @@ Read-only means:
 - `watcher/fetch/`: robots-aware, rate-limited httpx client (`Fetcher`, `SiteClient`).
 - `watcher/platforms/`: one adapter per platform (`tokko`, `pixel`, `xintel`,
   `generic` config-driven), all yielding `ParsedListing`.
+- `watcher/identity/`: which listings publish the same unit (Fellegi-Sunter scoring,
+  clustering into `Property`, learning from the owner's duplicate decisions; ADR 0001).
 - `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
   crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
   (price change, delisting), `matching`, `dedup`, `alerts`, `health_alerts`,
@@ -77,9 +79,16 @@ Read-only means:
 - **Politeness guardrails**: robots.txt every run, ≥5s between requests *across
   all sites* (one shared `Fetcher` per run), honest User-Agent. Don't add
   concurrency to crawling (enforced across processes by `services/crawl_lock.py`).
-- **Minimal data**: no descriptions, photos or agent contact data are stored.
-- **Human-in-the-loop**: duplicates and parse anomalies are flagged for review, never
-  auto-resolved. Onboarding is the exception by design (Issue #108): a new site is enabled
+- **Minimal data**: no descriptions, photos or agent contact data are stored. Two owner-approved
+  refinements (2026-10-06, epic #242): the **URL** of a listing's main photo may be stored (the
+  viewer loads it from the source; the image is never downloaded or stored), and structured
+  attributes may be **extracted** from a description at scrape time (expensas, age, garage...)
+  as long as the description text itself is never stored.
+- **Human-in-the-loop**: parse anomalies are flagged for review, never auto-resolved.
+  Duplicates (Issue #232, `docs/adr/0001-property-identity.md`): a probabilistic model links
+  only near-certain pairs (>= 0.98, same-basis m² within 3%, no rooms conflict) and queues the
+  rest for review; every automatic link is shown and reversible, and the owner's confirm/reject
+  decisions are constraints the model never overrides. Onboarding is the exception by design (Issue #108): a new site is enabled
   without a human when it passes the objective quality gates (`services/site_quality`:
   complete enumeration, plausible prices, links on its own host, a location on most
   listings), then stays on probation (`SiteHealth.probation_runs_left`): its first runs are
@@ -97,6 +106,16 @@ Read-only means:
   `supabase/migrations/<timestamp>_*.sql` file (never edit an applied one) plus tests in
   `test_cloud.py` against the emulator.
 
+## Current direction (owner decisions, 2026-10-06)
+
+- Quality first: epics #218 (engineering foundation) and #242 (decision-intelligence layer:
+  geocoding, property identity, valuation, market index, negotiation, location, cost, ranking,
+  push alerts). Pick work from them before anything else.
+- **Frozen** (label `frozen`): new multi-user / SSO / cloud expansion (#122, #153, #155, #166,
+  #167) until the data foundation and coverage phases are done. Fixing what already shipped is fine.
+- The **web viewer is the one product UI**; the Django panel becomes operations-only (sites,
+  runs, review queues, admin). Don't add product features to the Django panel.
+
 ## Working autonomously (the user reviews after the fact)
 
 The user wants progress without waiting on them; they review merged work and
@@ -108,15 +127,20 @@ on the Issue, validation, merging and the final-report template. `AGENTS.md` onl
 
 Rules that hold in every case:
 
-- One Issue-numbered branch per task, from the latest `origin/main`:
+- One Issue-numbered branch per task, from the latest `origin/integration` (PRs target
+  `integration`; only the promotion PR targets `main`, see the protocol §12):
   `<work-type>/<issue-number>-<short-kebab>` (`fix`, `feat`, `docs`, `refactor`,
   `test`, `chore`). This replaces the old `claude/...` naming. Never work on `main`.
 - Build the change with tests; for UI, run the `ui-review` skill (both targets
   when `web/` is touched).
 - The full `scripts/check.sh` must pass locally (the emulator and Chromium are set
   up by the session hook: `PW_CHROMIUM_EXECUTABLE`, `.tools/postgrest`).
-- Open a PR (clear summary + test plan), subscribe, wait for CI. When CI is green
-  and nothing is waiting on a review thread, **merge it yourself** (merge commit).
+- Open a PR (clear summary + test plan, with the `scripts/check.sh` result pasted in the
+  template's "Local verification" section), subscribe, wait for CI. When CI is green and nothing
+  is waiting on a review thread, **merge it yourself** (merge commit). Owner decision
+  (2026-10-06): there is no branch protection, so **never merge without a full local
+  `scripts/check.sh` run on the PR head merged with its base**, even when CI is unavailable;
+  #194 shipped a viewer that didn't parse because this was skipped.
 - Keep PRs focused (one feature/fix each). Never touch the real Supabase project,
   the user's `.env` or the real `db.sqlite3` from a dev session, and never write
   to a live site; use the emulator and fixtures. Reading live sites is allowed

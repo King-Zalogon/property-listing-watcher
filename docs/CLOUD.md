@@ -150,6 +150,29 @@ sign in as `demo@example.com` / `demo-pass`); screenshot + audit it with
 `watcher/devtools/cloudstack.py` runs a throwaway Postgres with Supabase's
 roles and `auth.*` helpers stubbed, applies the migrations, starts PostgREST
 and fronts it with a gateway speaking Supabase's `/rest/v1` + `/auth/v1` API.
-Tests in `watcher/tests/test_cloud.py` run sync and RLS against it; CI requires
-it (`PW_REQUIRE_CLOUDSTACK=1`). Needs a Postgres server and
-`scripts/get-postgrest.sh` (Linux).
+The Python tests in `watcher/tests/test_cloud.py` keep the HTTP/PostgREST and
+laptop-sync coverage. Database policy, quota, role, paging, and RPC contracts
+also have isolated pgTAP tests in `supabase/tests/`; each test file opens and
+rolls back its own transaction. Test users and JWT claims use transaction-scoped
+`pg_temp` helpers plus `SET LOCAL ROLE`, leaving no helper extension or fixture
+state installed in the app schema.
+
+To run the database suite locally, install Node.js and Docker, then run:
+
+```bash
+npx --yes supabase@2.120.0 start \
+  --exclude realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+npx --yes supabase@2.120.0 test db --local
+npx --yes supabase@2.120.0 db lint --local --fail-on error
+mapfile -t migrations < <(git diff --diff-filter=ACMRT --name-only origin/integration...HEAD -- 'supabase/migrations/*.sql')
+if ((${#migrations[@]})); then
+  npm exec --yes --package=squawk-cli@2.67.0 -- squawk --pg-version 17 "${migrations[@]}"
+fi
+npx --yes supabase@2.120.0 stop --no-backup
+```
+
+The `database` CI job runs the local Supabase database and pgTAP suite and lints
+the schema. Squawk runs on migrations changed by a pull request (historical
+migrations stay immutable). The separate Python cloudstack tests still require
+a Postgres server and `scripts/get-postgrest.sh` (Linux); CI requires that stack
+with `PW_REQUIRE_CLOUDSTACK=1`.
