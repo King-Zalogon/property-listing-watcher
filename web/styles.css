@@ -142,6 +142,7 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .vs-area.below { color:var(--ok-ink); font-weight:600; }
 .vs-area.below::before { content:"▼ "; }
 .vs-area.above::before { content:"▲ "; }
+.price-context { display:flex; flex-wrap:wrap; gap:var(--space-1) var(--space-3); align-items:baseline; }
 
 /* ---- listing page ---- */
 .crumbs { margin:0 0 var(--space-2); font-size:.9rem; }

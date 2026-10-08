@@ -27,7 +27,7 @@ from watcher.cloud.state import (
 )
 from watcher.cloud.sync import pull_criteria, pull_triage, push, sync
 from watcher.devtools import cloudstack
-from watcher.models import Listing, Observation, SearchCriteria
+from watcher.models import Listing, ListingValuation, Observation, SearchCriteria, ValuationRun
 
 _ok, _why = cloudstack.available()
 if not _ok and os.environ.get("PW_REQUIRE_CLOUDSTACK"):  # CI: never skip silently
@@ -275,6 +275,24 @@ def test_push_carries_true_market_start_and_relisted(sb, cloud, match_world):
     assert row["relisted"] is True
     from django.utils.dateparse import parse_datetime
     assert parse_datetime(row["market_since"]) == old.first_seen
+
+
+def test_estimates_reach_the_viewer_only_when_the_model_passed_its_gate(sb, cloud, match_world):
+    """Issue #233: a model that failed its backtest shows nothing."""
+    failed = ValuationRun.objects.create(rows=500, passed=False, note="coverage 60%")
+    ListingValuation.objects.create(listing=match_world, run=failed, estimate_usd=70000, low_usd=60000,
+                                    high_usd=80000)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert row["estimate_usd"] is None and row["estimate_low_usd"] is None
+
+    passed = ValuationRun.objects.create(rows=500, passed=True)
+    ListingValuation.objects.filter(listing=match_world).update(run=passed)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert (row["estimate_low_usd"], row["estimate_usd"], row["estimate_high_usd"]) == (60000, 70000, 80000)
 
 
 def test_push_carries_where_the_barrio_comes_from(sb, cloud, match_world):
