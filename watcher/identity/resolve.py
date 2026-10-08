@@ -54,6 +54,7 @@ class Result:
     linked: list = field(default_factory=list)         # pairs joined automatically this run
     new_pending: list = field(default_factory=list)    # (listing_a, listing_b) newly queued for review
     rejected: list = field(default_factory=list)       # machine flags dropped as stale or unlikely
+    review: list = field(default_factory=list)         # ScoredPairs in the review band (pending), dry run too
     clusters: dict = field(default_factory=dict)       # listing id -> cluster root id
     params: fs.Params | None = None
 
@@ -72,17 +73,24 @@ def human_decisions():
     return {ordered(f.listing_a_id, f.listing_b_id): f.status for f in flags}
 
 
-def learned_params(decisions):
-    """The priors updated with every labelled pair (live or not: a decision stays evidence)."""
+def labelled_vectors(decisions):
+    """{pair: (vector, confirmed?)} for every owner decision whose listings still exist."""
     ids = {i for pair in decisions for i in pair}
     records = {li.pk: record_for(li) for li in
                Listing.objects.filter(pk__in=ids).prefetch_related("observations")}
-    matches, non_matches = [], []
-    for (x, y), status in decisions.items():
-        if x in records and y in records:
-            vector = compare(records[x], records[y])
-            (matches if status == Status.CONFIRMED else non_matches).append(vector)
-    return fs.learn(matches, non_matches)
+    return {(x, y): (compare(records[x], records[y]), status == Status.CONFIRMED)
+            for (x, y), status in decisions.items() if x in records and y in records}
+
+
+def learned_params(decisions, population):
+    """m from the owner's confirmed pairs (live or not: a decision stays evidence); u from the
+    candidate-pair population, minus the confirmed pairs (see ``model.learn``).
+
+    ``population`` is {pair: vector}."""
+    labelled = labelled_vectors(decisions)
+    confirmed = {pair for pair, (_, same) in labelled.items() if same}
+    return fs.learn([vec for vec, same in labelled.values() if same],
+                    [vec for pair, vec in population.items() if pair not in confirmed])
 
 
 def conflict(a, b):
@@ -131,11 +139,13 @@ def resolve(*, dry_run=False):
     by_id = {li.pk: li for li in listings}
     records = [record_for(li) for li in listings]
     decisions = human_decisions()
-    params = learned_params(decisions)
+    candidates = candidate_pairs(records)
+    population = {ordered(a.listing_id, b.listing_id): compare(a, b) for a, b in candidates}
+    params = learned_params(decisions, population)
     result = Result(params=params)
     result.pairs = [ScoredPair(a.listing_id, b.listing_id, vec, fs.score(vec, params), is_relist(a, b))
-                    for a, b in candidate_pairs(records)
-                    for vec in (compare(a, b),)]
+                    for a, b in candidates
+                    for vec in (population[ordered(a.listing_id, b.listing_id)],)]
 
     rejected = {pair for pair, status in decisions.items() if status == Status.REJECTED}
     by_record = {r.listing_id: r for r in records}
@@ -148,6 +158,10 @@ def resolve(*, dry_run=False):
         if pair.auto and ordered(pair.a, pair.b) not in decisions and clusters.join(pair.a, pair.b):
             result.linked.append(pair)
     result.clusters = {i: clusters.find(i) for i in by_id}
+    linked = {ordered(p.a, p.b) for p in result.linked}
+    result.review = [p for p in result.pairs
+                     if p.score.probability >= fs.REVIEW and ordered(p.a, p.b) not in decisions
+                     and ordered(p.a, p.b) not in linked and result.clusters[p.a] != result.clusters[p.b]]
 
     if not dry_run:
         with transaction.atomic():
