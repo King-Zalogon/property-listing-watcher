@@ -14,6 +14,8 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true", help="Score and cluster without writing.")
         parser.add_argument("--explain", type=int, metavar="LISTING_ID",
                             help="Print every scored pair that involves this listing.")
+        parser.add_argument("--list", choices=("auto", "review"),
+                            help="Also print the pairs that would be linked (auto) or reviewed.")
 
     def handle(self, *args, **options):
         result = resolve(dry_run=options["dry_run"] or options["explain"] is not None)
@@ -29,6 +31,18 @@ class Command(BaseCommand):
             f"{len(result.clusters)} live listing(s) in {groups} propert(ies). "
             f"Learned m from {result.params.labelled_matches} confirmed pair(s) and u from "
             f"{result.params.labelled_non_matches} candidate pair(s)."))
+        if options["list"]:
+            self._list(result.linked if options["list"] == "auto" else result.review)
+
+    def _list(self, pairs):
+        from watcher.models import Listing
+        listings = Listing.objects.in_bulk({i for p in pairs for i in (p.a, p.b)})
+        for p in sorted(pairs, key=lambda p: -p.score.probability):
+            a, b = listings[p.a], listings[p.b]
+            levels = " ".join(f"{k}={v or '-'}" for k, v in p.vector.items())
+            self.stdout.write(f"\n{p.a}~{p.b} {p.score.probability:.1%}{' relist' if p.relist else ''}\n"
+                              f"  {a.site.name}: {a.property_type} · {a.address_block}\n"
+                              f"  {b.site.name}: {b.property_type} · {b.address_block}\n  {levels}")
 
     def _explain(self, result, listing_id):
         pairs = [p for p in result.pairs if listing_id in (p.a, p.b)]

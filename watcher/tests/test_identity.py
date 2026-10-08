@@ -64,7 +64,7 @@ def test_explanation_adds_up_and_matches_the_probability(sites):
     e = s.explanation
     assert e["weight"] == pytest.approx(e["prior_weight"] + sum(f["weight"] for f in e["features"]), abs=0.05)
     assert s.probability == pytest.approx(1 / (1 + 2 ** -s.weight))
-    assert [f["feature"] for f in e["features"]] == ["door", "m2", "rooms", "price", "agency"]
+    assert [f["feature"] for f in e["features"]] == ["door", "m2", "rooms", "price", "agency", "unit"]
 
 
 def test_missing_values_are_no_evidence():
@@ -77,7 +77,7 @@ def test_u_is_learned_from_the_candidate_population_not_from_rejections():
     """A pattern that is common among candidate pairs carries less weight; a handful of
     rejections (flagged because they looked alike) don't sink confirmed duplicates."""
     pattern = {"door": "block", "m2": "le3", "rooms": "eq", "price": "le12", "agency": "diff"}
-    other = {"door": "block", "m2": "gt6", "rooms": "diff", "price": "gt12", "agency": "diff"}
+    other = {"door": "block", "m2": "gt6", "rooms": "diff2", "price": "gt12", "agency": "diff"}
     assert fs.score(pattern, fs.learn([], [pattern] * 8)).probability == fs.score(pattern).probability
     common = fs.learn([], [pattern] * 40 + [other] * 40)
     assert fs.score(pattern, common).probability < fs.score(pattern).probability
@@ -275,10 +275,11 @@ def test_identity_eval_is_leave_one_out(sites, capsys):
     from django.core.management import call_command
     pairs = [("Bauness 2345", "79000", "74", "74.2", Status.CONFIRMED),
              ("Monroe 5120", "78500", "62", "62.3", Status.CONFIRMED),
-             ("Estomba 2610", "71000", "50", "58", Status.REJECTED)]
+             ("Estomba 2610", "71000", "50", "75", Status.REJECTED)]
     for i, (addr, price, m2a, m2b, status) in enumerate(pairs):
         a = _listing(sites[0], f"a{i}", addr, price=price, m2=m2a)
-        b = _listing(sites[1], f"b{i}", addr, price=price, m2=m2b)
+        b = _listing(sites[1], f"b{i}", addr, price=price, m2=m2b,
+                     rooms=5 if status == Status.REJECTED else 3)   # the rejected flat: bigger, 5 rooms
         lo, hi = sorted((a, b), key=lambda li: li.pk)
         DuplicateFlag.objects.create(listing_a=lo, listing_b=hi, status=status,
                                      decided_by=DuplicateFlag.DecidedBy.HUMAN)
@@ -356,3 +357,48 @@ def test_a_property_whose_listings_are_all_gone_is_not_split(sites):
     a, b = _refresh(a, b)
     assert a.property_id == b.property_id == pid
     assert _flag(a, b).status == Status.AUTO
+
+
+# --- domain lessons from the owner's data (2026-10-08) ----------------------------
+
+@pytest.mark.parametrize("address, expected", [
+    ("Av. San Martin 7433 5ºD", ("5", "D")),
+    ("Victorica  al 3136 PB B", ("PB", "B")),
+    ("Cramer  2716 -  2° C", ("2", "C")),
+    ("Mosconi 2660 1°3", ("1", "3")),
+    ("VEGA, NICETO, CNEL. al 5800 1º", ("1", "")),
+    ("Cabildo 1234 3 piso A", ("3", "A")),
+    ("San Martin al 7400", ("", "")),
+    ("Monroe al 5100", ("", "")),
+])
+def test_floor_and_unit_are_read_from_the_address(address, expected):
+    from watcher.identity.compare import unit_of
+    assert unit_of(address) == expected
+
+
+def test_ambientes_vs_dormitorios_off_by_one_still_goes_to_review(sites):
+    # Cramer 2716 2°C (tovado.com.ar / vivirpropiedades.com.ar): one site counts ambientes, the
+    # other dormitorios, one gives covered m2 and the other total; the owner confirmed them.
+    a = _listing(sites[0], "1", "Cramer 2700", price="98000", m2="52", kind="total", rooms=3)
+    b = _listing(sites[1], "2", "Cramer  2716 -  2° C", price="98000", m2="47", kind="covered", rooms=2)
+    resolve()
+    assert _flag(a, b).status == Status.PENDING
+    assert {f["feature"]: f["level"] for f in _flag(a, b).explanation["features"]}["rooms"] == "diff1"
+
+
+def test_different_flats_in_one_building_are_never_linked(sites):
+    a = _listing(sites[0], "1", "Av. San Martin 7433 5ºD", price="99000", m2="60")
+    b = _listing(sites[1], "2", "San Martin 7433 8ºD", price="99000", m2="60")
+    resolve()
+    a, b = _refresh(a, b)
+    assert a.property_id != b.property_id
+    assert not DuplicateFlag.objects.filter(status__in=(Status.AUTO, Status.PENDING)).exists()
+
+
+def test_resolve_identities_lists_the_pairs_it_would_link(sites, capsys):
+    from django.core.management import call_command
+    _listing(sites[0], "1", "Bauness 2345", price="79000", m2="74")
+    _listing(sites[1], "2", "Bauness 2345", price="79000", m2="74")
+    call_command("resolve_identities", "--dry-run", "--list", "auto")
+    out = capsys.readouterr().out
+    assert "would link 1 automatically" in out and "Hakim: Departamento · Bauness 2345" in out

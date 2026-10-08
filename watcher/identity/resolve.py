@@ -23,7 +23,16 @@ from django.utils import timezone
 
 from ..models import DuplicateFlag, Listing, ListingStatus, Property
 from . import model as fs
-from .compare import RELIST_WINDOW, candidate, compare, is_relist, overlapping, record_for
+from .compare import (
+    RELIST_WINDOW,
+    candidate,
+    compare,
+    different_doors,
+    is_relist,
+    overlapping,
+    record_for,
+    unit_level,
+)
 
 LIVE = (ListingStatus.ACTIVE, ListingStatus.RESERVED)
 Status = DuplicateFlag.Status
@@ -95,11 +104,11 @@ def learned_params(decisions, population):
 
 def conflict(a, b):
     """Records that can never be one unit, so no chain of links may join them: the same site
-    at the same time (a site doesn't publish a unit twice at once) or two different exact
-    doors (Issue #44)."""
+    at the same time (a site doesn't publish a unit twice at once), two different exact
+    doors (Issue #44), or two different floors/units."""
     if a.site_id == b.site_id and overlapping(a, b):
         return True
-    return a.door is not None and b.door is not None and a.door != b.door
+    return different_doors(a, b) or unit_level(a, b) == "diff"
 
 
 class Clusters:
