@@ -531,6 +531,10 @@ class Notification(models.Model):
         SITE_PAUSED = "site_paused", "Site paused (anomaly)"
         STALE = "stale", "Site stale (no recent success)"
         FX_UNAVAILABLE = "fx_unavailable", "FX rate unavailable"
+        # Instant push (Issue #239), keyed per unit (Property), not per listing.
+        PUSH_NEW = "push_new", "Pushed: new unit"
+        PUSH_DROP = "push_drop", "Pushed: price cut"
+        PUSH_HEARTBEAT = "push_heartbeat", "Pushed: daily heartbeat"
 
     listing = models.ForeignKey(
         Listing, on_delete=models.CASCADE, related_name="notifications", null=True, blank=True

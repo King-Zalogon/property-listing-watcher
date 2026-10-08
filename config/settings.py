@@ -125,6 +125,19 @@ WATCHER = {
     "SMTP_USER": os.environ.get("PW_SMTP_USER", ""),
     "SMTP_PASSWORD": os.environ.get("PW_SMTP_PASSWORD", ""),
     "ALERT_TO": os.environ.get("PW_ALERT_TO", "zalogonking@gmail.com"),
+    # Instant push alerts (Issue #239): opt-in, off unless PW_PUSH names a channel.
+    # "telegram", "ntfy" or "telegram,ntfy". Secrets stay in .env.
+    "PUSH_CHANNELS": [c.strip().lower() for c in os.environ.get("PW_PUSH", "").split(",") if c.strip()],
+    "TELEGRAM_BOT_TOKEN": os.environ.get("PW_TELEGRAM_BOT_TOKEN", ""),
+    "TELEGRAM_CHAT_ID": os.environ.get("PW_TELEGRAM_CHAT_ID", ""),
+    "NTFY_URL": os.environ.get("PW_NTFY_URL", "https://ntfy.sh").rstrip("/"),
+    "NTFY_TOPIC": os.environ.get("PW_NTFY_TOPIC", ""),
+    "NTFY_TOKEN": os.environ.get("PW_NTFY_TOKEN", ""),
+    "PUSH_PRICE_DROPS": os.environ.get("PW_PUSH_PRICE_DROPS", "1") in ("1", "true", "True"),
+    "PUSH_MIN_DROP_PCT": float(os.environ.get("PW_PUSH_MIN_DROP_PCT", "3")),
+    "PUSH_QUIET_HOURS": os.environ.get("PW_PUSH_QUIET_HOURS", ""),     # e.g. "23-8" (local time)
+    "PUSH_MAX_PER_RUN": int(os.environ.get("PW_PUSH_MAX_PER_RUN", "10")),
+    "PUSH_HEARTBEAT": os.environ.get("PW_PUSH_HEARTBEAT", "0") in ("1", "true", "True"),
     # Cloud copy for the web viewer (Supabase). The service_role key bypasses
     # row-level security: it stays in .env on this laptop only.
     "SUPABASE_URL": os.environ.get("PW_SUPABASE_URL", "").rstrip("/"),

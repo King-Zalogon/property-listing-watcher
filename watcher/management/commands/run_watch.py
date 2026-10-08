@@ -18,6 +18,7 @@ from watcher.services.currency import fetch_fx_rate
 from watcher.services.dedup import find_duplicate_candidates
 from watcher.services.health_alerts import run_operational_alerts
 from watcher.services.ingest import RunReport, ingest_site
+from watcher.services.push_alerts import run_push_alerts
 from watcher.services.run_log import finish_run, record_site, record_skipped, start_run
 from watcher.services.site_retry import abort_retry, begin_retry, due_for_retry, finish_retry
 
@@ -158,6 +159,9 @@ class Command(BaseCommand):
 
         sent = ops = 0
         if not options["no_alerts"]:
+            pushed = run_push_alerts(reports)   # the instant channel first (Issue #239; off unless PW_PUSH)
+            if pushed:
+                self.stdout.write(self.style.SUCCESS(f"push alerts sent: {pushed}"))
             sent = run_alerts(reports)
             self.stdout.write(self.style.SUCCESS(f"match alerts sent: {sent}") if sent
                               else "match alerts: nothing new")
