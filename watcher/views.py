@@ -8,12 +8,14 @@ from django.conf import settings as dj_settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Q, Sum
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.defaultfilters import floatformat
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
+from django.views.decorators.http import require_GET
 
 from .forms import SearchCriteriaForm
 from .identity.resolve import resolve as resolve_identities
@@ -22,6 +24,7 @@ from .models import (
     DuplicateFlag,
     Listing,
     ListingStatus,
+    ManualRunRequest,
     RosterCandidate,
     SearchCriteria,
     Site,
@@ -233,7 +236,7 @@ def listing_view(request, pk):
 @login_required
 def runs_view(request):
     runs = (WatchRun.objects.prefetch_related("site_runs")
-            .annotate(sites_total=Count("site_runs"),
+            .annotate(site_runs_total=Count("site_runs"),
                       sites_ok=Count("site_runs", filter=Q(site_runs__outcome=SiteRun.Outcome.OK)),
                       total_new=Sum("site_runs__new_count", default=0),
                       total_price_changes=Sum("site_runs__price_changes", default=0),
@@ -433,14 +436,66 @@ def sites_view(request):
             "reserved": site.listings.filter(status=ListingStatus.RESERVED).count(),
             "delisted": site.listings.filter(status=ListingStatus.DELISTED).count(),
         })
+    run_in_progress = is_running()
+    latest_manual_request = ManualRunRequest.objects.select_related("watch_run").first()
     return render(request, "watcher/sites.html", {
         "active": "sites", "rows": rows,
-        "run_in_progress": is_running(),
+        "run_in_progress": run_in_progress,
+        "manual_run_status": _manual_run_status(latest_manual_request),
         "sync_in_progress": manual_sync.is_running(),
         "pending_candidates": RosterCandidate.objects.filter(
             status=RosterCandidate.Status.NEEDS_REVIEW).count(),
         **_freshness_context(),
     })
+
+
+def _manual_run_status(manual_request):
+    if manual_request is None:
+        return None
+    run = manual_request.watch_run
+    site_runs = list(run.site_runs.all()) if run else []
+    state = manual_request.status
+    if state == ManualRunRequest.Status.DONE:
+        state = "partial" if run and run.status == WatchRun.Status.PARTIAL else "completed"
+    return {
+        "id": manual_request.pk,
+        "state": state,
+        "error": manual_request.error,
+        "requested_at": manual_request.requested_at.isoformat(),
+        "started_at": manual_request.started_at.isoformat() if manual_request.started_at else None,
+        "current_site": run.current_site if run else "",
+        "current_site_started_at": (
+            run.current_site_started_at.isoformat()
+            if run and run.current_site_started_at else None
+        ),
+        "sites_done": len(site_runs),
+        "sites_total": run.sites_total if run else 0,
+        "results": [
+            {
+                "site": site_run.site_name,
+                "outcome": site_run.get_outcome_display(),
+                "seen": site_run.seen,
+                "new": site_run.new_count,
+                "price_changes": site_run.price_changes,
+                "error": site_run.error,
+                "note": site_run.note,
+            }
+            for site_run in site_runs
+        ],
+    }
+
+
+@login_required
+@require_GET
+def manual_run_status_view(request):
+    """Read-only status for the latest local manual crawl; never exposes listing data."""
+    manual_request = ManualRunRequest.objects.select_related("watch_run").first()
+    payload = _manual_run_status(manual_request) or {
+        "state": "idle", "sites_done": 0, "sites_total": 0, "results": [],
+    }
+    response = JsonResponse(payload)
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @login_required
@@ -498,7 +553,7 @@ def repair_view(request):
 @login_required
 def run_site_view(request):
     """"Run now" (one site) / "Run all" (all enabled sites) from the Sites
-    page -- a synchronous subprocess call to run_watch (Prompt #11 Part C).
+    page -- enqueue a durable background crawl request.
     Manual, on-demand only; scheduled_run.bat + Task Scheduler remain the
     automatic path."""
     if request.method != "POST":

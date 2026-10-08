@@ -17,7 +17,8 @@ python manage.py run_watch --site X    # live crawl (hits real sites; avoid in d
 python manage.py cycle                 # scheduled job: pull triage, site requests, crawl, push
 python manage.py cloud_check           # diagnose the Supabase config
 python manage.py synth_eval            # unknown-site config synthesizer vs known adapters (offline)
-scripts/check.sh                       # everything CI runs (use --fast to skip screenshots)
+scripts/check.sh                       # the merge gate: lint, tests, strict screenshots (--fast skips screenshots)
+scripts\check.ps1                      # same on native Windows (one-time: scripts\setup-local-stack.ps1, docs/DEV_SETUP.md)
 ```
 
 Never run `run_watch`, `sync_agencies`, `add_site` or `seed_demo --force`
@@ -136,10 +137,10 @@ Rules that hold in every case:
 - The full `scripts/check.sh` must pass locally (the emulator and Chromium are set
   up by the session hook: `PW_CHROMIUM_EXECUTABLE`, `.tools/postgrest`).
 - Open a PR (clear summary + test plan, with the `scripts/check.sh` result pasted in the
-  template's "Local verification" section), subscribe, wait for CI. When CI is green and nothing
-  is waiting on a review thread, **merge it yourself** (merge commit). Owner decision
-  (2026-10-06): there is no branch protection, so **never merge without a full local
-  `scripts/check.sh` run on the PR head merged with its base**, even when CI is unavailable;
+  template's "Local verification" section). When nothing is waiting on a review thread,
+  **merge it yourself** (merge commit). **GitHub Actions is retired** (owner decision,
+  2026-10-08; the workflows are disabled, the files kept): the merge gate is a full local
+  `scripts/check.sh` run on the PR head merged with its base. Never merge without it;
   #194 shipped a viewer that didn't parse because this was skipped.
 - Keep PRs focused (one feature/fix each). Never touch the real Supabase project,
   the user's `.env` or the real `db.sqlite3` from a dev session, and never write
@@ -164,9 +165,9 @@ Things only the user can do (accounts, secrets, deploy settings) go in
   earlier sessions. Keep them accurate when changing the code they describe.
 - UI changes: follow `docs/WEB_APP_DESIGN_STANDARDS.md` and run the
   `ui-review` skill (`.claude/skills/ui-review/SKILL.md`) before committing;
-  `screenshot_ui --strict` runs in CI.
+  `screenshot_ui --strict` runs in `scripts/check.sh`.
 - Demo data (`watcher/devtools/demo_data.py`) should show every UI state; extend
   it when adding one.
 - New migrations: `python manage.py makemigrations watcher` and commit them.
 - Dependencies: edit `requirements*.txt`, then re-lock with the `uv pip compile` commands in
-  the README (CI checks the `.lock` files are in sync). Install from the `.lock` files.
+  the README (keep the `.lock` files in sync). Install from the `.lock` files.

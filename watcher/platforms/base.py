@@ -61,6 +61,7 @@ class CrawlResult:
     # (kickstart §6). Distinct from `complete=False`, which can be a transient
     # network failure mid-walk and must NOT pause the site or trigger delisting.
     anomaly: bool = False
+    timed_out: bool = False
 
 
 class Adapter(ABC):

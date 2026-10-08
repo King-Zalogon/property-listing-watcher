@@ -102,6 +102,9 @@ WATCHER = {
     "REQUEST_DELAY_SECONDS": 5.0,
     "REQUEST_TIMEOUT_SECONDS": 30.0,
     "MAX_RETRIES": 3,
+    # Per-site wall-clock budget. Requests already in flight finish normally;
+    # crawls stop before starting another request after this deadline.
+    "SITE_CRAWL_BUDGET_SECONDS": float(os.environ.get("PW_SITE_CRAWL_BUDGET_SECONDS", "900")),
     # Consecutive fully-successful runs a listing must be missing before
     # it is marked delisted (kickstart §5; never on a single miss).
     "DELIST_AFTER_MISSES": 3,

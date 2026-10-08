@@ -27,21 +27,27 @@ REVIEW = 0.35
 
 # How many pseudo-observations the prior is worth against labelled decisions.
 K = 20
+# Below this many candidate pairs the data says too little about u: the priors stand.
+MIN_POPULATION = 50
 
 # feature -> level -> (m, u). Within a feature both columns sum to 1.
 PRIORS = {
     # "exact": same precise door number; "block": at least one side gives only the block.
     "door": {"exact": (0.55, 0.15), "block": (0.45, 0.85)},
     # Relative gap of the surfaces on the same basis; basis_ok/basis_bad: covered vs total
-    # figures that are consistent (covered a bit below total) or contradict each other.
-    "m2": {"le1": (0.60, 0.04), "le3": (0.25, 0.06), "le6": (0.08, 0.10), "gt6": (0.02, 0.70),
-           "basis_ok": (0.04, 0.05), "basis_bad": (0.01, 0.05)},
-    "rooms": {"eq": (0.95, 0.45), "diff": (0.05, 0.55)},
-    # The same unit is often listed at different prices by different agencies, so price
-    # is weak evidence either way, never a key.
-    "price": {"le1": (0.45, 0.05), "le5": (0.30, 0.12), "le12": (0.15, 0.18), "gt12": (0.10, 0.65)},
+    # figures that are consistent (covered a bit below total) or contradict each other. Sites
+    # often report different bases for the same flat (3 of the owner's 4 confirmed pairs).
+    "m2": {"le1": (0.48, 0.04), "le3": (0.26, 0.06), "le6": (0.06, 0.10), "gt6": (0.04, 0.68),
+           "basis_ok": (0.13, 0.05), "basis_bad": (0.03, 0.07)},
+    # diff1: off by one, as "ambientes" vs "dormitorios" reads (see compare.rooms_level).
+    "rooms": {"eq": (0.80, 0.45), "diff1": (0.17, 0.30), "diff2": (0.03, 0.25)},
+    # The same unit is often listed at quite different prices by different agencies (2 of the
+    # owner's 4 confirmed pairs differ by more than 12%), so price is weak evidence either way.
+    "price": {"le1": (0.35, 0.05), "le5": (0.25, 0.12), "le12": (0.15, 0.18), "gt12": (0.25, 0.65)},
     # The same publishing agency on two sites (Pixel's shared network) is strong evidence.
     "agency": {"same": (0.30, 0.08), "diff": (0.70, 0.92)},
+    # Floor + unit named by both ("5ºD" vs "5ºD"): decisive either way when present.
+    "unit": {"same": (0.90, 0.05), "diff": (0.10, 0.95)},
 }
 
 
@@ -58,22 +64,39 @@ def _blend(prior_probs, counts, total):
     return {lv: (K * p + counts.get(lv, 0)) / (K + total) for lv, p in prior_probs.items()}
 
 
-def learn(matches, non_matches):
-    """Params updated with labelled comparison vectors (lists of {feature: level})."""
-    params = Params(labelled_matches=len(matches), labelled_non_matches=len(non_matches))
+def learn(matches, population):
+    """Params updated from data (lists of {feature: level} vectors).
+
+    ``m`` comes from the owner's confirmed pairs. ``u`` comes from the *population* of
+    candidate pairs (every same-type, same-block pair on different sites), most of which are
+    different units: the estimate Splink makes from random pairs. Each population pair counts
+    as a non-match with weight 1 - P(same) under the m-updated model, one EM step, so the true
+    duplicates among them don't teach the model that looking alike is common.
+
+    The owner's rejected pairs are deliberately not used for ``u``: they were flagged *because*
+    they looked alike, and learning from them pushed confirmed duplicates below the review
+    threshold (seen on the owner's data, 2026-10-08). They stay cannot-links.
+    """
+    base = Params(labelled_matches=len(matches))
     for feature, levels in PRIORS.items():
-        m0 = {lv: mu[0] for lv, mu in levels.items()}
-        u0 = {lv: mu[1] for lv, mu in levels.items()}
-        m_counts, u_counts = {}, {}
+        counts = {}
         for vec in matches:
             if vec.get(feature) is not None:
-                m_counts[vec[feature]] = m_counts.get(vec[feature], 0) + 1
-        for vec in non_matches:
+                counts[vec[feature]] = counts.get(vec[feature], 0) + 1
+        m = _blend({lv: mu[0] for lv, mu in levels.items()}, counts, sum(counts.values()))
+        base.levels[feature] = {lv: (m[lv], levels[lv][1]) for lv in levels}
+
+    if len(population) < MIN_POPULATION:
+        population = []
+    weights = [1 - score(vec, base).probability for vec in population]
+    params = Params(labelled_matches=len(matches), labelled_non_matches=len(population))
+    for feature, levels in base.levels.items():
+        counts = {}
+        for vec, w in zip(population, weights, strict=True):
             if vec.get(feature) is not None:
-                u_counts[vec[feature]] = u_counts.get(vec[feature], 0) + 1
-        m = _blend(m0, m_counts, sum(m_counts.values()))
-        u = _blend(u0, u_counts, sum(u_counts.values()))
-        params.levels[feature] = {lv: (m[lv], u[lv]) for lv in levels}
+                counts[vec[feature]] = counts.get(vec[feature], 0) + w
+        u = _blend({lv: mu[1] for lv, mu in levels.items()}, counts, sum(counts.values()))
+        params.levels[feature] = {lv: (levels[lv][0], u[lv]) for lv in levels}
     return params
 
 
@@ -105,6 +128,7 @@ def score(vector, params=None):
 
 
 def auto_eligible(vector):
-    """Strong evidence the model alone may act on: a same-basis surface within 3% and
-    no rooms conflict. Anything else, however likely, goes to a human."""
-    return vector.get("m2") in ("le1", "le3") and vector.get("rooms") != "diff"
+    """Strong evidence the model alone may act on: a same-basis surface within 3%, no rooms
+    conflict and no different floor/unit. Anything else, however likely, goes to a human."""
+    return (vector.get("m2") in ("le1", "le3") and vector.get("rooms") not in ("diff1", "diff2")
+            and vector.get("unit") != "diff")

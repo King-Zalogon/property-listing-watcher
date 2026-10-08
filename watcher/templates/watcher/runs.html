@@ -29,11 +29,12 @@
               <td class="num" data-label="Duration">{{ r.duration|duration }}</td>
               <td data-label="Sites">
                 <details class="site-runs">
-                  <summary>{{ r.sites_ok }}/{{ r.sites_total }} OK{% if r.site_filter %} · “{{ r.site_filter }}”{% endif %}</summary>
+                  <summary>{{ r.sites_ok }}/{% if r.status == 'running' %}{{ r.sites_total }}{% else %}{{ r.site_runs_total }}{% endif %} OK{% if r.site_filter %} · “{{ r.site_filter }}”{% endif %}</summary>
                   <ul>
                     {% for sr in r.site_runs.all %}
                       <li><strong>{{ sr.site_name }}</strong>: {{ sr.get_outcome_display }}
                         {% if sr.outcome != 'skipped' %}— {{ sr.seen }} seen, {{ sr.new_count }} new, {{ sr.price_changes }} price changes{% endif %}
+                        {% if sr.duration_seconds or sr.requests_attempted %}<div class="kind">{{ sr.duration_seconds|floatformat:1 }} s · {{ sr.pages_fetched }} pages · {{ sr.requests_attempted }} requests · {{ sr.retry_count }} retries{% if sr.last_progress %} · {{ sr.last_progress }}{% endif %}</div>{% endif %}
                         {% if sr.error %}<div class="approx">{{ sr.error }}</div>{% elif sr.note %}<div class="kind">{{ sr.note }}</div>{% endif %}
                       </li>
                     {% empty %}

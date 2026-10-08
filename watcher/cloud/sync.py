@@ -24,6 +24,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from ..identity.market import market_facts
 from ..models import (
     Currency,
     Listing,
@@ -119,6 +120,7 @@ def listing_rows():
     owner_matches = {m.listing.id: m for m in merge_matches(
         SearchCriteria.objects.filter(enabled=True).order_by("id"), candidates)}
     medians = area_medians(candidates)
+    market = market_facts()
     full = []
     for listing in candidates:
         obs = listing.recent_obs[0] if listing.recent_obs else None
@@ -135,6 +137,9 @@ def listing_rows():
             canonical_url=listing.canonical_url, operation_type=listing.operation_type,
             property_type=listing.property_type, neighborhood=listing.neighborhood,
             address_block=listing.address_block, source_agency=listing.source_agency,
+            property_id=listing.property_id,
+            market_since=market.get(listing.id, (listing.first_seen, False))[0],
+            relisted=market.get(listing.id, (listing.first_seen, False))[1],
             status=listing.status, first_seen=listing.first_seen, last_seen=listing.last_seen,
             native_price=obs.native_price if obs else None,
             native_currency=(obs.native_currency if obs else "") or "",

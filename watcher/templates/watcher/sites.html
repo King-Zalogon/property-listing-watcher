@@ -8,7 +8,35 @@
   </p>
   {% include "watcher/_freshness.html" %}
 
-  {% if run_in_progress %}
+  {% if manual_run_status %}
+    <section class="banner {% if manual_run_status.state == 'error' %}bad{% elif manual_run_status.state == 'completed' %}ok{% else %}warn{% endif %}" data-manual-run-status
+             data-status-url="{% url 'watcher:manual_run_status' %}"
+             data-state="{{ manual_run_status.state }}"
+             aria-labelledby="manual-run-heading">
+      <h2 id="manual-run-heading">Latest manual run</h2>
+      <p data-run-summary role="status" aria-live="polite" aria-atomic="true">
+        {% if manual_run_status.state == 'pending' %}Run queued; waiting for the worker.
+        {% elif manual_run_status.state == 'running' %}
+          {% if manual_run_status.current_site %}
+            Checking {{ manual_run_status.current_site }} — {{ manual_run_status.sites_done }} of {{ manual_run_status.sites_total }} sites completed.
+          {% else %}Starting crawl…{% endif %}
+        {% elif manual_run_status.state == 'completed' %}Run completed.
+        {% elif manual_run_status.state == 'partial' %}Run completed with site issues.
+        {% else %}Run failed.{% endif %}
+      </p>
+      <p data-run-elapsed class="muted" {% if manual_run_status.state != 'running' %}hidden{% endif %}></p>
+      {% if manual_run_status.error %}<p class="approx" data-run-error>{{ manual_run_status.error }}</p>{% endif %}
+      <ol data-site-results aria-label="Site results">
+        {% for result in manual_run_status.results %}
+          <li><strong>{{ result.site }}</strong>: {{ result.outcome }} — {{ result.seen }} seen, {{ result.new }} new, {{ result.price_changes }} price changes
+            {% if result.error %}<span class="approx">{{ result.error }}</span>{% elif result.note %}<span class="muted">{{ result.note }}</span>{% endif %}
+          </li>
+        {% endfor %}
+      </ol>
+    </section>
+  {% endif %}
+
+  {% if run_in_progress and manual_run_status.state != 'pending' and manual_run_status.state != 'running' %}
     <div class="banner bad">A run is already in progress — please wait for it to finish before starting another.</div>
   {% endif %}
 
@@ -71,4 +99,92 @@
     Add a new site from a terminal: <code>python manage.py add_site &lt;url&gt; --save</code>,
     then enable it here. (In-app add-site is on the roadmap.)
   </p>
+  {% if manual_run_status %}
+    <script>
+      (() => {
+        const panel = document.querySelector("[data-manual-run-status]");
+        if (!panel) return;
+        const summary = panel.querySelector("[data-run-summary]");
+        const elapsed = panel.querySelector("[data-run-elapsed]");
+        const results = panel.querySelector("[data-site-results]");
+        const stateLabel = (data) => {
+          if (data.state === "pending") return "Run queued; waiting for the worker.";
+          if (data.state === "running") {
+            return data.current_site
+              ? `Checking ${data.current_site} — ${data.sites_done} of ${data.sites_total} sites completed.`
+              : "Starting crawl…";
+          }
+          if (data.state === "completed") return "Run completed.";
+          if (data.state === "partial") return "Run completed with site issues.";
+          return data.state === "idle" ? "No manual run yet." : "Run failed.";
+        };
+        let lastResults = "";
+        let timer;
+
+        function render(data) {
+          panel.dataset.state = data.state;
+          const nextSummary = stateLabel(data);
+          if (summary.textContent.trim() !== nextSummary) summary.textContent = nextSummary;
+          if (data.state === "running" && data.started_at) {
+            const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(data.started_at)) / 1000));
+            const minutes = Math.floor(seconds / 60);
+            elapsed.hidden = false;
+            elapsed.textContent = minutes ? `Elapsed ${minutes} min ${seconds % 60} s` : `Elapsed ${seconds} s`;
+          } else {
+            elapsed.hidden = true;
+            elapsed.textContent = "";
+          }
+          const signature = JSON.stringify(data.results || []);
+          if (signature !== lastResults) {
+            results.replaceChildren(...(data.results || []).map((item) => {
+              const li = document.createElement("li");
+              const name = document.createElement("strong");
+              name.textContent = item.site;
+              li.append(name, document.createTextNode(`: ${item.outcome} — ${item.seen} seen, ${item.new} new, ${item.price_changes} price changes`));
+              const detail = item.error || item.note;
+              if (detail) {
+                const span = document.createElement("span");
+                span.className = item.error ? "approx" : "muted";
+                span.textContent = detail;
+                li.append(" ", span);
+              }
+              return li;
+            }));
+            lastResults = signature;
+          }
+          const error = panel.querySelector("[data-run-error]");
+          if (data.error) {
+            const node = error || document.createElement("p");
+            node.className = "approx";
+            node.dataset.runError = "";
+            node.textContent = data.error;
+            if (!error) panel.append(node);
+          } else if (error) error.remove();
+        }
+
+        async function poll() {
+          try {
+            const response = await fetch(panel.dataset.statusUrl, {
+              credentials: "same-origin",
+              headers: { Accept: "application/json" },
+              cache: "no-store",
+            });
+            if (!response.ok) return;
+            const data = await response.json();
+            render(data);
+            if (data.state === "pending" || data.state === "running") {
+              timer = window.setTimeout(poll, 5000);
+            }
+          } catch (_) {
+            timer = window.setTimeout(poll, 10000);
+          }
+        }
+
+        if (panel.dataset.state === "pending" || panel.dataset.state === "running") {
+          timer = window.setTimeout(poll, 1000);
+        }
+        window.addEventListener("pagehide", () => window.clearTimeout(timer), { once: true });
+      })();
+    </script>
+  {% endif %}
 {% endblock %}

@@ -240,6 +240,43 @@ def test_push_copies_only_normalized_latest_observation_facts(sb, cloud, match_w
     assert "main_photo_url" not in row and "description" not in row and "contact" not in row
 
 
+def test_push_carries_the_property_id_the_identity_model_set(sb, cloud, match_world):
+    """Issue #232: listings of one Property share property_id, so the viewer shows one card."""
+    from watcher.models import Property
+    prop = Property.objects.create()
+    Listing.objects.filter(pk=match_world.pk).update(property=prop)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert row["property_id"] == prop.pk
+
+
+def test_push_carries_true_market_start_and_relisted(sb, cloud, match_world):
+    """Issue #232: a relist keeps the unit's first appearance; the viewer counts days from it."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from watcher.identity.resolve import resolve
+    now = timezone.now()
+    Listing.objects.filter(pk=match_world.pk).update(first_seen=now - timedelta(days=2))
+    old = Listing.objects.create(site=match_world.site, publication_id="old", canonical_url="https://x/old",
+                                 operation_type=match_world.operation_type, property_type=match_world.property_type,
+                                 neighborhood=match_world.neighborhood, address_block=match_world.address_block,
+                                 source_agency=match_world.source_agency, status="delisted",
+                                 first_seen=now - timedelta(days=50), last_seen=now - timedelta(days=4))
+    o = match_world.observations.get()
+    Observation.objects.create(listing=old, native_price=o.native_price, native_currency=o.native_currency,
+                               total_m2=o.total_m2, covered_m2=o.covered_m2, surface_kind=o.surface_kind, rooms=o.rooms)
+    resolve()
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert row["relisted"] is True
+    from django.utils.dateparse import parse_datetime
+    assert parse_datetime(row["market_since"]) == old.first_seen
+
+
 def test_price_points_are_incremental(sb, cloud, match_world):
     push(cloud)
     Observation.objects.create(listing=match_world, native_price=Decimal("55000"),

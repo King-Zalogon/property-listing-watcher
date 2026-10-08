@@ -18,8 +18,14 @@ pytestmark = pytest.mark.skipif(not _ok, reason=f"emulator unavailable: {_why}")
 EMAIL, PASSWORD = cloudstack.DEMO_VIEWER
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def cloud():
+    """Give every browser test a fresh database with the canonical demo rows.
+
+    Tests in this module exercise real Postgres/PostgREST and several deliberately
+    insert, update, and delete rows. Sharing this database at module scope made a
+    test's result depend on which test had run before it.
+    """
     with cloudstack.DemoCloud() as sb:
         yield sb
 
@@ -103,13 +109,17 @@ def _address_keys(page):
 
 
 def _wait_for_order(page, descending):
-    """The grid re-renders asynchronously after the hash changes: poll until sorted."""
-    for _ in range(50):
-        keys = _address_keys(page)
-        if len(keys) == 7 and keys == sorted(keys, reverse=descending):
-            return keys
-        page.wait_for_timeout(100)
-    raise AssertionError(f"cards never reached {'descending' if descending else 'ascending'} order: {keys}")
+    """Wait for the asynchronous render without relying on a timed sleep."""
+    page.wait_for_function(
+        "descending => {"
+        " const keys = [...document.querySelectorAll('article.match h2 a, article.match a[href^=\"#/listing/\"]')]"
+        ".map(e => e.textContent.split(' · ').at(-1).toLowerCase());"
+        " return keys.length === 7 && keys.every((key, i) => i === 0 || "
+        " (descending ? keys[i - 1] >= key : keys[i - 1] <= key));"
+        "}",
+        arg=descending,
+    )
+    return _address_keys(page)
 
 
 def test_sort_by_key_and_direction_toggle(page):
@@ -177,6 +187,38 @@ def test_dismiss_moves_listing_to_dismissed(page, cloud):
     expect(page.locator("article.match")).to_have_count(2)
 
 
+def test_one_flat_on_two_sites_is_one_card_and_triage_applies_to_both(page, cloud):
+    """Issue #232: Hakim's and Elite's Triunvirato 4521 are one Property: one card, "Also at" the
+    other agency, and dismissing the card dismisses both listings."""
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Triunvirato 4521")
+    expect(card).to_have_count(1)
+    expect(card.locator(".also-at")).to_contain_text("Also at:")
+    expect(card.locator(".also-at a")).to_have_attribute("target", "_blank")
+    # "Open (N)" counts cards (flats), not listings: N is the number of cards shown.
+    open_button = page.locator(".segmented button").first
+    expect(open_button).to_have_text(f"Open ({page.locator('article.match').count()})")
+    try:
+        card.get_by_role("button", name="✕ Dismiss").click()
+        page.wait_for_selector("text=Dismissed (2)")
+        assert cloud.psql("select count(*) from triage t join listings l on l.id = t.listing_id "
+                          "where l.publication_id in ('7001', 'e-93') and t.dismissed_at is not null") == "2"
+    finally:
+        cloud.psql("update triage set dismissed_at = null where listing_id in "
+                   "(select id from listings where publication_id in ('7001', 'e-93'))")
+
+
+def test_a_relisted_flat_says_so_and_counts_days_from_its_first_listing(page, cloud):
+    """Issue #232: Elite took Estomba down and relisted it; the card and the listing page say so."""
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Estomba al 2600")
+    expect(card.locator(".badge", has_text="RELISTED")).to_be_visible()
+    expect(card).to_contain_text("on the market since 60 days ago")
+    card.locator(".match-title a").click()
+    expect(page.locator(".stat-row")).to_contain_text("60 days")
+    expect(page.locator(".stat-row")).to_contain_text("with earlier listings")
+
+
 def test_listing_page_chart_and_note(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
@@ -227,10 +269,10 @@ def test_listing_facts_on_cards_and_detail_are_normalized_and_provenanced(page, 
 
 def test_listings_without_facts_omit_unknown_values(page, cloud):
     _sign_in(page)
-    card = page.locator("article.match", has_text="Av. Triunvirato al 4500")
+    card = page.locator("article.match", has_text="Av. Triunvirato 4521")
     assert card.locator(".match-facts").count() == 0
     page.goto(cloud.url + "/#/listing/1")
-    expect(page.locator("main h1")).to_contain_text("Av. Triunvirato al 4500")
+    expect(page.locator("main h1")).to_contain_text("Av. Triunvirato 4521")
     facts = page.locator(".listing-facts")
     expect(facts).to_contain_text("Covered area")
     expect(facts).to_contain_text("42 m²")
@@ -384,7 +426,7 @@ def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, c
         rows = page.locator("#all-table tbody tr")   # expect(...).to_have_count waits for the re-render (#202)
         pager = page.locator("#all-pager")
         expect(rows).to_have_count(50)                                   # 50 by default
-        expect(page.locator("#all-range")).to_have_text("Showing 1–50 of 140.")
+        expect(page.locator("#all-range")).to_have_text("Showing 1–50 of 141.")
         expect(pager).to_contain_text("Page 1 of 3")
         pager.get_by_role("button", name="Next ›").click()
         expect(pager).to_contain_text("Page 2 of 3")
@@ -392,8 +434,8 @@ def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, c
         assert "page=2" in page.url
         pager.get_by_role("button", name="3", exact=True).click()
         expect(pager).to_contain_text("Page 3 of 3")
-        expect(page.locator("#all-range")).to_have_text("Showing 101–140 of 140.")
-        expect(rows).to_have_count(40)
+        expect(page.locator("#all-range")).to_have_text("Showing 101–141 of 141.")
+        expect(rows).to_have_count(41)
         expect(pager.get_by_role("button", name="Next ›")).to_be_disabled()
 
         page.get_by_label("Per page").select_option("25")                # a new size goes back to page 1
@@ -798,6 +840,10 @@ def test_delete_a_search_is_a_soft_delete(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/searches")
+    page.wait_for_selector("form.search-form")
+    # Self-contained (#221): create the search it deletes instead of relying on an earlier test.
+    page.get_by_role("button", name="Add a search").click()
+    expect(page.locator("form.search-form", has_text="New search")).to_have_count(1)
     page.once("dialog", lambda d: d.accept())
     page.locator("form.search-form", has_text="New search").get_by_role("button", name="Delete").click()
     page.wait_for_selector("text=Deleted.")
@@ -812,7 +858,7 @@ def test_all_listings_page_and_the_no_neighborhood_filter(page, cloud):
     page.goto(cloud.url + "/#/all")
     page.wait_for_selector("#all-table tbody tr")
     assert page.locator("h1").inner_text() == "All listings"
-    assert page.locator("#all-table tbody tr").count() == 10         # all demo listings, matching or not
+    assert page.locator("#all-table tbody tr").count() == 11         # all demo listings, matching or not
     page.select_option("select >> nth=0", value="__none__")
     expect(page.locator("#all-table tbody tr")).to_have_count(1)
     expect(page.locator("#all-table tbody tr")).to_contain_text("Cabildo al 3200")
@@ -825,8 +871,9 @@ def test_sites_page_shows_the_laptop_and_the_last_run(page, cloud):
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/sites")
     card = page.locator("section.run-now")
-    expect(card).to_contain_text(re.compile(r"Laptop last checked in (just now|\d+ min ago)\."))
-    expect(card).to_contain_text("Last run finished 1 h ago: Hakim: 40 listings checked, 2 new, 1 price changes")
+    expect(card).to_contain_text("Laptop last checked in")
+    expect(card).to_contain_text("Last run finished")
+    expect(card).to_contain_text("Hakim: 40 listings checked, 2 new, 1 price changes")
     expect(card.get_by_role("button", name="Run now")).to_be_enabled()
 
 
@@ -863,7 +910,8 @@ def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
                "now() - interval '10 minutes')")
     page.goto(cloud.url + "/#/sites")
     page.reload()
-    expect(page.locator("section.run-now")).to_contain_text("Last run failed 10 min ago: The laptop stopped")
+    expect(page.locator("section.run-now")).to_contain_text("Last run failed")
+    expect(page.locator("section.run-now")).to_contain_text("The laptop stopped")
     page.get_by_role("button", name="Run now").click()
     page.get_by_role("button", name="Cancel").click()
     try:

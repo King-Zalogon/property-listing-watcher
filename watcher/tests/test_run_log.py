@@ -69,6 +69,23 @@ def test_run_watch_all_ok_is_ok(no_network, monkeypatch):
     assert run.trigger == WatchRun.Trigger.CLI
 
 
+def test_run_watch_records_timeout_diagnostics(no_network, monkeypatch):
+    site = Site.objects.create(name="Slow", base_url="https://slow", platform=Platform.TOKKO)
+    monkeypatch.setattr(rw, "ingest_site", lambda s, **kw: RunReport(
+        site=s, timed_out=True, complete=False, note="budget reached; delisting skipped",
+        duration_seconds=900.0, pages_fetched=12, requests_attempted=15,
+        retry_count=3, last_progress="request 12 completed",
+    ))
+    call_command("run_watch", "--no-fx", "--no-alerts")
+    run = WatchRun.objects.get()
+    site_run = run.site_runs.get(site=site)
+    assert site_run.outcome == SiteRun.Outcome.TIMED_OUT
+    assert (site_run.duration_seconds, site_run.pages_fetched, site_run.requests_attempted,
+            site_run.retry_count, site_run.last_progress) == (
+                900.0, 12, 15, 3, "request 12 completed")
+    assert "timed out" in summarize(run)
+
+
 def test_run_watch_prints_optional_attribute_coverage(monkeypatch):
     site = Site.objects.create(name="Hakim", base_url="https://a", platform=Platform.TOKKO)
     report = RunReport(

@@ -7,7 +7,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from ..fetch.fetcher import SiteClient, build_fetcher
+from ..fetch.fetcher import CrawlBudgetExceeded, SiteClient, build_fetcher
 from ..models import (
     Currency,
     Listing,
@@ -42,6 +42,11 @@ class RunReport:
     quality_verdict: str = "ok"
     quality_metrics: dict = field(default_factory=dict)
     attribute_coverage: dict = field(default_factory=dict)
+    duration_seconds: float = 0.0
+    requests_attempted: int = 0
+    retry_count: int = 0
+    last_progress: str = ""
+    timed_out: bool = False
 
 
 def build_adapter(site, client):
@@ -166,10 +171,28 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     owns_fetcher = client is None and fetcher is None
     if client is None:
         fetcher = fetcher or build_fetcher()
-        client = SiteClient(fetcher, site)
+    telemetry = None
     try:
-        adapter = build_adapter(site, client)
-        result = adapter.crawl()
+        if client is None and hasattr(fetcher, "crawl_context"):
+            with fetcher.crawl_context(
+                site, settings.WATCHER["SITE_CRAWL_BUDGET_SECONDS"]
+            ) as telemetry:
+                client = SiteClient(fetcher, site)
+                adapter = build_adapter(site, client)
+                result = adapter.crawl()
+                telemetry.check_deadline()
+        else:
+            if client is None:
+                client = SiteClient(fetcher, site)
+            adapter = build_adapter(site, client)
+            result = adapter.crawl()
+    except CrawlBudgetExceeded as exc:
+        from ..platforms.base import CrawlResult
+
+        result = CrawlResult(
+            complete=False, note=str(exc), timed_out=True,
+            pages_fetched=telemetry.pages_fetched if telemetry else 0,
+        )
     finally:
         if owns_fetcher:
             fetcher.close()
@@ -177,8 +200,22 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     report.pages_fetched = result.pages_fetched
     report.complete = result.complete
     report.note = result.note
+    report.timed_out = getattr(result, "timed_out", False)
+    if telemetry is not None:
+        report.duration_seconds = round(telemetry.elapsed_seconds, 2)
+        report.requests_attempted = telemetry.requests_attempted
+        report.retry_count = telemetry.retry_count
+        report.last_progress = telemetry.last_progress
+    if report.timed_out:
+        report.note = f"site crawl timed out: {report.note}; delisting skipped"
     report.attribute_coverage = attribute_coverage(result.listings)
     report.seen = sum(pl.has_core_fields() for pl in result.listings)
+
+    # A timeout is an incomplete observation, never evidence that listings
+    # disappeared or that a parser is broken (including during probation).
+    if report.timed_out:
+        health.save(update_fields=["last_run_at"])
+        return report
 
     # Breakage: pause + alert, write nothing (kickstart §6).
     if result.anomaly:

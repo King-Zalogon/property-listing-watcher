@@ -17,6 +17,7 @@ from ..models import (
     Currency,
     Listing,
     ListingStatus,
+    ManualRunRequest,
     Observation,
     Operation,
     Platform,
@@ -37,7 +38,7 @@ FX_RATE = Decimal("1200")
 # (site key, pub id, type, neighborhood, address, rooms, m2, currency,
 #  price history oldest->newest, status, seen, days since first seen)
 _LISTINGS = [
-    ("hakim", "7001", "Departamento", "Villa Urquiza", "Av. Triunvirato al 4500",
+    ("hakim", "7001", "Departamento", "Villa Urquiza", "Av. Triunvirato 4521",
      2, "42", "USD", ["69000"], "active", False, 0),
     ("hakim", "7002", "Departamento", "Villa Urquiza", "Monroe al 5100",
      3, "61.5", "USD", ["84000", "82000", "82000", "78500"], "active", False, 12),
@@ -56,6 +57,13 @@ _LISTINGS = [
      2, "50", "USD", ["71000"], "active", False, 2),  # outside neighborhoods
     ("elite", "e-91", "Departamento", "Villa Urquiza", "Olazábal al 4900",
      2, "44", "USD", ["64000", "60000"], "active", True, 20),
+    # Elite took Estomba down 5 days ago and relisted it as e-90 (Issue #232): the card says
+    # "relisted" and counts the days from this first listing.
+    ("elite", "e-80", "Departamento", "Coghlan", "Estomba al 2600",
+     2, "50", "USD", ["74000", "71000"], "delisted", False, 60),
+    # The same flat as Hakim's 7001 (Issue #232): linked automatically, shown as one card.
+    ("elite", "e-93", "Departamento", "Villa Urquiza", "Triunvirato 4521",
+     2, "42", "USD", ["69500"], "active", False, 1),
     # No neighborhood (as on the Antar/Bercovich/Cohen sites): never matches a neighborhood
     # filter, so it only shows on the All listings page (Issue #137).
     ("elite", "e-92", "Departamento", "", "Cabildo al 3200",
@@ -178,6 +186,7 @@ def build_demo_data():
 
     _demo_runs(sites, now)
 
+    Listing.objects.filter(pk=listings["e-80"].pk).update(last_seen=now - timedelta(days=5))
     # The identity model scores every cross-site pair (Issue #232): Monroe al 5100 on Hakim and
     # Mandia lands in the review queue, as it would in a real run.
     resolve_identities()
@@ -203,8 +212,7 @@ def build_demo_data():
 
 
 def _demo_runs(sites, now):
-    """Three recent runs: a clean scheduled one, a manual single-site one, and
-    the latest scheduled run where Elite hit a parse anomaly."""
+    """Recent finished runs plus an active manual run with partial progress."""
     specs = [
         (now - timedelta(hours=26), WatchRun.Trigger.SCHEDULED, "", [
             ("hakim", SiteRun.Outcome.OK, 70, 1, 0), ("mandia", SiteRun.Outcome.OK, 48, 2, 1),
@@ -229,3 +237,22 @@ def _demo_runs(sites, now):
                 new_count=new, price_changes=changes,
                 note=("0 of 24 cards had a price — selector drift?"
                       if outcome == SiteRun.Outcome.ANOMALY else ""))
+
+    started = now - timedelta(minutes=2)
+    active_run = WatchRun.objects.create(
+        started_at=started, trigger=WatchRun.Trigger.MANUAL,
+        status=WatchRun.Status.RUNNING, sites_total=3, current_site=sites["elite"].name,
+        current_site_started_at=now - timedelta(seconds=35),
+    )
+    for key, seen, new_count, price_changes in (
+        ("hakim", 71, 1, 1), ("mandia", 49, 1, 0),
+    ):
+        SiteRun.objects.create(
+            run=active_run, site=sites[key], site_name=sites[key].name,
+            outcome=SiteRun.Outcome.OK, pages_fetched=3, seen=seen,
+            new_count=new_count, price_changes=price_changes,
+        )
+    ManualRunRequest.objects.create(
+        status=ManualRunRequest.Status.RUNNING,
+        requested_at=started, started_at=started, watch_run=active_run,
+    )

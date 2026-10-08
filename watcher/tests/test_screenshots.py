@@ -24,7 +24,9 @@ def test_seed_demo_refuses_the_real_database(settings):
 def test_demo_data_covers_every_page_state():
     build_demo_data()
     matches = all_matches()
-    assert len(matches) == 8                      # in-range listings across both searches
+    assert len(matches) == 9                      # in-range listings across both searches
+    # One flat on two sites (Issue #232): linked automatically, and a pair waiting for review.
+    assert set(DuplicateFlag.objects.values_list("status", flat=True)) == {"auto", "pending"}
     assert any(len(m.searches) == 2 for m in matches)
     assert any(m.is_new for m in matches)
     assert any(m.price_change for m in matches)
@@ -35,7 +37,7 @@ def test_demo_data_covers_every_page_state():
     assert Site.objects.filter(enabled=False).exists()
     assert DuplicateFlag.objects.filter(status="pending").count() == 1
     assert RosterCandidate.objects.filter(status="needs_review").count() == 2
-    assert Listing.objects.count() == 10
+    assert Listing.objects.count() == 12
 
 
 def test_write_report_lists_findings(tmp_path):
@@ -81,12 +83,16 @@ def test_screenshot_ui_end_to_end(tmp_path):
 
 @pytest.mark.django_db
 def test_demo_data_includes_run_history():
-    from watcher.models import WatchRun
+    from watcher.models import ManualRunRequest, WatchRun
     from watcher.services.run_log import freshness
 
     build_demo_data()
-    assert WatchRun.objects.count() == 3
+    assert WatchRun.objects.count() == 4
     assert WatchRun.objects.filter(status=WatchRun.Status.PARTIAL).exists()
+    active = WatchRun.objects.get(status=WatchRun.Status.RUNNING)
+    assert active.current_site == "Elite Propiedades"
+    assert active.site_runs.count() == 2
+    assert ManualRunRequest.objects.get(watch_run=active).status == ManualRunRequest.Status.RUNNING
     assert freshness()["stale"] is False
 
 

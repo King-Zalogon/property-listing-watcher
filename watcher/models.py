@@ -563,6 +563,9 @@ class WatchRun(models.Model):
     trigger = models.CharField(max_length=10, choices=Trigger.choices, default=Trigger.CLI)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.RUNNING)
     site_filter = models.CharField(max_length=200, blank=True)
+    sites_total = models.PositiveIntegerField(default=0)
+    current_site = models.CharField(max_length=200, blank=True)
+    current_site_started_at = models.DateTimeField(null=True, blank=True)
     fx_rate = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     fx_source = models.CharField(max_length=80, blank=True)
     new_duplicate_flags = models.PositiveIntegerField(default=0)
@@ -583,12 +586,51 @@ class WatchRun(models.Model):
         return self.finished_at - self.started_at
 
 
+class ManualRunRequest(models.Model):
+    """Durable handoff from the local web UI to its detached crawl worker."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RUNNING = "running", "Running"
+        DONE = "done", "Done"
+        ERROR = "error", "Error"
+
+    site_filter = models.CharField(max_length=200, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    active_key = models.CharField(max_length=8, null=True, blank=True, default="active", editable=False)
+    requested_at = models.DateTimeField(default=timezone.now, db_index=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    worker_pid = models.PositiveIntegerField(null=True, blank=True)
+    watch_run = models.OneToOneField(
+        WatchRun, null=True, blank=True, on_delete=models.SET_NULL, related_name="manual_request"
+    )
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-requested_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["active_key"],
+                condition=models.Q(active_key__isnull=False),
+                name="one_active_manual_run_request",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(status__in=["pending", "running"], active_key="active")
+                    | models.Q(status__in=["done", "error"], active_key__isnull=True)
+                ),
+                name="manual_run_request_active_key_matches_status",
+            ),
+        ]
+
 class SiteRun(models.Model):
     """Per-site outcome within a WatchRun (mirrors ingest.RunReport)."""
 
     class Outcome(models.TextChoices):
         OK = "ok", "OK"
         INCOMPLETE = "incomplete", "Incomplete (no delisting)"
+        TIMED_OUT = "timed_out", "Timed out (no delisting)"
         ANOMALY = "anomaly", "Parse anomaly (paused)"
         SKIPPED = "skipped", "Skipped (paused)"
         FAILED = "failed", "Failed"
@@ -600,6 +642,10 @@ class SiteRun(models.Model):
     site_name = models.CharField(max_length=200)
     outcome = models.CharField(max_length=12, choices=Outcome.choices)
     pages_fetched = models.PositiveIntegerField(default=0)
+    duration_seconds = models.FloatField(default=0)
+    requests_attempted = models.PositiveIntegerField(default=0)
+    retry_count = models.PositiveIntegerField(default=0)
+    last_progress = models.CharField(max_length=200, blank=True)
     seen = models.PositiveIntegerField(default=0)
     new_count = models.PositiveIntegerField(default=0)
     price_changes = models.PositiveIntegerField(default=0)

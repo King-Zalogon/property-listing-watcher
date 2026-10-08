@@ -32,6 +32,8 @@ def _outcome(report):
         return SiteRun.Outcome.FAILED
     if report.anomaly:
         return SiteRun.Outcome.ANOMALY
+    if getattr(report, "timed_out", False):
+        return SiteRun.Outcome.TIMED_OUT
     if not report.complete or getattr(report, "quality_verdict", "ok") == "suspect":
         return SiteRun.Outcome.INCOMPLETE
     return SiteRun.Outcome.OK
@@ -42,6 +44,9 @@ def record_site(run, report):
     return SiteRun.objects.create(
         run=run, site=report.site, site_name=report.site.name, outcome=_outcome(report),
         pages_fetched=report.pages_fetched, seen=report.seen,
+        duration_seconds=report.duration_seconds,
+        requests_attempted=report.requests_attempted,
+        retry_count=report.retry_count, last_progress=report.last_progress,
         new_count=len(report.new_listings), price_changes=len(report.price_changes),
         reactivated=len(report.reactivated), reopened=len(report.reopened),
         delisted=len(report.delisted), note=report.note or "", error=report.error or "",
@@ -55,6 +60,8 @@ def record_skipped(run, site):
 
 def finish_run(run, *, new_duplicate_flags=0, match_alerts=0, health_alerts=0, error=""):
     run.finished_at = timezone.now()
+    run.current_site = ""
+    run.current_site_started_at = None
     run.new_duplicate_flags = new_duplicate_flags
     run.match_alerts_sent = match_alerts
     run.health_alerts_sent = health_alerts
@@ -81,6 +88,8 @@ def summarize(run):
             parts.append(f"{sr.site_name}: parse anomaly, paused")
         elif sr.outcome == SiteRun.Outcome.FAILED:
             parts.append(f"{sr.site_name}: failed ({sr.error})")
+        elif sr.outcome == SiteRun.Outcome.TIMED_OUT:
+            parts.append(f"{sr.site_name}: timed out after {sr.duration_seconds:.0f}s (delisting skipped)")
         else:
             text = (f"{sr.site_name}: {sr.seen} listings checked, {sr.new_count} new, "
                     f"{sr.price_changes} price changes")

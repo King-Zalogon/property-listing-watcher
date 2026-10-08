@@ -3,7 +3,10 @@
 Fetches the FX rate once, ingests each enabled (non-paused) site, runs cross-site
 duplicate detection, and prints a run summary.
 """
+import argparse
+
 from django.core.management.base import BaseCommand
+from django.utils import timezone
 
 from watcher.fetch.fetcher import build_fetcher
 from watcher.models import Site, SiteHealth, WatchRun
@@ -42,6 +45,9 @@ class Command(BaseCommand):
             "--trigger", choices=WatchRun.Trigger.values, default=WatchRun.Trigger.CLI,
             help="Recorded in run history (scheduled_run.bat passes 'scheduled').",
         )
+        parser.add_argument(
+            "--manual-request-id", type=int, help=argparse.SUPPRESS,
+        )
 
     def handle(self, *args, **options):
         preflight.require_migrated()
@@ -62,6 +68,13 @@ class Command(BaseCommand):
         # Every invocation is recorded (WatchRun + per-site SiteRun) so the UI
         # can show run history / "last checked" without parsing this output.
         run = start_run(trigger=options["trigger"], site_filter=options["site"])
+        if options.get("manual_request_id"):
+            from watcher.models import ManualRunRequest
+
+            ManualRunRequest.objects.filter(
+                pk=options["manual_request_id"],
+                status=ManualRunRequest.Status.RUNNING,
+            ).update(watch_run=run)
         try:
             self._handle(run, options)
         except BaseException as exc:  # incl. KeyboardInterrupt: never leave a run "running"
@@ -81,6 +94,9 @@ class Command(BaseCommand):
         sites = Site.objects.filter(enabled=True)
         if options["site"]:
             sites = sites.filter(name__icontains=options["site"])
+        sites = list(sites)
+        run.sites_total = len(sites)
+        run.save(update_fields=["sites_total"])
 
         reports = []
         # ONE fetcher for the whole run: its >=5s throttle then spans every
@@ -91,6 +107,9 @@ class Command(BaseCommand):
         fetcher = build_fetcher()
         try:
             for site in sites:
+                run.current_site = site.name
+                run.current_site_started_at = timezone.now()
+                run.save(update_fields=["current_site", "current_site_started_at"])
                 health = SiteHealth.objects.filter(site=site).first()
                 snapshot = None
                 if health and health.paused and not options["force_paused"]:
@@ -99,6 +118,9 @@ class Command(BaseCommand):
                             self.style.WARNING(f"[{site.name}] paused (anomaly) — skipping. Use --force-paused.")
                         )
                         record_skipped(run, site)
+                        run.current_site = ""
+                        run.current_site_started_at = None
+                        run.save(update_fields=["current_site", "current_site_started_at"])
                         continue
                     self.stdout.write(
                         self.style.NOTICE(f"[{site.name}] paused by an anomaly: retrying it on probation."))
@@ -117,6 +139,9 @@ class Command(BaseCommand):
                 if report is not None:
                     reports.append(report)
                     record_site(run, report)
+                run.current_site = ""
+                run.current_site_started_at = None
+                run.save(update_fields=["current_site", "current_site_started_at"])
             if not options["no_repair"]:
                 self._repair(sites, fetcher)
         finally:
@@ -166,6 +191,12 @@ class Command(BaseCommand):
             f"price_changes={len(report.price_changes)} delisted={len(report.delisted)} "
             f"complete={report.complete} quality={report.quality_verdict}"
         ))
+        if report.timed_out:
+            self.stdout.write(self.style.WARNING(
+                f"    site budget reached after {report.duration_seconds:.1f}s; "
+                f"requests={report.requests_attempted} retries={report.retry_count}; "
+                "delisting skipped"
+            ))
         if report.attribute_coverage:
             coverage = "; ".join(
                 f"{name}={item['present']}/{item['total']}"

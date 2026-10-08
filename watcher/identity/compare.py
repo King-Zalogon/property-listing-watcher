@@ -12,11 +12,15 @@ false positives and must hold whatever the probabilistic weights say:
 * the address block key must be equal and non-degenerate (Prompt #21, Issues
   #43 and #65: a street with no number, a legacy "0" key, a "<month> de <year>"
   street);
-* two *exact* door numbers that differ are different buildings (Issue #44);
-* only listings on different sites are compared (a site does not publish the
-  same unit twice; relists are handled separately).
+* two *exact* door numbers that differ are different buildings (Issue #44), and two
+  listings that both name a floor/unit and disagree are different flats;
+* a site doesn't publish the same unit twice *at the same time*: two listings of one
+  site are only compared as a **relist** (one ended before the other began, within
+  ``RELIST_WINDOW``), which is how agencies reset a listing's age.
 """
+import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from ..normalize import (
@@ -25,6 +29,12 @@ from ..normalize import (
     exact_house_number,
     key_has_house_block,
 )
+
+# A listing that reappears within this window after the previous one ended is a relist candidate.
+RELIST_WINDOW = timedelta(days=180)
+# Crawls are a few hours apart: a new id seen this soon before the old one's last sighting
+# still counts as "after" it.
+OVERLAP_TOLERANCE = timedelta(days=2)
 
 
 @dataclass(frozen=True)
@@ -39,6 +49,31 @@ class Record:
     rooms: int | None
     usd: Decimal | None
     agency: str
+    first_seen: datetime | None = None
+    last_seen: datetime | None = None
+    live: bool = True         # active or reserved; False = delisted
+    floor: str = ""           # "PB", "5"... from the address or the listing's floor attribute
+    unit: str = ""            # the unit letter/number on that floor ("D" in "5ºD")
+
+
+# What follows the house number: "5ºD", "PB B", "- 2° C", "1°3", "3 piso A".
+_UNIT_RE = re.compile(
+    r"(?:^|[\s,-])(?:(?P<pb>p\.?\s?b\.?|planta\s+baja)|(?P<floor>\d{1,2})\s*(?:[º°o]|piso)\.?)"
+    r"\s*-?\s*(?P<unit>[a-z](?![a-z])|\d{1,2}(?!\d))?", re.IGNORECASE)
+
+
+def unit_of(address, floor_attr=""):
+    """(floor, unit) a listing names, "" when it doesn't. Read from the text after the house
+    number ("Av. San Martin 7433 5ºD" -> ("5", "D"); "Victorica al 3136 PB B" -> ("PB", "B")),
+    else the floor attribute extracted from the page (#231)."""
+    tokens = (address or "").replace(",", " ").split()
+    idx = max((i for i, t in enumerate(tokens) if t.isdigit() and 3 <= len(t) <= 5), default=None)
+    rest = " ".join(tokens[idx + 1:]) if idx is not None else ""
+    m = _UNIT_RE.search(" " + rest) if rest else None
+    if m:
+        floor = "PB" if m.group("pb") else str(int(m.group("floor")))
+        return floor, (m.group("unit") or "").upper()
+    return (floor_attr or "").strip().upper(), ""
 
 
 def _norm(text):
@@ -63,6 +98,11 @@ def record_for(listing):
         rooms=obs.rooms if obs else None,
         usd=obs.usd_price if obs else None,
         agency=_norm(listing.source_agency),
+        first_seen=listing.first_seen,
+        last_seen=listing.last_seen,
+        live=listing.status != "delisted",
+        **dict(zip(("floor", "unit"), unit_of(listing.address_block, (obs.floor if obs else "") or ""),
+                   strict=True)),
     )
 
 
@@ -78,17 +118,47 @@ def is_degenerate_key(key):
     return not key_has_house_block(key)
 
 
+def overlapping(a, b):
+    """Both were published at the same time (beyond the crawl-interval tolerance)."""
+    if a.live and b.live:
+        return True
+    if None in (a.first_seen, a.last_seen, b.first_seen, b.last_seen):
+        return True
+    earlier, later = (a, b) if a.first_seen <= b.first_seen else (b, a)
+    return later.first_seen + OVERLAP_TOLERANCE < earlier.last_seen
+
+
+def relist_gap(a, b):
+    """For a pair that didn't overlap: how long after the earlier one ended the later one began."""
+    earlier, later = (a, b) if a.first_seen <= b.first_seen else (b, a)
+    return later.first_seen - earlier.last_seen
+
+
+def is_relist(a, b):
+    return not overlapping(a, b)
+
+
 def candidate(a, b):
     """True when the pair may be the same unit and is worth scoring (blocking + hard rules)."""
-    if a.site_id == b.site_id:
+    if not (a.live or b.live):
         return False
+    if is_relist(a, b):
+        if relist_gap(a, b) > RELIST_WINDOW:
+            return False
+    elif a.site_id == b.site_id:
+        return False                   # one site, at the same time: two units
     if a.property_type != b.property_type:
         return False
     if is_degenerate_key(a.block_key) or is_degenerate_key(b.block_key) or a.block_key != b.block_key:
         return False
     # Same 100-block, but two precise door numbers that differ are different buildings
-    # ("Victorica al 3136" vs "Victorica 3140", Issue #44).
-    return not (a.door is not None and b.door is not None and a.door != b.door)
+    # ("Victorica al 3136" vs "Victorica 3140", Issue #44), and two listings that both name
+    # a floor/unit and disagree are different flats ("7433 5ºD" vs "7433 8ºD").
+    return not (different_doors(a, b) or unit_level(a, b) == "diff")
+
+
+def different_doors(a, b):
+    return a.door is not None and b.door is not None and a.door != b.door
 
 
 def _relative_gap(x, y):
@@ -124,7 +194,22 @@ def m2_level(a, b):
 def rooms_level(a, b):
     if a.rooms is None or b.rooms is None:
         return None
-    return "eq" if a.rooms == b.rooms else "diff"
+    if a.rooms == b.rooms:
+        return "eq"
+    # Off by one is what "ambientes" on one site and "dormitorios" on the other look like
+    # (a 2-ambiente flat has 1 bedroom): weak evidence, unlike a bigger gap (owner data, 2026-10-08).
+    return "diff1" if abs(a.rooms - b.rooms) == 1 else "diff2"
+
+
+def unit_level(a, b):
+    """Floor and unit, when both listings name them: a different floor or unit is a different flat."""
+    if not a.floor or not b.floor:
+        return None
+    if a.floor != b.floor:
+        return "diff"
+    if a.unit and b.unit:
+        return "same" if a.unit == b.unit else "diff"
+    return None
 
 
 def price_level(a, b):
@@ -152,6 +237,7 @@ COMPARISONS = {
     "rooms": rooms_level,
     "price": price_level,
     "agency": agency_level,
+    "unit": unit_level,
 }
 
 
