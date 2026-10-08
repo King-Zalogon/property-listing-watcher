@@ -17,6 +17,7 @@ from ..models import (
     Currency,
     Listing,
     ListingStatus,
+    ManualRunRequest,
     Observation,
     Operation,
     Platform,
@@ -211,8 +212,7 @@ def build_demo_data():
 
 
 def _demo_runs(sites, now):
-    """Three recent runs: a clean scheduled one, a manual single-site one, and
-    the latest scheduled run where Elite hit a parse anomaly."""
+    """Recent finished runs plus an active manual run with partial progress."""
     specs = [
         (now - timedelta(hours=26), WatchRun.Trigger.SCHEDULED, "", [
             ("hakim", SiteRun.Outcome.OK, 70, 1, 0), ("mandia", SiteRun.Outcome.OK, 48, 2, 1),
@@ -237,3 +237,22 @@ def _demo_runs(sites, now):
                 new_count=new, price_changes=changes,
                 note=("0 of 24 cards had a price — selector drift?"
                       if outcome == SiteRun.Outcome.ANOMALY else ""))
+
+    started = now - timedelta(minutes=2)
+    active_run = WatchRun.objects.create(
+        started_at=started, trigger=WatchRun.Trigger.MANUAL,
+        status=WatchRun.Status.RUNNING, sites_total=3, current_site=sites["elite"].name,
+        current_site_started_at=now - timedelta(seconds=35),
+    )
+    for key, seen, new_count, price_changes in (
+        ("hakim", 71, 1, 1), ("mandia", 49, 1, 0),
+    ):
+        SiteRun.objects.create(
+            run=active_run, site=sites[key], site_name=sites[key].name,
+            outcome=SiteRun.Outcome.OK, pages_fetched=3, seen=seen,
+            new_count=new_count, price_changes=price_changes,
+        )
+    ManualRunRequest.objects.create(
+        status=ManualRunRequest.Status.RUNNING,
+        requested_at=started, started_at=started, watch_run=active_run,
+    )

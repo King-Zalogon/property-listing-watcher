@@ -1,4 +1,5 @@
 """Durable async worker and Sites-page entry point for manual crawls."""
+import json
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -165,7 +166,102 @@ def test_run_now_requires_login(client, site):
     assert response.url.startswith("/admin/login/")
 
 
-def test_sites_page_shows_run_in_progress_banner(admin_client):
+def test_sites_page_shows_manual_request_status_instead_of_generic_banner(admin_client):
     ManualRunRequest.objects.create()
     response = admin_client.get("/sites/")
-    assert b"A run is already in progress" in response.content
+    assert b"Latest manual run" in response.content
+    assert b"Run queued; waiting for the worker." in response.content
+    assert b"A run is already in progress" not in response.content
+
+
+def test_sites_page_renders_persisted_manual_run_and_results(admin_client, site):
+    run = start_run(trigger=WatchRun.Trigger.MANUAL, site_filter=site.name)
+    run.sites_total = 1
+    run.current_site = site.name
+    run.save(update_fields=["sites_total", "current_site"])
+    SiteRun.objects.create(
+        run=run, site=site, site_name=site.name, outcome=SiteRun.Outcome.OK, seen=70, new_count=2
+    )
+    manual_request = ManualRunRequest.objects.create(status=ManualRunRequest.Status.RUNNING)
+    manual_request.watch_run = run
+    manual_request.save(update_fields=["watch_run"])
+
+    response = admin_client.get("/sites/")
+
+    assert b"Latest manual run" in response.content
+    assert b"Checking Hakim" in response.content
+    assert b"Hakim" in response.content
+    assert b"OK" in response.content
+    assert b"aria-live=\"polite\"" in response.content
+    assert b'title="Run every enabled site now" disabled' in response.content
+
+
+def test_manual_run_status_endpoint_requires_login(client):
+    response = client.get("/sites/run/status/")
+    assert response.status_code == 302
+    assert response.url.startswith("/admin/login/")
+
+
+def test_manual_run_status_endpoint_reports_only_run_progress(admin_client, site):
+    run = start_run(trigger=WatchRun.Trigger.MANUAL, site_filter=site.name)
+    run.sites_total = 3
+    run.current_site = site.name
+    run.save(update_fields=["sites_total", "current_site"])
+    SiteRun.objects.create(
+        run=run, site=site, site_name=site.name, outcome=SiteRun.Outcome.OK, seen=70, new_count=2
+    )
+    manual_request = ManualRunRequest.objects.create(status=ManualRunRequest.Status.RUNNING)
+    manual_request.watch_run = run
+    manual_request.save(update_fields=["watch_run"])
+
+    response = admin_client.get("/sites/run/status/")
+    payload = json.loads(response.content)
+
+    assert response.status_code == 200
+    assert response["Cache-Control"] == "no-store"
+    assert payload["state"] == "running"
+    assert payload["current_site"] == "Hakim"
+    assert payload["sites_done"] == 1
+    assert payload["sites_total"] == 3
+    assert payload["results"] == [{
+        "site": "Hakim", "outcome": "OK", "seen": 70, "new": 2,
+        "price_changes": 0, "error": "", "note": "",
+    }]
+
+
+def test_manual_run_status_endpoint_is_read_only(admin_client):
+    assert admin_client.post("/sites/run/status/").status_code == 405
+
+
+@pytest.mark.parametrize(
+    ("request_status", "run_status", "expected"),
+    [
+        (ManualRunRequest.Status.PENDING, None, "pending"),
+        (ManualRunRequest.Status.RUNNING, None, "running"),
+        (ManualRunRequest.Status.DONE, WatchRun.Status.OK, "completed"),
+        (ManualRunRequest.Status.DONE, WatchRun.Status.PARTIAL, "partial"),
+        (ManualRunRequest.Status.ERROR, WatchRun.Status.FAILED, "error"),
+    ],
+)
+def test_manual_run_status_endpoint_maps_all_terminal_states(
+    admin_client, request_status, run_status, expected,
+):
+    run = None
+    if run_status:
+        run = WatchRun.objects.create(
+            trigger=WatchRun.Trigger.MANUAL, status=run_status,
+            finished_at=timezone.now() if run_status != WatchRun.Status.RUNNING else None,
+        )
+    ManualRunRequest.objects.create(
+        status=request_status,
+        active_key="active" if request_status in (ManualRunRequest.Status.PENDING,
+                                                   ManualRunRequest.Status.RUNNING) else None,
+        watch_run=run,
+        finished_at=timezone.now() if request_status in (ManualRunRequest.Status.DONE,
+                                                          ManualRunRequest.Status.ERROR) else None,
+    )
+
+    response = admin_client.get("/sites/run/status/")
+
+    assert response.status_code == 200
+    assert json.loads(response.content)["state"] == expected

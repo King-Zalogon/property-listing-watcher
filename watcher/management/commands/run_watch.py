@@ -6,6 +6,7 @@ duplicate detection, and prints a run summary.
 import argparse
 
 from django.core.management.base import BaseCommand
+from django.utils import timezone
 
 from watcher.fetch.fetcher import build_fetcher
 from watcher.models import Site, SiteHealth, WatchRun
@@ -93,6 +94,9 @@ class Command(BaseCommand):
         sites = Site.objects.filter(enabled=True)
         if options["site"]:
             sites = sites.filter(name__icontains=options["site"])
+        sites = list(sites)
+        run.sites_total = len(sites)
+        run.save(update_fields=["sites_total"])
 
         reports = []
         # ONE fetcher for the whole run: its >=5s throttle then spans every
@@ -103,6 +107,9 @@ class Command(BaseCommand):
         fetcher = build_fetcher()
         try:
             for site in sites:
+                run.current_site = site.name
+                run.current_site_started_at = timezone.now()
+                run.save(update_fields=["current_site", "current_site_started_at"])
                 health = SiteHealth.objects.filter(site=site).first()
                 snapshot = None
                 if health and health.paused and not options["force_paused"]:
@@ -111,6 +118,9 @@ class Command(BaseCommand):
                             self.style.WARNING(f"[{site.name}] paused (anomaly) — skipping. Use --force-paused.")
                         )
                         record_skipped(run, site)
+                        run.current_site = ""
+                        run.current_site_started_at = None
+                        run.save(update_fields=["current_site", "current_site_started_at"])
                         continue
                     self.stdout.write(
                         self.style.NOTICE(f"[{site.name}] paused by an anomaly: retrying it on probation."))
@@ -129,6 +139,9 @@ class Command(BaseCommand):
                 if report is not None:
                     reports.append(report)
                     record_site(run, report)
+                run.current_site = ""
+                run.current_site_started_at = None
+                run.save(update_fields=["current_site", "current_site_started_at"])
             if not options["no_repair"]:
                 self._repair(sites, fetcher)
         finally:
