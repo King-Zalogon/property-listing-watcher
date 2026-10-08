@@ -59,7 +59,7 @@ keys (Prompt #21, #43, #65) and different exact door numbers in the same block (
 
    | Probability | What happens |
    |---|---|
-   | ≥ 0.98, with same-basis m² within 3% and no rooms conflict | linked to one `Property` without review, shown under "Linked automatically" |
+   | ≥ 0.98, with same-basis m² within 3%, no rooms conflict, not a garage/storage unit | linked to one `Property` without review, shown under "Linked automatically" |
    | 0.35 – 0.98 | review queue, with the score and per-feature evidence |
    | < 0.35 | kept separate |
 

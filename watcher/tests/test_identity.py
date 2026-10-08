@@ -402,3 +402,13 @@ def test_resolve_identities_lists_the_pairs_it_would_link(sites, capsys):
     call_command("resolve_identities", "--dry-run", "--list", "auto")
     out = capsys.readouterr().out
     assert "would link 1 automatically" in out and "Hakim: Departamento · Bauness 2345" in out
+
+
+def test_identical_garages_are_reviewed_never_linked_by_the_model(sites):
+    # A building has many identical cocheras at one price (Riobamba al 1000, owner data 2026-10-08).
+    a = _listing(sites[0], "1", "Riobamba 1050", price="25000", m2="12", rooms=None, ptype="Cochera")
+    b = _listing(sites[1], "2", "Riobamba 1050", price="25000", m2="12", rooms=None, ptype="Cochera")
+    result = resolve()
+    a, b = _refresh(a, b)
+    assert result.linked == [] and a.property_id != b.property_id
+    assert _flag(a, b).status == Status.PENDING
