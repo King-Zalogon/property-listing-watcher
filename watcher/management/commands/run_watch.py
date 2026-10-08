@@ -166,6 +166,13 @@ class Command(BaseCommand):
             f"price_changes={len(report.price_changes)} delisted={len(report.delisted)} "
             f"complete={report.complete}"
         ))
+        if report.attribute_coverage:
+            coverage = "; ".join(
+                f"{name}={item['present']}/{item['total']}"
+                + (f" ({item['percent']:.0f}%)" if item["percent"] is not None else "")
+                for name, item in report.attribute_coverage.items()
+            )
+            self.stdout.write(f"    attribute coverage: {coverage}")
         for ch in report.price_changes:
             pct = f"{ch.pct:+.1f}%" if ch.pct is not None else "n/a"
             self.stdout.write(

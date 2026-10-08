@@ -177,6 +177,27 @@ def test_dismiss_moves_listing_to_dismissed(page, cloud):
     expect(page.locator("article.match")).to_have_count(2)
 
 
+def test_one_flat_on_two_sites_is_one_card_and_triage_applies_to_both(page, cloud):
+    """Issue #232: Hakim's and Elite's Triunvirato 4521 are one Property: one card, "Also at" the
+    other agency, and dismissing the card dismisses both listings."""
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Triunvirato 4521")
+    expect(card).to_have_count(1)
+    expect(card.locator(".also-at")).to_contain_text("Also at:")
+    expect(card.locator(".also-at a")).to_have_attribute("target", "_blank")
+    # "Open (N)" counts cards (flats), not listings: N is the number of cards shown.
+    open_button = page.locator(".segmented button").first
+    expect(open_button).to_have_text(f"Open ({page.locator('article.match').count()})")
+    try:
+        card.get_by_role("button", name="✕ Dismiss").click()
+        page.wait_for_selector("text=Dismissed (2)")
+        assert cloud.psql("select count(*) from triage t join listings l on l.id = t.listing_id "
+                          "where l.publication_id in ('7001', 'e-93') and t.dismissed_at is not null") == "2"
+    finally:
+        cloud.psql("update triage set dismissed_at = null where listing_id in "
+                   "(select id from listings where publication_id in ('7001', 'e-93'))")
+
+
 def test_listing_page_chart_and_note(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
@@ -187,6 +208,55 @@ def test_listing_page_chart_and_note(page, cloud):
     page.get_by_role("button", name="Save note").click()
     page.wait_for_selector("text=Note saved.")
     assert cloud.psql("select note from triage where listing_id = 2") == "Call Monday"
+
+
+def test_listing_facts_on_cards_and_detail_are_normalized_and_provenanced(page, cloud):
+    from urllib.parse import urlsplit
+
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Hakim Propiedades").filter(has_text="Monroe al 5100")
+    expect(card).to_contain_text("Monthly expenses: ARS 125,000.5")
+    expect(card).to_contain_text("No garage")
+    expect(card).to_contain_text("Has a balcony")
+
+    page.goto(cloud.url + "/#/listing/2")
+    expect(page.locator("#listing-facts-title")).to_have_text("Listing facts")
+    facts = page.locator(".listing-facts")
+    expect(facts).to_contain_text("ARS 125,000.5")
+    expect(facts).to_contain_text("12 years")
+    expect(facts).to_contain_text("No garage")
+    expect(facts).to_contain_text("Not a new build")
+    expect(facts).not_to_contain_text("Terrace")
+    expect(facts).to_contain_text("Rear-facing")
+    expect(facts).to_contain_text("61.5 m²")
+    expect(facts).to_contain_text("67 m²")
+    expect(facts.locator("details summary")).to_have_text("How these facts were obtained")
+    facts.locator("details summary").focus()
+    expect(facts.locator("details summary")).to_be_focused()
+    facts.locator("details summary").press("Enter")
+    expect(facts.locator("details")).to_have_attribute("open", "")
+    expect(facts.locator("details")).to_contain_text("Structured data from the site")
+    expect(facts.locator("details")).to_contain_text("Listing text")
+    assert page.locator(".listing-facts img").count() == 0
+    assert "OPORTUNIDAD PH" not in page.locator("main").inner_text()
+    assert all(urlsplit(url).netloc == urlsplit(cloud.url).netloc for url in requests), requests
+    page.set_viewport_size({"width": 360, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_listings_without_facts_omit_unknown_values(page, cloud):
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Av. Triunvirato 4521")
+    assert card.locator(".match-facts").count() == 0
+    page.goto(cloud.url + "/#/listing/1")
+    expect(page.locator("main h1")).to_contain_text("Av. Triunvirato 4521")
+    facts = page.locator(".listing-facts")
+    expect(facts).to_contain_text("Covered area")
+    expect(facts).to_contain_text("42 m²")
+    expect(facts).not_to_contain_text("Garage")
+    expect(facts).not_to_contain_text("Terrace")
 
 
 def test_request_a_site(page, cloud):
@@ -335,7 +405,7 @@ def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, c
         rows = page.locator("#all-table tbody tr")   # expect(...).to_have_count waits for the re-render (#202)
         pager = page.locator("#all-pager")
         expect(rows).to_have_count(50)                                   # 50 by default
-        expect(page.locator("#all-range")).to_have_text("Showing 1–50 of 140.")
+        expect(page.locator("#all-range")).to_have_text("Showing 1–50 of 141.")
         expect(pager).to_contain_text("Page 1 of 3")
         pager.get_by_role("button", name="Next ›").click()
         expect(pager).to_contain_text("Page 2 of 3")
@@ -343,8 +413,8 @@ def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, c
         assert "page=2" in page.url
         pager.get_by_role("button", name="3", exact=True).click()
         expect(pager).to_contain_text("Page 3 of 3")
-        expect(page.locator("#all-range")).to_have_text("Showing 101–140 of 140.")
-        expect(rows).to_have_count(40)
+        expect(page.locator("#all-range")).to_have_text("Showing 101–141 of 141.")
+        expect(rows).to_have_count(41)
         expect(pager.get_by_role("button", name="Next ›")).to_be_disabled()
 
         page.get_by_label("Per page").select_option("25")                # a new size goes back to page 1
@@ -507,6 +577,7 @@ def test_the_viewer_is_translated_across_sections_in_spanish(browser, cloud):
         pg.wait_for_selector("article.match")
         expect(pg.locator("header.topbar a[data-nav=matches]")).to_contain_text("Coincidencias")
         assert pg.locator("header.topbar").get_by_role("link", name="Volver a Zalonline").count() == 1
+        expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "EN — Cambiar idioma")
         expect(pg.locator("footer [data-i18n='footer.copy']")).to_contain_text("Visor privado")
         assert pg.locator("#app-version").count() == 1
         assert pg.locator("html").get_attribute("lang") == "es"
@@ -517,8 +588,13 @@ def test_the_viewer_is_translated_across_sections_in_spanish(browser, cloud):
             pg.goto(cloud.url + "/#" + path)
             expect(pg.locator("main h1")).to_have_text(heading)
         pg.goto(cloud.url + "/#/listing/2")
+        expect(pg.locator("#listing-facts-title")).to_have_text("Datos de la publicación")
+        expect(pg.locator(".listing-facts")).to_contain_text("Sin cochera")
         expect(pg.locator("main h2").filter(has_text="Historial de precios")).to_be_visible()
         pg.locator("#lang-toggle").click()
+        expect(pg.locator("#listing-facts-title")).to_have_text("Listing facts")
+        expect(pg.locator(".listing-facts")).to_contain_text("No garage")
+        expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "ES — Change language")
         expect(pg.locator("main h2").filter(has_text="Price history")).to_be_visible()
         assert pg.locator("html").get_attribute("lang") == "en"
     finally:
@@ -757,7 +833,7 @@ def test_all_listings_page_and_the_no_neighborhood_filter(page, cloud):
     page.goto(cloud.url + "/#/all")
     page.wait_for_selector("#all-table tbody tr")
     assert page.locator("h1").inner_text() == "All listings"
-    assert page.locator("#all-table tbody tr").count() == 10         # all demo listings, matching or not
+    assert page.locator("#all-table tbody tr").count() == 11         # all demo listings, matching or not
     page.select_option("select >> nth=0", value="__none__")
     expect(page.locator("#all-table tbody tr")).to_have_count(1)
     expect(page.locator("#all-table tbody tr")).to_contain_text("Cabildo al 3200")

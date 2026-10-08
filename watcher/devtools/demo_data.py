@@ -37,7 +37,7 @@ FX_RATE = Decimal("1200")
 # (site key, pub id, type, neighborhood, address, rooms, m2, currency,
 #  price history oldest->newest, status, seen, days since first seen)
 _LISTINGS = [
-    ("hakim", "7001", "Departamento", "Villa Urquiza", "Av. Triunvirato al 4500",
+    ("hakim", "7001", "Departamento", "Villa Urquiza", "Av. Triunvirato 4521",
      2, "42", "USD", ["69000"], "active", False, 0),
     ("hakim", "7002", "Departamento", "Villa Urquiza", "Monroe al 5100",
      3, "61.5", "USD", ["84000", "82000", "82000", "78500"], "active", False, 12),
@@ -56,6 +56,9 @@ _LISTINGS = [
      2, "50", "USD", ["71000"], "active", False, 2),  # outside neighborhoods
     ("elite", "e-91", "Departamento", "Villa Urquiza", "Olazábal al 4900",
      2, "44", "USD", ["64000", "60000"], "active", True, 20),
+    # The same flat as Hakim's 7001 (Issue #232): linked automatically, shown as one card.
+    ("elite", "e-93", "Departamento", "Villa Urquiza", "Triunvirato 4521",
+     2, "42", "USD", ["69500"], "active", False, 1),
     # No neighborhood (as on the Antar/Bercovich/Cohen sites): never matches a neighborhood
     # filter, so it only shows on the All listings page (Issue #137).
     ("elite", "e-92", "Departamento", "", "Cabildo al 3200",
@@ -135,7 +138,7 @@ def build_demo_data():
             native = Decimal(price)
             usd = native / FX_RATE if currency == Currency.ARS else None
             usd_price = usd if usd is not None else native
-            Observation.objects.create(
+            observation = Observation.objects.create(
                 listing=listing, native_price=native, native_currency=currency,
                 covered_m2=Decimal(m2), surface_kind=SurfaceKind.COVERED, rooms=rooms,
                 usd_equivalent=usd.quantize(Decimal("0.01")) if usd is not None else None,
@@ -146,6 +149,27 @@ def build_demo_data():
                 # Older observations first; the newest one lands "now".
                 scraped_at=first_seen + (now - first_seen) * (i / max(len(prices) - 1, 1))
                 if len(prices) > 1 else first_seen)
+            if pub_id == "7002" and i == len(prices) - 1:
+                observation.expensas_ars = Decimal("125000.50")
+                observation.age_years = 12
+                observation.a_estrenar = False
+                observation.garage = False
+                observation.balcony = True
+                observation.terrace = None
+                observation.floor = "5"
+                observation.disposition = "rear"
+                observation.orientation = "NE"
+                observation.apto_credito = True
+                observation.amenities = ["elevator", "sum"]
+                observation.bathrooms = 1
+                observation.covered_m2 = Decimal("61.50")
+                observation.total_m2 = Decimal("67")
+                observation.attribute_sources = {
+                    "expensas_ars": "structured", "garage": "description",
+                    "balcony": "structured", "apto_credito": "description",
+                    "orientation": "structured", "amenities": "structured",
+                }
+                observation.save()
         listings[pub_id] = listing
 
     # Triage states: one dismissed listing, one with a private note.

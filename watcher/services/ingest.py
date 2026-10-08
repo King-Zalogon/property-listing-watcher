@@ -16,6 +16,7 @@ from ..models import (
     SiteHealth,
 )
 from ..normalize import address_block_key, compute_cost_per_m2
+from ..platforms.attributes import attribute_coverage
 from ..platforms.registry import resolve_adapter
 from . import site_quality
 from .changes import apply_delisting, detect_price_change
@@ -36,6 +37,7 @@ class RunReport:
     anomaly: bool = False
     error: str = ""  # set by run_watch when the crawl raised (operational alert)
     note: str = ""
+    attribute_coverage: dict = field(default_factory=dict)
 
 
 def build_adapter(site, client):
@@ -115,6 +117,20 @@ def _create_observation(listing, pl, fx):
         total_m2=pl.total_m2,
         surface_kind=pl.surface_kind,
         rooms=pl.rooms,
+        expensas_ars=getattr(pl, "expensas_ars", None),
+        age_years=getattr(pl, "age_years", None),
+        a_estrenar=getattr(pl, "a_estrenar", None),
+        garage=getattr(pl, "garage", None),
+        balcony=getattr(pl, "balcony", None),
+        terrace=getattr(pl, "terrace", None),
+        floor=getattr(pl, "floor", ""),
+        disposition=getattr(pl, "disposition", ""),
+        orientation=getattr(pl, "orientation", ""),
+        apto_credito=getattr(pl, "apto_credito", None),
+        amenities=getattr(pl, "amenities", None),
+        bathrooms=getattr(pl, "bathrooms", None),
+        main_photo_url=getattr(pl, "main_photo_url", ""),
+        attribute_sources=getattr(pl, "attribute_sources", {}),
     )
     if pl.native_currency == Currency.ARS and pl.native_price is not None and fx:
         obs.usd_equivalent = fx.to_usd(pl.native_price)
@@ -157,6 +173,8 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     report.pages_fetched = result.pages_fetched
     report.complete = result.complete
     report.note = result.note
+    report.attribute_coverage = attribute_coverage(result.listings)
+    report.seen = sum(pl.has_core_fields() for pl in result.listings)
 
     # Breakage: pause + alert, write nothing (kickstart §6).
     if result.anomaly:
