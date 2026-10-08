@@ -83,12 +83,16 @@ def test_screenshot_ui_end_to_end(tmp_path):
 
 @pytest.mark.django_db
 def test_demo_data_includes_run_history():
-    from watcher.models import WatchRun
+    from watcher.models import ManualRunRequest, WatchRun
     from watcher.services.run_log import freshness
 
     build_demo_data()
-    assert WatchRun.objects.count() == 3
+    assert WatchRun.objects.count() == 4
     assert WatchRun.objects.filter(status=WatchRun.Status.PARTIAL).exists()
+    active = WatchRun.objects.get(status=WatchRun.Status.RUNNING)
+    assert active.current_site == "Elite Propiedades"
+    assert active.site_runs.count() == 2
+    assert ManualRunRequest.objects.get(watch_run=active).status == ManualRunRequest.Status.RUNNING
     assert freshness()["stale"] is False
 
 

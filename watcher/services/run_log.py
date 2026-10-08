@@ -55,6 +55,8 @@ def record_skipped(run, site):
 
 def finish_run(run, *, new_duplicate_flags=0, match_alerts=0, health_alerts=0, error=""):
     run.finished_at = timezone.now()
+    run.current_site = ""
+    run.current_site_started_at = None
     run.new_duplicate_flags = new_duplicate_flags
     run.match_alerts_sent = match_alerts
     run.health_alerts_sent = health_alerts
