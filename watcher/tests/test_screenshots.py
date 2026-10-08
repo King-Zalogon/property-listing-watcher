@@ -26,7 +26,6 @@ def test_demo_data_covers_every_page_state():
     matches = all_matches()
     assert len(matches) == 9                      # in-range listings across both searches
     # One flat on two sites (Issue #232): linked automatically, and a pair waiting for review.
-    from watcher.models import DuplicateFlag
     assert set(DuplicateFlag.objects.values_list("status", flat=True)) == {"auto", "pending"}
     assert any(len(m.searches) == 2 for m in matches)
     assert any(m.is_new for m in matches)
