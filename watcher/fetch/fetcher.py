@@ -3,13 +3,18 @@
 ``Fetcher`` is the bare transport (throttle + retry). ``SiteClient`` binds a
 Fetcher to one Site and enforces that site's robots.txt on every request.
 """
+import json
+import logging
 import time
+from contextlib import contextmanager
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from watcher.services import crawl_lock
 
+from .exceptions import CrawlBudgetExceeded
 from .netguard import check_url
 from .robots import load_robots
 
@@ -18,6 +23,28 @@ _RETRY_STATUSES = {429, 500, 502, 503, 504}
 # Redirects followed by hand, so each hop can be checked against the netguard (Issue #161).
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _MAX_REDIRECTS = 5
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class CrawlTelemetry:
+    site_name: str
+    started_at: float
+    deadline: float
+    requests_attempted: int = 0
+    pages_fetched: int = 0
+    retry_count: int = 0
+    last_progress: str = ""
+
+    @property
+    def elapsed_seconds(self):
+        return max(0.0, time.monotonic() - self.started_at)
+
+    def check_deadline(self):
+        if time.monotonic() >= self.deadline:
+            raise CrawlBudgetExceeded(
+                f"site crawl exceeded its {self.deadline - self.started_at:.0f}s budget"
+            )
 
 
 class RobotsDisallowed(Exception):
@@ -40,6 +67,48 @@ class Fetcher:
             **extra,
         )
         self._last_request = 0.0
+        self._crawl_telemetry = None
+
+    @contextmanager
+    def crawl_context(self, site, budget_seconds):
+        """Track one sequential site's request costs and enforce its deadline."""
+        started = time.monotonic()
+        telemetry = CrawlTelemetry(
+            site_name=site.name, started_at=started, deadline=started + budget_seconds,
+        )
+        previous = self._crawl_telemetry
+        self._crawl_telemetry = telemetry
+        try:
+            yield telemetry
+        finally:
+            self._crawl_telemetry = previous
+
+    def _before_request(self):
+        if self._crawl_telemetry is not None:
+            self._crawl_telemetry.check_deadline()
+
+    def _record_request_attempt(self):
+        telemetry = self._crawl_telemetry
+        if telemetry is None:
+            return None
+        telemetry.requests_attempted += 1
+        return telemetry
+
+    def _record_request_progress(self, telemetry):
+        if telemetry is None:
+            return
+        telemetry.last_progress = f"request {telemetry.pages_fetched + 1} completed"
+        telemetry.pages_fetched += 1
+        event = {
+            "event": "site_crawl_progress",
+            "site_name": telemetry.site_name,
+            "elapsed_seconds": round(telemetry.elapsed_seconds, 2),
+            "pages_fetched": telemetry.pages_fetched,
+            "requests_attempted": telemetry.requests_attempted,
+            "retry_count": telemetry.retry_count,
+            "last_progress": telemetry.last_progress,
+        }
+        logger.info("site_crawl_progress %s", json.dumps(event, ensure_ascii=False))
 
     def _throttle(self):
         wait = self.delay - (time.monotonic() - self._last_request)
@@ -52,6 +121,7 @@ class Fetcher:
         self._throttle()
         last_exc = None
         for attempt in range(1, self.max_retries + 1):
+            self._before_request()
             from django.conf import settings
 
             state_lease_check = settings.WATCHER.get("STATE_LEASE_CHECK")
@@ -59,31 +129,41 @@ class Fetcher:
                 state_lease_check()
             crawl_lock.heartbeat()  # Issue #61: a live, progressing crawl is never taken over
             try:
+                telemetry = self._crawl_telemetry
                 resp = self._send_get(url, headers, redirect_guard=redirect_guard)
                 self._last_request = time.monotonic()
                 crawl_lock.heartbeat()
                 if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
+                    if telemetry is not None:
+                        telemetry.retry_count += 1
                     time.sleep(self.delay * attempt)
                     continue
+                self._record_request_progress(telemetry)
                 return resp
             except httpx.RequestError as exc:
                 last_exc = exc
                 self._last_request = time.monotonic()
                 if attempt < self.max_retries:
+                    if self._crawl_telemetry is not None:
+                        self._crawl_telemetry.retry_count += 1
                     time.sleep(self.delay * attempt)
         raise last_exc
 
     def _send_get(self, url, headers, redirect_guard=None):
         """Follow redirects manually when a network or site-policy guard is active."""
         if self.guard is None and redirect_guard is None:
+            self._before_request()
+            self._record_request_attempt()
             return self._client.get(url, headers=headers)
 
         current_url = url
         current_prechecked = False
         for _ in range(_MAX_REDIRECTS + 1):
+            self._before_request()
             if self.guard is not None and not current_prechecked:
                 self.guard(current_url)
             current_prechecked = False
+            self._record_request_attempt()
             resp = self._client.get(current_url, headers=headers, follow_redirects=False)
             location = resp.headers.get("location")
             if resp.status_code not in _REDIRECT_STATUSES or not location:
@@ -107,21 +187,28 @@ class Fetcher:
         self._throttle()
         last_exc = None
         for attempt in range(1, self.max_retries + 1):
+            self._before_request()
             crawl_lock.heartbeat()
             try:
                 if self.guard is not None:
                     self.guard(url)
+                telemetry = self._record_request_attempt()
                 resp = self._client.post(url, json=payload, headers={"Accept": "application/json"})
                 self._last_request = time.monotonic()
                 crawl_lock.heartbeat()
                 if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
+                    if telemetry is not None:
+                        telemetry.retry_count += 1
                     time.sleep(self.delay * attempt)
                     continue
+                self._record_request_progress(telemetry)
                 return resp
             except httpx.RequestError as exc:
                 last_exc = exc
                 self._last_request = time.monotonic()
                 if attempt < self.max_retries:
+                    if self._crawl_telemetry is not None:
+                        self._crawl_telemetry.retry_count += 1
                     time.sleep(self.delay * attempt)
         raise last_exc
 

@@ -191,6 +191,12 @@ class Command(BaseCommand):
             f"price_changes={len(report.price_changes)} delisted={len(report.delisted)} "
             f"complete={report.complete}"
         ))
+        if report.timed_out:
+            self.stdout.write(self.style.WARNING(
+                f"    site budget reached after {report.duration_seconds:.1f}s; "
+                f"requests={report.requests_attempted} retries={report.retry_count}; "
+                "delisting skipped"
+            ))
         if report.attribute_coverage:
             coverage = "; ".join(
                 f"{name}={item['present']}/{item['total']}"

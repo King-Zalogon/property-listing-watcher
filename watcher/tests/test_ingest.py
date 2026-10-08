@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 
+from watcher.fetch.fetcher import Fetcher
 from watcher.models import Currency, Listing, ListingStatus, Observation, Operation, Platform, Site
 from watcher.platforms.base import ParsedListing
 from watcher.services.currency import FxRate
@@ -69,6 +70,23 @@ def test_incomplete_run_does_not_delist(site):
     # Nothing penalized despite 20 listings being "missing" this run.
     assert all(l.consecutive_misses == 0 for l in Listing.objects.all())
     assert Listing.objects.filter(status=ListingStatus.DELISTED).count() == 0
+
+
+def test_timed_out_crawl_preserves_existing_listings_and_skips_all_writes(site, settings):
+    existing = _listing(site, "already-known")
+    settings.WATCHER = {**settings.WATCHER, "SITE_CRAWL_BUDGET_SECONDS": 0}
+    fetcher = Fetcher("test", delay_seconds=0, max_retries=1)
+
+    report = ingest_site(site, fx=None, fetcher=fetcher)
+
+    existing.refresh_from_db()
+    assert report.timed_out is True
+    assert report.complete is False
+    assert "delisting skipped" in report.note
+    assert existing.status == ListingStatus.ACTIVE
+    assert existing.consecutive_misses == 0
+    assert Observation.objects.filter(listing=existing).count() == 0
+    fetcher.close()
 
 
 def test_removed_listings_delisted_when_complete(site, settings):

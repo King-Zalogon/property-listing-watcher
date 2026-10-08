@@ -50,6 +50,24 @@ def test_runs_page_uses_configured_total_for_active_run(admin_client):
     assert "1/3 OK" in body
 
 
+def test_runs_page_exposes_timeout_diagnostics(admin_client):
+    run = start_run(trigger=WatchRun.Trigger.MANUAL)
+    SiteRun.objects.create(
+        run=run, site_name="Slow Agency", outcome=SiteRun.Outcome.TIMED_OUT,
+        pages_fetched=12, requests_attempted=15, retry_count=3,
+        duration_seconds=900, last_progress="request 12 completed",
+        note="site crawl timed out; delisting skipped",
+    )
+    finish_run(run)
+
+    body = admin_client.get("/runs/").content.decode()
+
+    assert "Timed out (no delisting)" in body
+    assert "12 pages · 15 requests · 3 retries" in body
+    assert "900" in body
+    assert "request 12 completed" in body
+
+
 def test_runs_page_newest_first(admin_client):
     _run([("A", SiteRun.Outcome.OK)], hours_ago=30)
     _run([("B", SiteRun.Outcome.OK)], hours_ago=2)

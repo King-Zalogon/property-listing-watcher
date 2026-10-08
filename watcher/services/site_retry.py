@@ -46,6 +46,13 @@ def finish_retry(site, snapshot, report):
     """After ingest: a site that is still paused (re-anomalied) goes back to its old probation count,
     so a bad site never accumulates a fresh 3-run probation each attempt."""
     health = SiteHealth.objects.get(site=site)
+    if getattr(report, "timed_out", False):
+        probation, old_note = snapshot
+        SiteHealth.objects.filter(site=site).update(
+            paused=True, parse_anomaly=True, probation_runs_left=probation,
+            note=old_note, last_run_at=timezone.now(),
+        )
+        return False
     if health.paused:
         SiteHealth.objects.filter(site=site).update(probation_runs_left=snapshot[0])
         return False

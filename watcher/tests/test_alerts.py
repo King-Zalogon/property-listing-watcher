@@ -65,6 +65,16 @@ def test_new_match_alerts_exactly_once(world):
     assert n2.sends == []
 
 
+def test_timed_out_site_does_not_emit_catalog_dependent_match_alert(world):
+    _match(world, "not-yet-alerted")
+    timeout = RunReport(site=world, timed_out=True, complete=False)
+    notifier = Recording()
+
+    assert run_alerts([timeout], notifier=notifier) == 0
+    assert notifier.sends == []
+    assert not Notification.objects.filter(kind="new_match").exists()
+
+
 def test_price_drop_alerts_once(world):
     listing = _match(world, "1", price=79000)
     run_alerts([], notifier=Recording())  # consume the new_match alert

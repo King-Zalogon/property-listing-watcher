@@ -630,6 +630,7 @@ class SiteRun(models.Model):
     class Outcome(models.TextChoices):
         OK = "ok", "OK"
         INCOMPLETE = "incomplete", "Incomplete (no delisting)"
+        TIMED_OUT = "timed_out", "Timed out (no delisting)"
         ANOMALY = "anomaly", "Parse anomaly (paused)"
         SKIPPED = "skipped", "Skipped (paused)"
         FAILED = "failed", "Failed"
@@ -641,6 +642,10 @@ class SiteRun(models.Model):
     site_name = models.CharField(max_length=200)
     outcome = models.CharField(max_length=12, choices=Outcome.choices)
     pages_fetched = models.PositiveIntegerField(default=0)
+    duration_seconds = models.FloatField(default=0)
+    requests_attempted = models.PositiveIntegerField(default=0)
+    retry_count = models.PositiveIntegerField(default=0)
+    last_progress = models.CharField(max_length=200, blank=True)
     seen = models.PositiveIntegerField(default=0)
     new_count = models.PositiveIntegerField(default=0)
     price_changes = models.PositiveIntegerField(default=0)
