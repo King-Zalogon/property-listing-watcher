@@ -84,3 +84,36 @@ def test_incomplete_empty_response_is_suspect_without_pausing_as_a_schema_failur
 
     assert report.verdict == "suspect"
     assert not any("catalog is empty" in failure for failure in report.failures)
+
+
+def test_http_and_retry_rates_make_anotherwise_valid_catalog_suspect():
+    report = assess(
+        [_listing("1")], requests_attempted=4, http_errors=2, retries=2,
+        max_http_error_rate=0.25, max_retry_rate=0.50,
+    )
+
+    assert report.verdict == "suspect"
+    assert report.metrics["http_error_rate"] == 0.5
+    assert report.metrics["retry_rate"] == 0.5
+
+
+def test_first_duration_runs_are_recorded_without_a_median_verdict():
+    report = assess(
+        [_listing("1")], duration_seconds=90, duration_median=10,
+        duration_baseline_count=4, min_duration_baseline=5,
+    )
+
+    assert report.verdict == "ok"
+    assert report.metrics["duration_seconds"] == 90
+    assert "duration_median_multiple" not in report.metrics
+
+
+def test_duration_monitor_uses_median_of_enough_successful_runs():
+    report = assess(
+        [_listing("1")], duration_seconds=40, duration_median=10,
+        duration_baseline_count=5, min_duration_baseline=5,
+        max_duration_median_multiple=3,
+    )
+
+    assert report.verdict == "suspect"
+    assert report.metrics["duration_median_multiple"] == 4

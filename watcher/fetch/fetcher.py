@@ -34,6 +34,7 @@ class CrawlTelemetry:
     requests_attempted: int = 0
     pages_fetched: int = 0
     retry_count: int = 0
+    http_error_count: int = 0
     last_progress: str = ""
 
     @property
@@ -106,6 +107,7 @@ class Fetcher:
             "pages_fetched": telemetry.pages_fetched,
             "requests_attempted": telemetry.requests_attempted,
             "retry_count": telemetry.retry_count,
+            "http_error_count": telemetry.http_error_count,
             "last_progress": telemetry.last_progress,
         }
         logger.info("site_crawl_progress %s", json.dumps(event, ensure_ascii=False))
@@ -133,6 +135,8 @@ class Fetcher:
                 resp = self._send_get(url, headers, redirect_guard=redirect_guard)
                 self._last_request = time.monotonic()
                 crawl_lock.heartbeat()
+                if resp.status_code >= 400 and telemetry is not None:
+                    telemetry.http_error_count += 1
                 if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
                     if telemetry is not None:
                         telemetry.retry_count += 1
@@ -143,6 +147,8 @@ class Fetcher:
             except httpx.RequestError as exc:
                 last_exc = exc
                 self._last_request = time.monotonic()
+                if self._crawl_telemetry is not None:
+                    self._crawl_telemetry.http_error_count += 1
                 if attempt < self.max_retries:
                     if self._crawl_telemetry is not None:
                         self._crawl_telemetry.retry_count += 1
@@ -196,6 +202,8 @@ class Fetcher:
                 resp = self._client.post(url, json=payload, headers={"Accept": "application/json"})
                 self._last_request = time.monotonic()
                 crawl_lock.heartbeat()
+                if resp.status_code >= 400 and telemetry is not None:
+                    telemetry.http_error_count += 1
                 if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
                     if telemetry is not None:
                         telemetry.retry_count += 1
@@ -206,6 +214,8 @@ class Fetcher:
             except httpx.RequestError as exc:
                 last_exc = exc
                 self._last_request = time.monotonic()
+                if self._crawl_telemetry is not None:
+                    self._crawl_telemetry.http_error_count += 1
                 if attempt < self.max_retries:
                     if self._crawl_telemetry is not None:
                         self._crawl_telemetry.retry_count += 1

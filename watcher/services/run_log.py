@@ -47,6 +47,8 @@ def record_site(run, report):
         duration_seconds=report.duration_seconds,
         requests_attempted=report.requests_attempted,
         retry_count=report.retry_count, last_progress=report.last_progress,
+        quality_verdict=report.quality_verdict,
+        quality_metrics=report.quality_metrics,
         new_count=len(report.new_listings), price_changes=len(report.price_changes),
         reactivated=len(report.reactivated), reopened=len(report.reopened),
         delisted=len(report.delisted), note=report.note or "", error=report.error or "",

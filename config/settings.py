@@ -114,6 +114,12 @@ WATCHER = {
     "QUALITY_MAX_DUPLICATE_RATE": 0.05,
     "QUALITY_MAX_CATALOG_DROP": 0.30,
     "QUALITY_MIN_BASELINE_FOR_DROP": 10,
+    # Per-site run monitors (#222): rates use request attempts as denominator;
+    # duration needs at least five previous successful runs to avoid noisy baselines.
+    "QUALITY_MAX_HTTP_ERROR_RATE": 0.25,
+    "QUALITY_MAX_RETRY_RATE": 0.50,
+    "QUALITY_DURATION_MAX_MEDIAN_MULTIPLE": 3.0,
+    "QUALITY_DURATION_MIN_BASELINE": 5,
     # Free FX source for ARS->USD (blue / MEP, NOT official).
     "FX_URL_BLUE": "https://dolarapi.com/v1/dolares/blue",
     "FX_URL_MEP": "https://dolarapi.com/v1/dolares/bolsa",

@@ -86,6 +86,20 @@ def test_run_watch_records_timeout_diagnostics(no_network, monkeypatch):
     assert "timed out" in summarize(run)
 
 
+def test_run_watch_persists_quality_verdict_and_metrics(no_network, monkeypatch):
+    site = Site.objects.create(name="Measured", base_url="https://measured", platform=Platform.TOKKO)
+    monkeypatch.setattr(rw, "ingest_site", lambda s, **kw: RunReport(
+        site=s, complete=True, seen=1, quality_verdict="suspect",
+        quality_metrics={"http_error_rate": 0.5, "duration_seconds": 40},
+    ))
+
+    call_command("run_watch", "--no-fx", "--no-alerts")
+
+    site_run = SiteRun.objects.get(site=site)
+    assert site_run.quality_verdict == "suspect"
+    assert site_run.quality_metrics == {"http_error_rate": 0.5, "duration_seconds": 40}
+
+
 def test_run_watch_prints_optional_attribute_coverage(monkeypatch):
     site = Site.objects.create(name="Hakim", base_url="https://a", platform=Platform.TOKKO)
     report = RunReport(
