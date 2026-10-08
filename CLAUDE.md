@@ -18,6 +18,7 @@ python manage.py cycle                 # scheduled job: pull triage, site reques
 python manage.py cloud_check           # diagnose the Supabase config
 python manage.py synth_eval            # unknown-site config synthesizer vs known adapters (offline)
 scripts/check.sh                       # everything CI runs (use --fast to skip screenshots)
+scripts\check.ps1                      # same on native Windows (one-time: scripts\setup-local-stack.ps1, docs/DEV_SETUP.md)
 ```
 
 Never run `run_watch`, `sync_agencies`, `add_site` or `seed_demo --force`

@@ -77,6 +77,9 @@ def sign_jwt(claims, secret=JWT_SECRET, ttl=3600):
     return f"{head}.{body}.{_b64(sig)}"
 
 
+EXE = ".exe" if os.name == "nt" else ""
+
+
 def _free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -87,6 +90,9 @@ def _pg_bin():
     explicit = os.environ.get("PG_BIN")
     if explicit:
         return Path(explicit)
+    portable = REPO / ".tools" / "pgsql" / "bin"  # scripts/setup-local-stack.ps1 (Windows)
+    if (portable / f"initdb{EXE}").exists():
+        return portable
     candidates = sorted(glob.glob("/usr/lib/postgresql/*/bin"), reverse=True)
     if candidates:
         return Path(candidates[0])
@@ -94,8 +100,14 @@ def _pg_bin():
     return Path(found).parent if found else None
 
 
+def _tool(name):
+    """A Postgres client/server binary: next to initdb when we know where that is, else on PATH."""
+    pg = _pg_bin()
+    return str(pg / f"{name}{EXE}") if pg and (pg / f"{name}{EXE}").exists() else name
+
+
 def _postgrest_bin():
-    local = REPO / ".tools" / "postgrest"  # scripts/get-postgrest.sh
+    local = REPO / ".tools" / f"postgrest{EXE}"  # scripts/get-postgrest.sh, scripts/setup-local-stack.ps1
     return (os.environ.get("POSTGREST_BIN") or shutil.which("postgrest")
             or (str(local) if local.exists() else None))
 
@@ -103,7 +115,7 @@ def _postgrest_bin():
 def available():
     """(ok, reason): whether the binaries the emulator needs are installed."""
     pg = _pg_bin()
-    if pg is None or not (pg / "initdb").exists():
+    if pg is None or not (pg / f"initdb{EXE}").exists():
         return False, "Postgres server binaries not found (set PG_BIN)"
     if not _postgrest_bin():
         return False, "postgrest binary not found (set POSTGREST_BIN)"
@@ -157,27 +169,27 @@ class LocalSupabase:
             except subprocess.TimeoutExpired:
                 proc.kill()
         if self._tmp and (Path(self._tmp) / "data" / "postmaster.pid").exists():
-            subprocess.run([str(_pg_bin() / "pg_ctl"), "-D", f"{self._tmp}/data", "-m", "immediate",
+            subprocess.run([_tool("pg_ctl"), "-D", f"{self._tmp}/data", "-m", "immediate",
                             "stop"], capture_output=True)
         if self._tmp:
             shutil.rmtree(self._tmp, ignore_errors=True)
 
     def _start_postgres(self):
-        pg = _pg_bin()
         data = f"{self._tmp}/data"
-        env = {**os.environ, "LC_ALL": "C.UTF-8"}
+        env = {**os.environ, "LC_ALL": "C" if os.name == "nt" else "C.UTF-8"}
         # initdb/postgres refuse to run as root; drop to "nobody" when needed.
         self._run_as = None
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             self._run_as = "nobody"
             shutil.chown(self._tmp, user=self._run_as)
-        subprocess.run(self._as_user([str(pg / "initdb"), "-D", data, "-U", "postgres", "-A", "trust",
-                                      "-E", "UTF8", "--no-sync"]),
+        subprocess.run(self._as_user([_tool("initdb"), "-D", data, "-U", "postgres", "-A", "trust",
+                                      "-E", "UTF8", "--no-sync"]
+                                     + (["--locale=C"] if os.name == "nt" else [])),
                        check=True, capture_output=True, env=env)
+        sockets = [] if os.name == "nt" else ["-c", f"unix_socket_directories={self._tmp}"]
         proc = subprocess.Popen(
-            self._as_user([str(pg / "postgres"), "-D", data, "-p", str(self._pg_port),
-                           "-c", "listen_addresses=127.0.0.1", "-c", f"unix_socket_directories={self._tmp}",
-                           "-c", "fsync=off"]),
+            self._as_user([_tool("postgres"), "-D", data, "-p", str(self._pg_port),
+                           "-c", "listen_addresses=127.0.0.1", *sockets, "-c", "fsync=off"]),
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         self._procs.append(proc)
         self._wait_port(self._pg_port, proc, "postgres")
@@ -194,9 +206,9 @@ class LocalSupabase:
             script += f"select set_config('request.jwt.claims', '{json.dumps(claims)}', false);\n"
         script += sql
         out = subprocess.run(
-            ["psql", "-h", "127.0.0.1", "-p", str(self._pg_port), "-U", "postgres", "-d", "postgres",
+            [_tool("psql"), "-h", "127.0.0.1", "-p", str(self._pg_port), "-U", "postgres", "-d", "postgres",
              "-v", "ON_ERROR_STOP=1", "-qAt", "-f", "-"],
-            input=script, capture_output=True, text=True)
+            input=script, capture_output=True, text=True, encoding="utf-8")
         if out.returncode != 0:
             raise RuntimeError(out.stderr.strip())
         return out.stdout.strip()
@@ -222,7 +234,11 @@ class LocalSupabase:
             f"server-port = {self._rest_port}\n"
             'server-host = "127.0.0.1"\n'
             'log-level = "crit"\n')
-        proc = subprocess.Popen([_postgrest_bin(), str(conf)],
+        env = dict(os.environ)
+        pg = _pg_bin()
+        if os.name == "nt" and pg:   # the Windows PostgREST build loads libpq.dll from the Postgres bin folder
+            env["PATH"] = f"{pg}{os.pathsep}{env.get('PATH', '')}"
+        proc = subprocess.Popen([_postgrest_bin(), str(conf)], env=env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self._procs.append(proc)
         self._wait_port(self._rest_port, proc, "postgrest")
