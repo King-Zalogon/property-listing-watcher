@@ -214,6 +214,11 @@ export const api = {
     const rows = await rest("/run_requests?order=requested_at.desc&limit=1");
     return rows[0] || null;
   },
+  // When a pending request was last cancelled: it still counts towards the 5-minute gap (Issue #213).
+  lastCancelledRunAt: async () => {
+    const rows = await rest("/sync_meta?key=eq.last_cancelled_run_request_at&select=value");
+    return rows[0] && rows[0].value ? rows[0].value : null;
+  },
   laptopLastSeen: async () => {
     const rows = await rest("/sync_meta?key=eq.last_poll_at&select=value");
     return rows[0] ? rows[0].value : null;
@@ -242,6 +247,10 @@ export const api = {
   }),
   // Admin = the owner or a portal admin (Issue #162). The database enforces it; this only hides controls.
   isAdmin: async () => (await rest("/rpc/is_admin", { method: "POST", body: {} })) === true,
+  // The owner's searches and notes mirror the laptop, so "Delete my data" is for members only (Issue #166).
+  isOwner: async () => (await rest("/rpc/is_pw_owner", { method: "POST", body: {} })) === true,
+  // Removes my triage, searches, matches and state; detaches my site requests. Returns the counts.
+  deleteMyData: () => rest("/rpc/delete_my_data", { method: "POST", body: {} }),
   // The signed-in person's visit state (Issue #159): when they last opened Matches and the baseline before it.
   userState: async () => {
     const rows = await rest("/user_state?select=last_visit_at,previous_visit_at,prefs");

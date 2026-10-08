@@ -28,9 +28,11 @@ architecture: [docs/CLOUD.md](docs/CLOUD.md).
 - **Polite rate limit**: ~1 request / 5s per site, honest contactable
   User-Agent. Configure in `config/settings.py → WATCHER`.
 - **Minimal data only**: source, publication id, URL, type, neighborhood,
-  address block, price+currency, m², rooms, timestamps. No descriptions, photos,
-  or owner/agent contact data. Nothing is republished: the optional web viewer
-  is a private, sign-in-only copy for the owner.
+  address block, price+currency, m², rooms, timestamps, and normalized property
+  attributes. Description text is parsed in memory and never stored; the main
+  photo URL may be stored, but the image is never downloaded. No owner/agent
+  contact data is collected. Nothing is republished: the optional web viewer is
+  a private, sign-in-only copy for the owner.
 - **Human-in-the-loop**: duplicates and parse anomalies are flagged for review,
   never auto-resolved.
 - **Mandia consent**: confirm the owner is fine with periodic gentle access
@@ -103,6 +105,22 @@ reserved→active reopens — once per event. Configure the backend in `.env`
   **Recommended for Task Scheduler runs**, since toasts need an active session.
 
 Use `run_watch --no-alerts` to skip sending.
+
+### Crawl time limits and slow sites
+
+Each HTTP request has a 30-second timeout (`REQUEST_TIMEOUT_SECONDS`) and up to
+three attempts (`MAX_RETRIES`), with the configured polite delay between requests.
+Separately, each site has a 15-minute wall-clock budget
+(`SITE_CRAWL_BUDGET_SECONDS`). It is checked at request boundaries: a request
+already in flight is allowed to finish, while no next request starts after the
+site budget expires. The 15-minute default allows three times the 250-second
+minimum-delay baseline for a 50-page catalog, leaving room for retries, robots,
+and detail requests. This budget resets for every site; there is no separate
+global run deadline, so a multi-site run may take longer than 90 seconds overall.
+The run history labels a site `Timed out`,
+records pages, request attempts, retries, elapsed time, and a query-free progress
+marker. Timed-out sites are incomplete; their existing listings are preserved
+and absence-based delisting is skipped. Page caps and robots rules still apply.
 
 ### Operational health (making silence trustworthy)
 
@@ -192,6 +210,11 @@ links, confirm parsed fields and inclusion/exclusion look right; the stored
 - **Surface kind** (`Observation.surface_kind`): the card exposes one surface
   (total built / covered / land); the kind is stored and shown ("47 m² total")
   so the basis is explicit and comparable.
+- **Structured listing facts** (`Observation`): expensas, age, garage, balcony,
+  terrace, floor, disposition, orientation, mortgage eligibility, amenities,
+  bathrooms, and a URL for the main photo when the existing catalog payload
+  provides them. Each parsed field records its source. `run_watch` prints field
+  coverage per site; missing or ambiguous values stay unknown.
 - **Cross-site dedup** (`watcher/services/dedup.py`): candidates match on
   address block + comparable m² (same surface kind) + type + rooms — never
   price; each creates a *pending* `DuplicateFlag` for human review in admin.

@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 
+from watcher.fetch.fetcher import Fetcher
 from watcher.models import Currency, Listing, ListingStatus, Observation, Operation, Platform, Site
 from watcher.platforms.base import ParsedListing
 from watcher.services.currency import FxRate
@@ -31,6 +32,8 @@ def test_first_run_creates_listings_and_observations(site):
     report = ingest_site(site, fx=None, client=FakeClient(_full_routes()))
     assert report.complete is True
     assert report.seen == 40
+    assert report.attribute_coverage["total_m2"]["total"] == 40
+    assert report.attribute_coverage["total_m2"]["present"] > 0
     assert len(report.new_listings) == 40
     assert Listing.objects.filter(site=site).count() == 40
     assert Observation.objects.count() == 40
@@ -67,6 +70,23 @@ def test_incomplete_run_does_not_delist(site):
     # Nothing penalized despite 20 listings being "missing" this run.
     assert all(l.consecutive_misses == 0 for l in Listing.objects.all())
     assert Listing.objects.filter(status=ListingStatus.DELISTED).count() == 0
+
+
+def test_timed_out_crawl_preserves_existing_listings_and_skips_all_writes(site, settings):
+    existing = _listing(site, "already-known")
+    settings.WATCHER = {**settings.WATCHER, "SITE_CRAWL_BUDGET_SECONDS": 0}
+    fetcher = Fetcher("test", delay_seconds=0, max_retries=1)
+
+    report = ingest_site(site, fx=None, fetcher=fetcher)
+
+    existing.refresh_from_db()
+    assert report.timed_out is True
+    assert report.complete is False
+    assert "delisting skipped" in report.note
+    assert existing.status == ListingStatus.ACTIVE
+    assert existing.consecutive_misses == 0
+    assert Observation.objects.filter(listing=existing).count() == 0
+    fetcher.close()
 
 
 def test_removed_listings_delisted_when_complete(site, settings):
@@ -150,3 +170,29 @@ def test_cost_per_m2_null_when_m2_zero_no_zero_division(site):
     pl = _pl("z1", total_m2=Decimal("0"))
     obs = _create_observation(listing, pl, fx=None)  # must not raise
     assert obs.cost_per_m2 is None
+
+
+def test_structured_attributes_and_provenance_are_observation_facts(site):
+    listing = _listing(site, "attrs1")
+    pl = _pl(
+        "attrs1", expensas_ars=Decimal("95000"), age_years=0, a_estrenar=True,
+        garage=False, balcony=True, terrace=False, floor="3", disposition="rear",
+        orientation="SE", apto_credito=True,
+        amenities=["elevator", "sum"], bathrooms=2,
+        main_photo_url="https://images.example.test/property.jpg",
+        attribute_sources={"expensas_ars": "structured", "balcony": "description"},
+    )
+
+    observation = _create_observation(listing, pl, fx=None)
+
+    assert observation.expensas_ars == Decimal("95000")
+    assert observation.age_years == 0 and observation.a_estrenar is True
+    assert observation.garage is False and observation.balcony is True
+    assert observation.terrace is False and observation.apto_credito is True
+    assert observation.floor == "3" and observation.disposition == "rear"
+    assert observation.orientation == "SE" and observation.bathrooms == 2
+    assert observation.amenities == ["elevator", "sum"]
+    assert observation.attribute_sources == {
+        "expensas_ars": "structured", "balcony": "description"
+    }
+    assert not hasattr(observation, "description")

@@ -39,7 +39,7 @@ class FakeXintelFetcher:
         self.user_agent = "PropertyWatcher/test"
         self.calls = []
 
-    def get(self, url, headers=None, check_robots=True):
+    def get(self, url, headers=None, check_robots=True, redirect_guard=None):
         self.calls.append(url)
         if url.endswith("robots.txt"):
             return FakeResp(self.robots_body, 200)

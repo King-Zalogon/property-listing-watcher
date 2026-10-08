@@ -26,6 +26,7 @@ Type / operation / neighborhood are read from the ``/p/{id}-{Type}-en-{Op}-en-
 {Neighborhood}-{Address}`` slug — a grammar shared by all themes — which is more
 robust than the (theme- and even site-variant-specific) card text layout.
 """
+import json
 import re
 import unicodedata
 from urllib.parse import urljoin, urlsplit
@@ -40,6 +41,7 @@ from ..normalize import (
     parse_price,
     parse_rooms,
 )
+from .attributes import extract_attributes, photo_candidate
 from .base import Adapter, CrawlResult, ParsedListing
 
 SENTINEL = "--NoMoreProperties--"
@@ -198,6 +200,7 @@ class TokkoAdapter(Adapter):
 
     def parse_cards(self, html):
         tree = HTMLParser(html or "")
+        structured_by_id = self._structured_records(tree)
         theme = self._detect_theme(tree)
         self.detected_theme = theme
         if theme == "classic":
@@ -217,10 +220,78 @@ class TokkoAdapter(Adapter):
         for node in nodes:
             listing = parse(node)
             if listing is not None:
+                record = structured_by_id.get(listing.publication_id, {})
+                structured = dict(record)
+                if isinstance(record.get("attributes"), dict):
+                    structured.update(record["attributes"])
+                structured.update(self._labelled_card_fields(node))
+                description = record.get("description") or record.get("description_only") or ""
+                card_text = node.text(deep=True)
+                photo = next((photo_candidate(img) for img in node.css("img")
+                              if photo_candidate(img)), "")
+                initial = {name: getattr(listing, name) for name in
+                           ("covered_m2", "total_m2", "rooms")
+                           if getattr(listing, name) is not None}
+                sources = {name: "card" for name in initial}
+                values, sources = extract_attributes(
+                    structured=structured, text=f"{description} {card_text}",
+                    base_url=self.site.base_url, photo_url=photo,
+                    initial=initial, initial_sources=sources,
+                )
+                for name, value in values.items():
+                    if hasattr(listing, name):
+                        setattr(listing, name, value)
+                listing.attribute_sources = sources
                 listings.append(listing)
         if theme == "d":
             listings = self._one_per_id(listings)
         return listings
+
+    @staticmethod
+    def _structured_records(tree):
+        """Index Tokko's already-present catalog JSON without extra requests."""
+        records = {}
+        decoder = json.JSONDecoder()
+        for script in tree.css("script"):
+            source = script.text()
+            match = re.search(r"\b(?:var|let|const)\s+properties\s*=\s*", source)
+            if not match:
+                continue
+            try:
+                payload, _ = decoder.raw_decode(source[match.end():])
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if not isinstance(payload, list):
+                continue
+            for record in payload:
+                if not isinstance(record, dict):
+                    continue
+                identifier = record.get("tokko_id") or record.get("publication_id")
+                if identifier:
+                    records[str(identifier)] = record
+        return records
+
+    @staticmethod
+    def _labelled_card_fields(node):
+        """Turn visible label/value rows into structured inputs for the extractor."""
+        fields = {}
+        for item in node.css(
+            ".prop_details .list-inline-item, .prop_datos .prop_dato, "
+            ".amerities .item, .prop-data, .prop-data2, .prop-data3"
+        ):
+            text = " ".join(item.text(deep=True).split())
+            label, separator, value = text.partition(":")
+            if separator and label.strip() and value.strip():
+                fields[label.strip()] = value.strip()
+                continue
+            icon = _icon_src(item).lower()
+            value = _first_div_text(item)
+            if "expensas" in icon and value:
+                fields["expensas"] = value
+            elif "banos" in icon or "bathroom" in icon:
+                if value:
+                    fields["bathrooms"] = value
+        return fields
 
     @staticmethod
     def _one_per_id(listings):

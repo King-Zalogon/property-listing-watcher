@@ -210,6 +210,73 @@ def test_push_copies_matches_with_derived_fields(sb, cloud, match_world):
     assert row["address_block"] == "Calle Falsa 123"
 
 
+def test_push_copies_only_normalized_latest_observation_facts(sb, cloud, match_world):
+    observation = match_world.observations.get()
+    observation.expensas_ars = Decimal("125000.50")
+    observation.age_years = 0
+    observation.garage = False
+    observation.balcony = None
+    observation.apto_credito = True
+    observation.amenities = ["elevator", "sum"]
+    observation.covered_m2 = Decimal("42.50")
+    observation.total_m2 = Decimal("47")
+    observation.attribute_sources = {
+        "garage": "structured", "apto_credito": "description",
+        "expensas_ars": "structured",
+    }
+    observation.main_photo_url = "https://images.example.test/photo.jpg"
+    observation.save()
+
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+
+    assert Decimal(str(row["expensas_ars"])) == Decimal("125000.50")
+    assert row["age_years"] == 0 and row["garage"] is False and row["balcony"] is None
+    assert row["apto_credito"] is True and row["amenities"] == ["elevator", "sum"]
+    assert Decimal(str(row["covered_m2"])) == Decimal("42.50")
+    assert Decimal(str(row["total_m2"])) == Decimal("47")
+    assert row["attribute_sources"] == observation.attribute_sources
+    assert "main_photo_url" not in row and "description" not in row and "contact" not in row
+
+
+def test_push_carries_the_property_id_the_identity_model_set(sb, cloud, match_world):
+    """Issue #232: listings of one Property share property_id, so the viewer shows one card."""
+    from watcher.models import Property
+    prop = Property.objects.create()
+    Listing.objects.filter(pk=match_world.pk).update(property=prop)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert row["property_id"] == prop.pk
+
+
+def test_push_carries_true_market_start_and_relisted(sb, cloud, match_world):
+    """Issue #232: a relist keeps the unit's first appearance; the viewer counts days from it."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from watcher.identity.resolve import resolve
+    now = timezone.now()
+    Listing.objects.filter(pk=match_world.pk).update(first_seen=now - timedelta(days=2))
+    old = Listing.objects.create(site=match_world.site, publication_id="old", canonical_url="https://x/old",
+                                 operation_type=match_world.operation_type, property_type=match_world.property_type,
+                                 neighborhood=match_world.neighborhood, address_block=match_world.address_block,
+                                 source_agency=match_world.source_agency, status="delisted",
+                                 first_seen=now - timedelta(days=50), last_seen=now - timedelta(days=4))
+    o = match_world.observations.get()
+    Observation.objects.create(listing=old, native_price=o.native_price, native_currency=o.native_currency,
+                               total_m2=o.total_m2, covered_m2=o.covered_m2, surface_kind=o.surface_kind, rooms=o.rooms)
+    resolve()
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert row["relisted"] is True
+    from django.utils.dateparse import parse_datetime
+    assert parse_datetime(row["market_since"]) == old.first_seen
+
+
 def test_price_points_are_incremental(sb, cloud, match_world):
     push(cloud)
     Observation.objects.create(listing=match_world, native_price=Decimal("55000"),
@@ -389,19 +456,6 @@ def _write_state(path, value):
 def _read_state(path):
     with sqlite3.connect(path) as db:
         return db.execute("select value from state_probe").fetchone()[0]
-
-
-def test_private_crawler_state_is_service_role_only(sb):
-    checks = sb.psql("""
-        select
-          (select relrowsecurity from pg_class where oid = 'public.crawler_state_snapshots'::regclass),
-          has_table_privilege('anon', 'public.crawler_state_snapshots', 'select'),
-          has_table_privilege('authenticated', 'public.crawler_state_chunks', 'select'),
-          has_table_privilege('service_role', 'public.crawler_state_snapshots', 'select'),
-          has_function_privilege('anon', 'public.claim_crawler_state_lease(uuid,integer)', 'execute'),
-          has_function_privilege('service_role', 'public.claim_crawler_state_lease(uuid,integer)', 'execute');
-    """)
-    assert checks == "t|f|f|t|f|t"
 
 
 def test_shared_state_lease_serializes_cycles(sb, cloud):
@@ -820,7 +874,9 @@ def test_web_delete_removes_the_local_search_and_a_local_delete_removes_the_clou
 def _age_runs(sb, minutes=60):
     """Make every run request look `minutes` old, so the 5-minute gap (Issue #165) does not apply."""
     sb.psql(f"update run_requests set requested_at = requested_at - interval '{minutes} minutes', "
-            f"finished_at = finished_at - interval '{minutes} minutes';")
+            f"finished_at = finished_at - interval '{minutes} minutes';"
+            f"update sync_meta set value = (value::timestamptz - interval '{minutes} minutes')::text "
+            "where key = 'last_cancelled_run_request_at';")
 
 
 def test_viewer_requests_one_run_at_a_time_and_a_stranger_cannot(sb, cloud):
@@ -829,7 +885,9 @@ def test_viewer_requests_one_run_at_a_time_and_a_stranger_cannot(sb, cloud):
         ok = v.post("/run_requests", json={"status": "pending"}, headers={"Prefer": "return=representation"})
         assert ok.status_code == 201 and ok.json()[0]["status"] == "pending"
         again = v.post("/run_requests", json={"status": "pending"})
-        assert again.status_code in (400, 409)                # one open request (the 5-minute gap or the unique index)
+        assert again.status_code == 409 and "already waiting or running" in again.text   # Issue #213
+        _age_runs(sb)                                          # past the gap: still one open request at a time
+        assert v.post("/run_requests", json={"status": "pending"}).status_code == 409
         assert len(v.get("/run_requests").json()) == 1
     with _as(sb, STRANGER) as s:
         assert s.get("/run_requests").json() == []
@@ -861,6 +919,26 @@ def test_viewer_cancels_a_pending_request_but_not_a_running_one(sb, cloud):
     with _as(sb, VIEWER) as v:
         v.delete("/run_requests", params={"id": f"eq.{rid}"})
     assert sb.psql("select count(*) from run_requests") == "1"           # RLS: only pending can be cancelled
+
+
+def test_cancelling_does_not_skip_the_five_minute_gap(sb, cloud):
+    """Issue #213: request -> cancel -> request again at once is refused; after the gap it works."""
+    push(cloud)
+    with _as(sb, VIEWER) as v:
+        rid = v.post("/run_requests", json={"status": "pending"},
+                     headers={"Prefer": "return=representation"}).json()[0]["id"]
+        assert v.delete("/run_requests", params={"id": f"eq.{rid}"}).status_code in (200, 204)
+        again = v.post("/run_requests", json={"status": "pending"})
+        assert again.status_code == 400 and "less than 5 minutes" in again.text
+        _age_runs(sb)
+        assert v.post("/run_requests", json={"status": "pending"}).status_code == 201
+
+
+def test_members_cannot_write_the_cancel_moment(sb, cloud):
+    push(cloud)
+    with _as(sb, VIEWER) as v:
+        forged = v.post("/sync_meta", json={"key": "last_cancelled_run_request_at", "value": "2000-01-01"})
+        assert forged.status_code in (401, 403)
 
 
 def test_the_laptop_picks_up_a_web_request_and_reports_back(sb, cloud):
@@ -1198,73 +1276,6 @@ def test_default_ports_and_paths_are_fine(sb):
             assert _ask(v, url).status_code == 201, url
 
 
-# -- the RLS guard (Issue #167): derived from the migrations, so a new table cannot slip through ----------
-
-PERSONAL_TABLES = ("triage", "search_criteria", "user_state", "user_matches")
-
-
-def _tables_created_by_migrations():
-    import re
-    names = set()
-    for path in sorted(cloudstack.MIGRATIONS.glob("*.sql")):
-        names |= set(re.findall(r"create table (?:if not exists )?public\.(\w+)", path.read_text(encoding="utf-8")))
-    return sorted(names)
-
-
-@pytest.fixture(params=["stack", "shared_stack"])
-def any_stack(request):
-    return request.getfixturevalue(request.param)
-
-
-def _lines(text):
-    return [line for line in text.splitlines() if line]
-
-
-def test_every_table_the_migrations_create_has_rls_and_no_anon_access(any_stack):
-    tables = _tables_created_by_migrations()
-    assert {"triage", "search_criteria", "user_state", "user_matches", "listings"} <= set(tables)
-    names = "{" + ",".join(tables) + "}"
-    no_rls = any_stack.psql(
-        "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace "
-        f"where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity "
-        f"and c.relname = any('{names}'::text[]);")
-    assert _lines(no_rls) == [], f"tables without row level security: {no_rls}"
-    anon = any_stack.psql("select table_name || ':' || privilege_type from information_schema.role_table_grants "
-                          "where grantee = 'anon' and table_schema = 'public';")
-    assert _lines(anon) == [], f"anon has table privileges: {anon}"
-    risky = any_stack.psql("select table_name || ':' || privilege_type from information_schema.role_table_grants "
-                           "where grantee = 'authenticated' and table_schema = 'public' "
-                           f"and table_name = any('{names}'::text[]) "
-                           "and privilege_type in ('TRUNCATE', 'TRIGGER', 'REFERENCES');")
-    assert _lines(risky) == [], f"members may truncate or alter tables: {risky}"
-
-
-def test_personal_tables_only_have_policies_scoped_to_the_signed_in_person(any_stack):
-    names = "{" + ",".join(PERSONAL_TABLES) + "}"
-    unscoped = any_stack.psql(
-        "select tablename || '.' || policyname || ' (' || cmd || ')' from pg_policies "
-        f"where schemaname = 'public' and tablename = any('{names}'::text[]) and ("
-        "(cmd in ('SELECT', 'UPDATE', 'DELETE', 'ALL') and coalesce(qual, '') not like '%auth.uid()%') or "
-        "(cmd in ('INSERT', 'ALL') and coalesce(with_check, qual, '') not like '%auth.uid()%'));")
-    assert _lines(unscoped) == [], f"policies not scoped to auth.uid(): {unscoped}"
-    present = any_stack.psql(f"select distinct tablename from pg_policies where tablename = any('{names}'::text[]);")
-    assert sorted(_lines(present)) == sorted(PERSONAL_TABLES)       # none of them is locked with no policy at all
-
-
-def test_every_security_definer_function_pins_its_search_path(any_stack):
-    unpinned = any_stack.psql(
-        "select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace "
-        "where n.nspname = 'public' and p.prosecdef and not exists "
-        "(select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');")
-    assert _lines(unpinned) == [], f"SECURITY DEFINER functions without a pinned search_path: {unpinned}"
-
-
-def test_service_only_functions_are_not_executable_by_members_or_anonymous(any_stack):
-    for role in ("anon", "authenticated"):
-        assert any_stack.psql(
-            f"select has_function_privilege('{role}', 'public.user_id_for_email(text)', 'execute');") == "f"
-
-
 # -- roles: member vs admin (Issue #162) --------------------------------------------------------------
 
 def _is_admin(sb, email):
@@ -1585,3 +1596,105 @@ def test_the_badge_counts_my_new_open_matches_since_a_moment(sb):
     anon = httpx.post(f"{sb.url}/rest/v1/rpc/new_matches_since", json={"p_since": since}, headers={"apikey": sb.anon_key})
     assert anon.status_code in (401, 403)
 
+
+
+# -- privacy: "delete my data", account removal, free-tier usage (Issue #166) ------------------------------
+
+PERSONAL_ROWS = (("triage", "user_id"), ("search_criteria", "user_id"), ("user_state", "user_id"),
+                 ("user_matches", "user_id"))
+
+
+def _count_for(sb, email):
+    uid = cloudstack.user_id_for(email)
+    return {table: int(sb.psql(f"select count(*) from {table} where {col} = '{uid}'")) for table, col in PERSONAL_ROWS}
+
+
+def _ana_asked_for_a_site(sb):
+    sb.psql("insert into site_requests (url, status, source, requested_by) values "
+            f"('https://ana-asked.example.com/', 'pending', 'web', '{cloudstack.user_id_for(ANA)}');")
+
+
+def test_a_member_deletes_all_of_her_data_and_nobody_elses(sb, cloud, match_world):
+    _two_people_with_data(sb, cloud, match_world)
+    _ana_searches_villa_urquiza(sb, cloud, match_world)          # also gives Ana a computed match
+    _ana_asked_for_a_site(sb)
+    before_owner = _count_for(sb, VIEWER)
+    assert all(_count_for(sb, ANA).values())                     # Ana has a row in every personal table
+    with _as(sb, ANA) as a:
+        resp = a.post("/rpc/delete_my_data", json={})
+    assert resp.status_code == 200, resp.text
+    done = resp.json()
+    assert done["searches"] == 2 and done["triage"] == 1 and done["state"] == 1
+    assert done["matches"] >= 1 and done["requests_detached"] == 1
+    assert _count_for(sb, ANA) == {table: 0 for table, _ in PERSONAL_ROWS}
+    assert _count_for(sb, VIEWER) == before_owner                # the owner's rows are untouched
+    # The site she suggested stays for everyone, without her name.
+    assert sb.psql("select coalesce(requested_by::text, 'none') from site_requests "
+                   "where url = 'https://ana-asked.example.com/'") == "none"
+    push(cloud)                                                  # and the next sync does not bring anything back
+    assert _count_for(sb, ANA) == {table: 0 for table, _ in PERSONAL_ROWS}
+
+
+def test_the_owner_strangers_and_anonymous_cannot_use_delete_my_data(sb, cloud, match_world):
+    _two_people_with_data(sb, cloud, match_world)
+    before = _count_for(sb, VIEWER)
+    with _as(sb, VIEWER) as v:                                   # the owner's data mirrors the laptop
+        refused = v.post("/rpc/delete_my_data", json={})
+    assert refused.status_code in (400, 401, 403) and "laptop" in refused.text
+    assert _count_for(sb, VIEWER) == before
+    with _as(sb, STRANGER) as s:
+        assert s.post("/rpc/delete_my_data", json={}).status_code in (400, 401, 403)
+    with httpx.Client(base_url=f"{sb.url}/rest/v1", headers={"apikey": sb.anon_key}) as anon:
+        assert anon.post("/rpc/delete_my_data", json={}).status_code in (400, 401, 403)
+    assert _count_for(sb, ANA)["triage"] == 1 and _count_for(sb, ANA)["search_criteria"] == 1   # Ana untouched
+
+
+def test_removing_an_account_cascades_to_every_personal_table(sb, cloud, match_world):
+    gone = "gone@example.com"
+    sb.add_account(gone)
+    uid = cloudstack.user_id_for(gone)
+    push(cloud)
+    sb.psql(f"""
+        insert into viewers values ('{gone}') on conflict do nothing;
+        insert into triage (listing_id, user_id, note) values ({match_world.id}, '{uid}', 'mine');
+        insert into search_criteria (id, name, user_id) values (-9166, 'gone''s search', '{uid}');
+        insert into user_state (user_id, prefs) values ('{uid}', '{{}}');
+        insert into user_matches (user_id, listing_id, searches) values ('{uid}', {match_world.id}, '{{x}}');
+        insert into site_requests (url, status, source, requested_by)
+          values ('https://gone-asked.example.com/', 'pending', 'web', '{uid}');
+    """)
+    assert all(_count_for(sb, gone).values())
+    sb.psql(f"delete from auth.users where id = '{uid}';")       # the account is removed in Zalonline / Auth
+    assert _count_for(sb, gone) == {table: 0 for table, _ in PERSONAL_ROWS}
+    assert sb.psql("select coalesce(requested_by::text, 'none') from site_requests "
+                   "where url = 'https://gone-asked.example.com/'") == "none"
+
+
+def test_cloud_usage_is_for_the_laptop_only(sb, cloud):
+    usage = cloud.rpc("cloud_usage")
+    assert usage["database_bytes"] > 0
+    assert usage["tables"] and {"table", "bytes", "rows"} <= set(usage["tables"][0])
+    for email in (VIEWER, STRANGER):
+        with _as(sb, email) as client:
+            assert client.post("/rpc/cloud_usage", json={}).status_code in (401, 403, 404)
+
+
+def test_cloud_check_shows_the_database_size_against_the_free_tier(configured):
+    from io import StringIO
+
+    from django.core.management import call_command
+    out = StringIO()
+    call_command("cloud_check", stdout=out)
+    assert "of 500 MB (free tier)" in out.getvalue()
+
+
+def test_cloud_check_warns_near_the_free_tier_limit(configured, monkeypatch):
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    from watcher.management.commands import cloud_check
+    monkeypatch.setattr(cloud_check, "FREE_TIER_DB_BYTES", 1)       # any real database is over 80% of 1 byte
+    out = StringIO()
+    call_command("cloud_check", stdout=out)
+    assert "warn database" in out.getvalue() and "free tier" in out.getvalue()

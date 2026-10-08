@@ -134,7 +134,8 @@ CDN) that talks to Supabase's `/auth/v1` and `/rest/v1` APIs with `fetch`:
 sign in, Matches (open/dismissed, search, sort, hide seen), All listings (every active
 listing, with a neighborhood / site / matches filter, including "no neighborhood"), a listing page
 with the price-history chart and notes, Searches (the filters), Sites & runs, and
-"Add a site".
+"Add a site", and the Account page (preferences, digest, and "Delete my data": the `delete_my_data()` RPC,
+members only, see `docs/MULTI_USER.md`, "Privacy").
 Deployed on Vercel (`vercel.json`): the build step `web/build-config.mjs`
 writes `config.js` from `SUPABASE_URL` + `SUPABASE_ANON_KEY` and refuses a
 service_role key. Strict security headers (CSP without inline scripts,
@@ -149,6 +150,29 @@ sign in as `demo@example.com` / `demo-pass`); screenshot + audit it with
 `watcher/devtools/cloudstack.py` runs a throwaway Postgres with Supabase's
 roles and `auth.*` helpers stubbed, applies the migrations, starts PostgREST
 and fronts it with a gateway speaking Supabase's `/rest/v1` + `/auth/v1` API.
-Tests in `watcher/tests/test_cloud.py` run sync and RLS against it; CI requires
-it (`PW_REQUIRE_CLOUDSTACK=1`). Needs a Postgres server and
-`scripts/get-postgrest.sh` (Linux).
+The Python tests in `watcher/tests/test_cloud.py` keep the HTTP/PostgREST and
+laptop-sync coverage. Database policy, quota, role, paging, and RPC contracts
+also have isolated pgTAP tests in `supabase/tests/`; each test file opens and
+rolls back its own transaction. Test users and JWT claims use transaction-scoped
+`pg_temp` helpers plus `SET LOCAL ROLE`, leaving no helper extension or fixture
+state installed in the app schema.
+
+To run the database suite locally, install Node.js and Docker, then run:
+
+```bash
+npx --yes supabase@2.120.0 start \
+  --exclude realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+npx --yes supabase@2.120.0 test db --local
+npx --yes supabase@2.120.0 db lint --local --fail-on error
+mapfile -t migrations < <(git diff --diff-filter=ACMRT --name-only origin/integration...HEAD -- 'supabase/migrations/*.sql')
+if ((${#migrations[@]})); then
+  npm exec --yes --package=squawk-cli@2.67.0 -- squawk --pg-version 17 "${migrations[@]}"
+fi
+npx --yes supabase@2.120.0 stop --no-backup
+```
+
+The `database` CI job runs the local Supabase database and pgTAP suite and lints
+the schema. Squawk runs on migrations changed by a pull request (historical
+migrations stay immutable). The separate Python cloudstack tests still require
+a Postgres server and `scripts/get-postgrest.sh` (Linux); CI requires that stack
+with `PW_REQUIRE_CLOUDSTACK=1`.

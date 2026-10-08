@@ -2,3 +2,12 @@
 # "Supabase migrations" GitHub Action) can apply supabase/migrations/*.sql
 # to the linked project. Nothing here is secret.
 project_id = "property-watcher"
+
+# Keep local migrations and pgTAP tests on the same PostgreSQL major version as
+# Supabase's current managed image. `supabase start` stays isolated from any
+# linked/hosted project unless a separate explicit link command is run.
+[db]
+major_version = 17
+
+[db.seed]
+enabled = false

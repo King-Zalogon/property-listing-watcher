@@ -7,10 +7,10 @@ on:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
       - run: pip install -r requirements-dev.lock
@@ -44,10 +44,10 @@ jobs:
           done
 
   tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: pip
@@ -60,14 +60,56 @@ jobs:
         env:
           PW_REQUIRE_CLOUDSTACK: "1"
 
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.120.0
+      - name: Start the local database and Auth schema
+        run: >-
+          supabase start
+          --exclude realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+      - name: Run isolated PostgreSQL policy and function tests
+        run: supabase test db --local
+      - name: Lint the local database schema
+        run: supabase db lint --local --fail-on error
+      - name: Squawk changed migrations
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            base="origin/$BASE_REF"
+            range="$base...HEAD"
+          else
+            range="HEAD^ HEAD"
+          fi
+          read -r -a revision_args <<< "$range"
+          mapfile -t migration_files < <(git diff --diff-filter=ACMRT --name-only "${revision_args[@]}" -- 'supabase/migrations/*.sql')
+          if ((${#migration_files[@]} == 0)); then
+            echo "No changed migrations to lint."
+            exit 0
+          fi
+          npm exec --yes --package=squawk-cli@2.67.0 -- \
+            squawk --pg-version 17 "${migration_files[@]}"
+      - name: Stop Supabase containers
+        if: always()
+        run: supabase stop --no-backup
+
   ui-screenshots:
     # Captures every page (demo + empty data, 3 viewports, both themes) and
     # fails on automated design/accessibility findings. The images and
     # report.md are uploaded as an artifact for visual review on each PR.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: pip
@@ -82,7 +124,7 @@ jobs:
           scripts/get-postgrest.sh
           python manage.py screenshot_ui --strict --target web --out screenshots/web-viewer \
             --scenarios demo empty --viewports desktop tablet mobile
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: ui-screenshots

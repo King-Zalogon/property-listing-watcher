@@ -30,6 +30,7 @@ body { font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; backgro
        color:var(--text-0); line-height:1.5; -webkit-font-smoothing:antialiased; }
 a { color:var(--accent); text-decoration:none; }
 a:hover { text-decoration:underline; }
+.sub a { text-decoration:underline; text-underline-offset:.15em; }
 a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
 textarea:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:2px; }
 [hidden] { display:none !important; }
@@ -70,6 +71,7 @@ h2 { font-size:1.1rem; margin:var(--space-6) 0 var(--space-2); }
 .btn:hover { background:var(--bg-3); text-decoration:none; }
 .btn:disabled { opacity:.55; cursor:not-allowed; }
 .btn-primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); font-weight:600; }
+.btn-danger { background:var(--danger-bg); border-color:var(--danger-ink); color:var(--danger-ink); font-weight:600; }
 .btn-small { min-height:32px; padding:var(--space-1) var(--space-3); font-size:.85rem; }
 .icon-btn { background:none; border:1px solid var(--border); border-radius:var(--radius); color:var(--text-1);
             cursor:pointer; min-width:36px; min-height:36px; font-size:1rem; }
@@ -114,8 +116,8 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
                     min-height:36px; cursor:pointer; font:inherit; }
 .segmented button + button { border-left:1px solid var(--border-strong); }
 .segmented button.on { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
-.inline-field { display:inline-flex; align-items:center; gap:var(--space-2); font-size:.9rem; color:var(--text-1); min-height:36px; }
-.inline-field select { width:auto; min-height:36px; }
+.inline-field { display:inline-flex; align-items:center; gap:var(--space-2); font-size:.9rem; color:var(--text-1); min-height:36px; max-width:100%; }
+.inline-field select { width:auto; min-width:0; max-width:100%; min-height:36px; text-overflow:ellipsis; }
 
 /* ---- match cards ---- */
 .matches { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:var(--space-4); }
@@ -129,6 +131,8 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .match-title { font-weight:600; }
 .match-title a { color:var(--text-0); }
 .match-meta { color:var(--text-1); font-size:.88rem; }
+/* The same flat on other sites (Issue #232). */
+.also-at { color:var(--text-1); font-size:.85rem; }
 .match-actions { display:flex; align-items:center; gap:var(--space-3); margin-top:auto; padding-top:var(--space-2);
                  border-top:1px solid var(--border); flex-wrap:wrap; }
 .match-actions a { margin-left:auto; }
@@ -146,6 +150,18 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .stat { background:var(--bg-1); border:1px solid var(--border); border-radius:var(--radius); padding:var(--space-3) var(--space-4); box-shadow:var(--shadow); }
 .stat-label { font-size:.82rem; color:var(--text-1); }
 .stat-value { font-size:1.35rem; font-weight:600; margin:var(--space-1) 0; white-space:nowrap; }
+.listing-facts { margin:var(--space-4) 0; }
+.listing-facts h2 { margin:0 0 var(--space-3); }
+.fact-group + .fact-group { margin-top:var(--space-4); }
+.fact-group h3 { font-size:.95rem; margin:0 0 var(--space-2); }
+.fact-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:var(--space-3) var(--space-4); margin:0; }
+.fact-item { min-width:0; }
+.fact-grid dt { color:var(--text-1); font-size:.85rem; }
+.fact-grid dd { margin:0; font-weight:600; overflow-wrap:anywhere; }
+.fact-provenance { margin-top:var(--space-4); color:var(--text-1); font-size:.85rem; }
+.fact-provenance summary { cursor:pointer; min-height:24px; width:fit-content; }
+.fact-provenance ul { margin:var(--space-2) 0 0; padding-left:var(--space-6); }
+.match-facts { color:var(--text-0); font-size:.88rem; }
 .price-chart { position:relative; margin:0 0 var(--space-4); }
 .price-chart svg { width:100%; height:auto; display:block; max-width:900px; touch-action:pan-y; }
 .price-chart .grid { stroke:var(--border); stroke-width:1; }

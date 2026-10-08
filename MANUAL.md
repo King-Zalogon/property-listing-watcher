@@ -133,8 +133,9 @@ windows get a card layout), but the server only listens on this computer
 (127.0.0.1), so it isn't reachable from your phone or other devices.
 
 **Run a scrape manually:** click **Run now** next to a site (or **Run all** at
-the top) on the **Sites** page — no terminal needed. See section 3a. Or from a
-terminal (normally the scheduler does this — see section 8):
+the top) on the **Sites** page — no terminal needed. The crawl continues in a
+background worker if you navigate away. See section 3a. Or from a terminal
+(normally the scheduler does this — see section 8):
 ```powershell
 C:\Users\Gin\miniconda3\condabin\conda.bat activate property-watcher
 python manage.py run_watch
@@ -207,12 +208,18 @@ hand-authored per-host entries are onboarding seeds, not the runtime config.
 
 Open the **Sites** page (top nav). Each row has a **Run now** button (crawls just
 that site); there's also a **Run all** button at the top (crawls every enabled
-site). Click one and wait a few seconds — the button's request blocks until the
-crawl finishes, then the page reloads with a summary flash message, e.g.
-"Hakim: 70 listings checked, 0 new, 0 price changes".
+site). The page queues the request and returns immediately; the local worker
+continues if you navigate away or close the browser. Check **Runs** for the
+persisted outcome and `run_watch.log` for worker diagnostics.
 
-- If a run takes longer than 90 seconds it's stopped and reported as timed out
-  (check `python manage.py status` or the DB directly if that happens).
+The worker is a separate Python process (detached on Windows and started in a
+new session on POSIX). If the app or worker stops, the next visit to **Sites**
+reconciles the saved request with its worker and run record; a dead worker is
+reported as failed, and a request left before worker startup is retried.
+
+- Starting a run reports that it was queued; this is not a success report. A
+  worker error is saved to the run history and log. Refresh **Sites** to see
+  whether a run is active before starting another.
 - If a run is already in progress, both buttons show "A run is already in
   progress" instead of starting a second one on top of it.
 - **This is for on-demand manual checks only.** Automatic periodic runs still

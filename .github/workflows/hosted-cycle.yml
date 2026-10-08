@@ -34,7 +34,7 @@ jobs:
     # GitHub environments also restrict deployment branches to main, so a
     # branch-specific workflow edit cannot obtain the checkpoint credentials.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 300
     environment: hosted-cycle
     env:
@@ -58,12 +58,12 @@ jobs:
         if: steps.config.outputs.configured != 'true'
         run: echo "::notice::Add PW_SUPABASE_URL and PW_SUPABASE_SERVICE_KEY to the hosted-cycle environment after seeding the private checkpoint. See docs/SETUP_CLOUD.md."
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.config.outputs.configured == 'true'
         with:
           ref: main
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         if: steps.config.outputs.configured == 'true'
         with:
           python-version: "3.11"

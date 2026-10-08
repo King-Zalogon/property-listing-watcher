@@ -187,6 +187,38 @@ def test_dismiss_moves_listing_to_dismissed(page, cloud):
     expect(page.locator("article.match")).to_have_count(2)
 
 
+def test_one_flat_on_two_sites_is_one_card_and_triage_applies_to_both(page, cloud):
+    """Issue #232: Hakim's and Elite's Triunvirato 4521 are one Property: one card, "Also at" the
+    other agency, and dismissing the card dismisses both listings."""
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Triunvirato 4521")
+    expect(card).to_have_count(1)
+    expect(card.locator(".also-at")).to_contain_text("Also at:")
+    expect(card.locator(".also-at a")).to_have_attribute("target", "_blank")
+    # "Open (N)" counts cards (flats), not listings: N is the number of cards shown.
+    open_button = page.locator(".segmented button").first
+    expect(open_button).to_have_text(f"Open ({page.locator('article.match').count()})")
+    try:
+        card.get_by_role("button", name="✕ Dismiss").click()
+        page.wait_for_selector("text=Dismissed (2)")
+        assert cloud.psql("select count(*) from triage t join listings l on l.id = t.listing_id "
+                          "where l.publication_id in ('7001', 'e-93') and t.dismissed_at is not null") == "2"
+    finally:
+        cloud.psql("update triage set dismissed_at = null where listing_id in "
+                   "(select id from listings where publication_id in ('7001', 'e-93'))")
+
+
+def test_a_relisted_flat_says_so_and_counts_days_from_its_first_listing(page, cloud):
+    """Issue #232: Elite took Estomba down and relisted it; the card and the listing page say so."""
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Estomba al 2600")
+    expect(card.locator(".badge", has_text="RELISTED")).to_be_visible()
+    expect(card).to_contain_text("on the market since 60 days ago")
+    card.locator(".match-title a").click()
+    expect(page.locator(".stat-row")).to_contain_text("60 days")
+    expect(page.locator(".stat-row")).to_contain_text("with earlier listings")
+
+
 def test_listing_page_chart_and_note(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
@@ -197,6 +229,55 @@ def test_listing_page_chart_and_note(page, cloud):
     page.get_by_role("button", name="Save note").click()
     page.wait_for_selector("text=Note saved.")
     assert cloud.psql("select note from triage where listing_id = 2") == "Call Monday"
+
+
+def test_listing_facts_on_cards_and_detail_are_normalized_and_provenanced(page, cloud):
+    from urllib.parse import urlsplit
+
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Hakim Propiedades").filter(has_text="Monroe al 5100")
+    expect(card).to_contain_text("Monthly expenses: ARS 125,000.5")
+    expect(card).to_contain_text("No garage")
+    expect(card).to_contain_text("Has a balcony")
+
+    page.goto(cloud.url + "/#/listing/2")
+    expect(page.locator("#listing-facts-title")).to_have_text("Listing facts")
+    facts = page.locator(".listing-facts")
+    expect(facts).to_contain_text("ARS 125,000.5")
+    expect(facts).to_contain_text("12 years")
+    expect(facts).to_contain_text("No garage")
+    expect(facts).to_contain_text("Not a new build")
+    expect(facts).not_to_contain_text("Terrace")
+    expect(facts).to_contain_text("Rear-facing")
+    expect(facts).to_contain_text("61.5 m²")
+    expect(facts).to_contain_text("67 m²")
+    expect(facts.locator("details summary")).to_have_text("How these facts were obtained")
+    facts.locator("details summary").focus()
+    expect(facts.locator("details summary")).to_be_focused()
+    facts.locator("details summary").press("Enter")
+    expect(facts.locator("details")).to_have_attribute("open", "")
+    expect(facts.locator("details")).to_contain_text("Structured data from the site")
+    expect(facts.locator("details")).to_contain_text("Listing text")
+    assert page.locator(".listing-facts img").count() == 0
+    assert "OPORTUNIDAD PH" not in page.locator("main").inner_text()
+    assert all(urlsplit(url).netloc == urlsplit(cloud.url).netloc for url in requests), requests
+    page.set_viewport_size({"width": 360, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_listings_without_facts_omit_unknown_values(page, cloud):
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Av. Triunvirato 4521")
+    assert card.locator(".match-facts").count() == 0
+    page.goto(cloud.url + "/#/listing/1")
+    expect(page.locator("main h1")).to_contain_text("Av. Triunvirato 4521")
+    facts = page.locator(".listing-facts")
+    expect(facts).to_contain_text("Covered area")
+    expect(facts).to_contain_text("42 m²")
+    expect(facts).not_to_contain_text("Garage")
+    expect(facts).not_to_contain_text("Terrace")
 
 
 def test_request_a_site(page, cloud):
@@ -342,28 +423,30 @@ def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, c
         page.wait_for_selector("article.match")
         page.goto(cloud.url + "/#/all")
         page.wait_for_selector("#all-table tbody tr")
-        rows = lambda: page.locator("#all-table tbody tr").count()  # noqa: E731
+        rows = page.locator("#all-table tbody tr")   # expect(...).to_have_count waits for the re-render (#202)
         pager = page.locator("#all-pager")
-        assert rows() == 50                                              # 50 by default
-        expect(page.locator("#all-range")).to_have_text("Showing 1–50 of 140.")
+        expect(rows).to_have_count(50)                                   # 50 by default
+        expect(page.locator("#all-range")).to_have_text("Showing 1–50 of 141.")
         expect(pager).to_contain_text("Page 1 of 3")
         pager.get_by_role("button", name="Next ›").click()
         expect(pager).to_contain_text("Page 2 of 3")
-        assert rows() == 50 and "page=2" in page.url
+        expect(rows).to_have_count(50)
+        assert "page=2" in page.url
         pager.get_by_role("button", name="3", exact=True).click()
         expect(pager).to_contain_text("Page 3 of 3")
-        expect(page.locator("#all-range")).to_have_text("Showing 101–140 of 140.")
-        assert rows() == 40 and pager.get_by_role("button", name="Next ›").is_disabled()
+        expect(page.locator("#all-range")).to_have_text("Showing 101–141 of 141.")
+        expect(rows).to_have_count(41)
+        expect(pager.get_by_role("button", name="Next ›")).to_be_disabled()
 
         page.get_by_label("Per page").select_option("25")                # a new size goes back to page 1
         expect(pager).to_contain_text("Page 1 of 6")
-        assert rows() == 25
+        expect(rows).to_have_count(25)
         page.goto(cloud.url + "/#/all")                                  # remembered in this browser
         page.wait_for_selector("#all-table tbody tr")
         assert page.get_by_label("Per page").input_value() == "25"
         page.get_by_label("Per page").select_option("100")
         expect(pager).to_contain_text("Page 1 of 2")
-        assert rows() == 100
+        expect(rows).to_have_count(100)
 
         page.locator(".filter-bar select").nth(0).select_option("Palermo")       # filters keep working and recount the pages
         expect(page.locator("#all-range")).to_have_text("Showing 1–100 of 130.")
@@ -509,13 +592,43 @@ def _fresh_spanish_page(browser, cloud, email, password):
     return ctx, pg
 
 
+def test_the_viewer_is_translated_across_sections_in_spanish(browser, cloud):
+    ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_VIEWER)
+    try:
+        pg.wait_for_selector("article.match")
+        expect(pg.locator("header.topbar a[data-nav=matches]")).to_contain_text("Coincidencias")
+        assert pg.locator("header.topbar").get_by_role("link", name="Volver a Zalonline").count() == 1
+        expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "EN — Cambiar idioma")
+        expect(pg.locator("footer [data-i18n='footer.copy']")).to_contain_text("Visor privado")
+        assert pg.locator("#app-version").count() == 1
+        assert pg.locator("html").get_attribute("lang") == "es"
+        assert "hace" in pg.locator("main").inner_text()
+
+        for path, heading in (("/all", "Todas las publicaciones"), ("/searches", "Búsquedas"),
+                              ("/sites", "Sitios y corridas"), ("/requests", "Proponer un sitio")):
+            pg.goto(cloud.url + "/#" + path)
+            expect(pg.locator("main h1")).to_have_text(heading)
+        pg.goto(cloud.url + "/#/listing/2")
+        expect(pg.locator("#listing-facts-title")).to_have_text("Datos de la publicación")
+        expect(pg.locator(".listing-facts")).to_contain_text("Sin cochera")
+        expect(pg.locator("main h2").filter(has_text="Historial de precios")).to_be_visible()
+        pg.locator("#lang-toggle").click()
+        expect(pg.locator("#listing-facts-title")).to_have_text("Listing facts")
+        expect(pg.locator(".listing-facts")).to_contain_text("No garage")
+        expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "ES — Change language")
+        expect(pg.locator("main h2").filter(has_text="Price history")).to_be_visible()
+        assert pg.locator("html").get_attribute("lang") == "en"
+    finally:
+        ctx.close()
+
+
 def test_a_newcomer_gets_the_welcome_in_spanish_then_creates_a_first_search_from_an_example(browser, cloud):
     newcomer = cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])
     cloud.psql(f"delete from search_criteria where user_id = '{newcomer}'; delete from user_state where user_id = '{newcomer}'")
     ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_NEWCOMER)
     try:
         expect(pg.locator("#welcome")).to_contain_text("Bienvenido a Property Watcher")     # Spanish by default
-        assert "Matches" in pg.locator("header.topbar").inner_text()                         # the rest is still English
+        assert "Coincidencias" in pg.locator("header.topbar").inner_text()                   # the whole viewer, not just the welcome
         pg.locator("#lang-toggle").click()                                                  # ... and English on request
         expect(pg.locator("#welcome")).to_contain_text("Welcome to Property Watcher")
         pg.locator("#lang-toggle").click()
@@ -706,7 +819,7 @@ def test_search_form_rejects_max_below_min_without_saving(page, cloud):
     card = page.locator("form.search-form", has_text="2+ rooms up to USD 75k")
     card.locator("[name=price_min]").fill("90000")
     card.get_by_role("button", name="Save").click()
-    expect(card.locator("[role=alert]")).to_contain_text("Price max must be at least Price min")
+    expect(card.locator("[role=alert]")).to_contain_text("The max must be at least the min for price")
     assert cloud.psql("select price_min is null from search_criteria "
                       "where name = '2+ rooms up to USD 75k'") == "t"
 
@@ -727,6 +840,10 @@ def test_delete_a_search_is_a_soft_delete(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/searches")
+    page.wait_for_selector("form.search-form")
+    # Self-contained (#221): create the search it deletes instead of relying on an earlier test.
+    page.get_by_role("button", name="Add a search").click()
+    expect(page.locator("form.search-form", has_text="New search")).to_have_count(1)
     page.once("dialog", lambda d: d.accept())
     page.locator("form.search-form", has_text="New search").get_by_role("button", name="Delete").click()
     page.wait_for_selector("text=Deleted.")
@@ -741,7 +858,7 @@ def test_all_listings_page_and_the_no_neighborhood_filter(page, cloud):
     page.goto(cloud.url + "/#/all")
     page.wait_for_selector("#all-table tbody tr")
     assert page.locator("h1").inner_text() == "All listings"
-    assert page.locator("#all-table tbody tr").count() == 10         # all demo listings, matching or not
+    assert page.locator("#all-table tbody tr").count() == 11         # all demo listings, matching or not
     page.select_option("select >> nth=0", value="__none__")
     expect(page.locator("#all-table tbody tr")).to_have_count(1)
     expect(page.locator("#all-table tbody tr")).to_contain_text("Cabildo al 3200")
@@ -797,5 +914,89 @@ def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
     expect(page.locator("section.run-now")).to_contain_text("The laptop stopped")
     page.get_by_role("button", name="Run now").click()
     page.get_by_role("button", name="Cancel").click()
-    expect(page.locator("section.run-now").get_by_role("button", name="Run now")).to_be_enabled()
-    assert cloud.psql("select count(*) from run_requests where status = 'pending'") == "0"
+    try:
+        assert cloud.psql("select count(*) from run_requests where status = 'pending'") == "0"
+        # A cancel doesn't reset the 5-minute gap (Issue #213): the card says when the next run can be asked for.
+        expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")
+        expect(page.locator("section.run-now").get_by_role("button", name="Run now")).to_be_disabled()
+    finally:
+        cloud.psql("delete from sync_meta where key = 'last_cancelled_run_request_at'")
+
+
+def test_the_run_now_button_comes_back_by_itself_when_the_gap_ends(page, cloud):
+    """Issue #213: no reload needed once the 5-minute gap is over."""
+    cloud.psql("insert into run_requests (status, result, requested_at, finished_at) values "
+               "('done', 'gap test', now() - interval '6 minutes', now() - interval '4 minutes 57 seconds')")
+    try:
+        _sign_in(page)
+        page.wait_for_selector("article.match")
+        page.goto(cloud.url + "/#/sites")
+        button = page.locator("section.run-now").get_by_role("button", name="Run now")
+        expect(button).to_be_disabled()
+        expect(button).to_be_enabled(timeout=15000)
+    finally:
+        cloud.psql("delete from run_requests where result = 'gap test'")
+
+
+def test_the_new_matches_badge_is_never_carried_over_to_the_next_person(page, cloud):
+    """Issue #210: sign out, and someone else signs in within the 30 s cache: they don't see the first count."""
+    owner = cloudstack.user_id_for(cloudstack.DEMO_VIEWER[0])
+    cloud.psql(
+        "insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, status, first_seen) "
+        "values (9102, (select min(id) from sites), 'badge2', 'Villa Urquiza', 'Departamento', 'Badge Street 2', 'active', "
+        "now() - interval '10 minutes');"
+        f"insert into user_matches (user_id, listing_id, searches) values ('{owner}', 9102, '{{vu}}');"
+        f"delete from user_state where user_id = '{owner}'; "
+        f"insert into user_state (user_id, last_visit_at, previous_visit_at) values ('{owner}', now(), now() - interval '1 hour');")
+    try:
+        _sign_in(page)
+        page.wait_for_selector("article.match")
+        expect(page.locator("#nav-new")).to_have_text("1")
+        page.locator("#sign-out").click()
+        page.wait_for_selector("#email")
+        # Ana signs in within seconds (the old count is still cached) and lands on a page other than Matches,
+        # which is the one that forces a fresh count.
+        page.evaluate("history.replaceState(null, '', '#/account')")
+        _sign_in(page, *cloudstack.DEMO_MEMBER)
+        page.wait_for_selector("#pref-digest")
+        expect(page.locator("[data-nav=matches]")).to_be_visible()
+        expect(page.locator("#nav-new")).to_be_hidden()                  # not the owner's "1"
+    finally:
+        cloud.psql(f"delete from listings where id = 9102; delete from user_state where user_id = '{owner}'")
+
+
+def test_a_member_deletes_her_data_from_the_account_page_and_the_owner_is_sent_to_the_laptop(open_as, cloud):
+    """Issue #166: typed confirmation, then only her rows go; the owner's card explains where to delete."""
+    ana = cloudstack.user_id_for(cloudstack.DEMO_MEMBER[0])
+    tables = ("triage", "search_criteria", "user_state", "user_matches")
+    cloud.psql("".join(f"drop table if exists bk_{t}; create table bk_{t} as select * from {t} where user_id = '{ana}';"
+                       for t in tables)
+               + f"drop table if exists bk_req; create table bk_req as select id from site_requests where requested_by = '{ana}';")
+    owner_searches = cloud.psql(f"select count(*) from search_criteria where user_id <> '{ana}'")
+    try:
+        assert int(cloud.psql(f"select count(*) from search_criteria where user_id = '{ana}'")) >= 1
+        page = open_as(*cloudstack.DEMO_MEMBER)
+        page.wait_for_selector("article.match")
+        page.goto(cloud.url + "/#/account")
+        card = page.locator("#delete-data")
+        expect(card).to_contain_text("Delete my data")
+        button = card.get_by_role("button", name="Delete my data")
+        expect(button).to_be_disabled()
+        page.get_by_label("Type DELETE to confirm").fill("delete")       # the exact word, nothing else
+        expect(button).to_be_disabled()
+        page.get_by_label("Type DELETE to confirm").fill("DELETE")
+        button.click()
+        expect(page.locator("#delete-status")).to_contain_text("Done: deleted")
+        for t in tables:
+            assert cloud.psql(f"select count(*) from {t} where user_id = '{ana}'") == "0", t
+        assert cloud.psql(f"select count(*) from search_criteria where user_id <> '{ana}'") == owner_searches
+
+        owner = open_as(cloudstack.DEMO_VIEWER[0], cloudstack.DEMO_VIEWER[1])
+        owner.wait_for_selector("article.match")
+        owner.goto(cloud.url + "/#/account")
+        expect(owner.locator("#delete-data")).to_contain_text("delete them there, in the local app")
+        assert owner.locator("#delete-data button").count() == 0
+    finally:
+        cloud.psql("".join(f"delete from {t} where user_id = '{ana}'; insert into {t} select * from bk_{t}; "
+                           f"drop table bk_{t};" for t in tables)
+                   + f"update site_requests set requested_by = '{ana}' where id in (select id from bk_req); drop table bk_req;")

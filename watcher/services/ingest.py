@@ -7,7 +7,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from ..fetch.fetcher import SiteClient, build_fetcher
+from ..fetch.fetcher import CrawlBudgetExceeded, SiteClient, build_fetcher
 from ..models import (
     Currency,
     Listing,
@@ -16,6 +16,7 @@ from ..models import (
     SiteHealth,
 )
 from ..normalize import address_block_key, compute_cost_per_m2
+from ..platforms.attributes import attribute_coverage
 from ..platforms.registry import resolve_adapter
 from . import site_quality
 from .changes import apply_delisting, detect_price_change
@@ -36,6 +37,12 @@ class RunReport:
     anomaly: bool = False
     error: str = ""  # set by run_watch when the crawl raised (operational alert)
     note: str = ""
+    attribute_coverage: dict = field(default_factory=dict)
+    duration_seconds: float = 0.0
+    requests_attempted: int = 0
+    retry_count: int = 0
+    last_progress: str = ""
+    timed_out: bool = False
 
 
 def build_adapter(site, client):
@@ -115,6 +122,20 @@ def _create_observation(listing, pl, fx):
         total_m2=pl.total_m2,
         surface_kind=pl.surface_kind,
         rooms=pl.rooms,
+        expensas_ars=getattr(pl, "expensas_ars", None),
+        age_years=getattr(pl, "age_years", None),
+        a_estrenar=getattr(pl, "a_estrenar", None),
+        garage=getattr(pl, "garage", None),
+        balcony=getattr(pl, "balcony", None),
+        terrace=getattr(pl, "terrace", None),
+        floor=getattr(pl, "floor", ""),
+        disposition=getattr(pl, "disposition", ""),
+        orientation=getattr(pl, "orientation", ""),
+        apto_credito=getattr(pl, "apto_credito", None),
+        amenities=getattr(pl, "amenities", None),
+        bathrooms=getattr(pl, "bathrooms", None),
+        main_photo_url=getattr(pl, "main_photo_url", ""),
+        attribute_sources=getattr(pl, "attribute_sources", {}),
     )
     if pl.native_currency == Currency.ARS and pl.native_price is not None and fx:
         obs.usd_equivalent = fx.to_usd(pl.native_price)
@@ -146,10 +167,28 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     owns_fetcher = client is None and fetcher is None
     if client is None:
         fetcher = fetcher or build_fetcher()
-        client = SiteClient(fetcher, site)
+    telemetry = None
     try:
-        adapter = build_adapter(site, client)
-        result = adapter.crawl()
+        if client is None and hasattr(fetcher, "crawl_context"):
+            with fetcher.crawl_context(
+                site, settings.WATCHER["SITE_CRAWL_BUDGET_SECONDS"]
+            ) as telemetry:
+                client = SiteClient(fetcher, site)
+                adapter = build_adapter(site, client)
+                result = adapter.crawl()
+                telemetry.check_deadline()
+        else:
+            if client is None:
+                client = SiteClient(fetcher, site)
+            adapter = build_adapter(site, client)
+            result = adapter.crawl()
+    except CrawlBudgetExceeded as exc:
+        from ..platforms.base import CrawlResult
+
+        result = CrawlResult(
+            complete=False, note=str(exc), timed_out=True,
+            pages_fetched=telemetry.pages_fetched if telemetry else 0,
+        )
     finally:
         if owns_fetcher:
             fetcher.close()
@@ -157,6 +196,22 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     report.pages_fetched = result.pages_fetched
     report.complete = result.complete
     report.note = result.note
+    report.timed_out = getattr(result, "timed_out", False)
+    if telemetry is not None:
+        report.duration_seconds = round(telemetry.elapsed_seconds, 2)
+        report.requests_attempted = telemetry.requests_attempted
+        report.retry_count = telemetry.retry_count
+        report.last_progress = telemetry.last_progress
+    if report.timed_out:
+        report.note = f"site crawl timed out: {report.note}; delisting skipped"
+    report.attribute_coverage = attribute_coverage(result.listings)
+    report.seen = sum(pl.has_core_fields() for pl in result.listings)
+
+    # A timeout is an incomplete observation, never evidence that listings
+    # disappeared or that a parser is broken (including during probation).
+    if report.timed_out:
+        health.save(update_fields=["last_run_at"])
+        return report
 
     # Breakage: pause + alert, write nothing (kickstart §6).
     if result.anomaly:

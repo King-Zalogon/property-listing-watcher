@@ -104,9 +104,35 @@ Each step ships on its own and keeps the single-owner setup working.
 3. Per-user criteria (#158), triage and last visit (#159), matching (#160)
 4. Site submissions hardening (#161), roles (#162)
 5. SSO (#155) once the Zalonline side exists; onboarding (#163), alerts (#164), shared Run now (#165)
-6. Privacy, quotas, deletion, feature flag `PW_MULTI_USER` for the web until step 4 is done (#166)
+6. Privacy, quotas, deletion (#166). No `PW_MULTI_USER` flag: steps 2–5 shipped without one, each keeping the
+   single-owner setup working, so a flag would only guard code that is already live.
 
-Rollback: every migration is additive until the old columns are dropped in a separate, later migration.
+Rollback: every migration is additive until the old columns are dropped in a separate, later migration. The #166
+migration (`20261007000000_delete_my_data.sql`) only adds two functions: rolling back is
+`drop function public.delete_my_data(); drop function public.cloud_usage();`.
+
+## Privacy: what is stored, who sees it, how to leave (#166)
+
+| Data | Who sees it | Deleted by |
+|---|---|---|
+| Shared catalog: sites, listings, price points, runs | every person with access | the laptop (delisting) |
+| Your searches, matches, seen/dismissed marks, notes, preferences (`search_criteria`, `user_matches`, `triage`, `user_state`) | only you (RLS `user_id = auth.uid()`) | **Delete my data**, or removing your account |
+| Sites you suggested (`site_requests`) | admins; you see your own | kept for everyone, detached from you (`requested_by` set to null) |
+
+No contact data, descriptions or photos are stored for anyone (the minimal-data rule); notes are text, capped at 2 000
+characters.
+
+- **Delete my data** (Account page, members): type the confirmation word, and `delete_my_data()` removes your
+  searches, matches, marks, notes and preferences and detaches your site suggestions. Nobody else's rows change.
+  The owner gets an explanation instead: the owner's searches and notes mirror the laptop, so they are deleted in
+  the local app (a cloud delete would come back at the next sync).
+- **Removing a person** (owner): revoke the `property-listing-watcher` grant in Zalonline (they lose access at once),
+  and delete the account in Zalonline / Supabase Auth if they should be gone entirely: every personal row cascades
+  (`on delete cascade`, tested), their site suggestions are detached (`on delete set null`).
+- **Inviting a person** (owner): grant them the `property-listing-watcher` app in Zalonline. They sign in, see the
+  welcome page and create their first search; the next laptop sync computes their matches.
+- **Free tier**: `python manage.py cloud_check` prints the database size against the 500 MB limit (the service-only
+  `cloud_usage()`) and the largest tables, and warns past 80%.
 
 ## First login
 

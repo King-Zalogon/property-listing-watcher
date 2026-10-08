@@ -24,6 +24,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from ..identity.market import market_facts
 from ..models import (
     Currency,
     Listing,
@@ -119,6 +120,7 @@ def listing_rows():
     owner_matches = {m.listing.id: m for m in merge_matches(
         SearchCriteria.objects.filter(enabled=True).order_by("id"), candidates)}
     medians = area_medians(candidates)
+    market = market_facts()
     full = []
     for listing in candidates:
         obs = listing.recent_obs[0] if listing.recent_obs else None
@@ -135,6 +137,9 @@ def listing_rows():
             canonical_url=listing.canonical_url, operation_type=listing.operation_type,
             property_type=listing.property_type, neighborhood=listing.neighborhood,
             address_block=listing.address_block, source_agency=listing.source_agency,
+            property_id=listing.property_id,
+            market_since=market.get(listing.id, (listing.first_seen, False))[0],
+            relisted=market.get(listing.id, (listing.first_seen, False))[1],
             status=listing.status, first_seen=listing.first_seen, last_seen=listing.last_seen,
             native_price=obs.native_price if obs else None,
             native_currency=(obs.native_currency if obs else "") or "",
@@ -142,6 +147,21 @@ def listing_rows():
             cost_per_m2=compute_cost_per_m2(obs.usd_price, obs.match_m2) if obs else None,
             m2=obs.match_m2 if obs else None, surface_kind=(obs.surface_kind if obs else "") or "",
             rooms=obs.rooms if obs else None,
+            expensas_ars=obs.expensas_ars if obs else None,
+            age_years=obs.age_years if obs else None,
+            a_estrenar=obs.a_estrenar if obs else None,
+            garage=obs.garage if obs else None,
+            balcony=obs.balcony if obs else None,
+            terrace=obs.terrace if obs else None,
+            floor=(obs.floor if obs else "") or "",
+            disposition=(obs.disposition if obs else "") or "",
+            orientation=(obs.orientation if obs else "") or "",
+            apto_credito=obs.apto_credito if obs else None,
+            amenities=obs.amenities if obs else None,
+            bathrooms=obs.bathrooms if obs else None,
+            covered_m2=obs.covered_m2 if obs else None,
+            total_m2=obs.total_m2 if obs else None,
+            attribute_sources=(obs.attribute_sources if obs else {}) or {},
             is_match=owned is not None, searches=owned.searches if owned else [],
             is_new=bool(m and m.is_new), price_change_pct=float(pct) if pct is not None else None,
             vs_area_pct=m.vs_area_pct if m else None,

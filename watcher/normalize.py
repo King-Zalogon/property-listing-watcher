@@ -42,7 +42,11 @@ _OPERATION_MAP = {
 
 
 def parse_price(text):
-    """('USD218.000') -> (Decimal('218000'), 'USD'). Returns (None, cur) if no number.
+    """('USD218.000') -> (Decimal('218000'), 'USD'); '78,5K' -> (78500, '').
+
+    Returns (None, cur) if no number. A trailing K is accepted for portal
+    shorthand and is applied only to the amount, after Argentine separators are
+    normalized.
 
     AR convention: '.' thousands, ',' decimal.
     """
@@ -61,7 +65,10 @@ def parse_price(text):
         return None, currency
     num = m.group(0).replace(".", "").replace(",", ".")
     try:
-        return Decimal(num), currency
+        amount = Decimal(num)
+        if re.match(r"\s*[kK]\b", text[m.end():]):
+            amount *= 1000
+        return amount, currency
     except InvalidOperation:
         return None, currency
 
@@ -70,7 +77,9 @@ def parse_m2(text):
     """('47.46 m2') -> Decimal('47.46'). Dot is the decimal separator here."""
     if not text:
         return None
-    m = _NUM_RE.search(text)
+    # Some catalog templates prefix the value with ``mts.``; the trailing dot
+    # in that unit must not be mistaken for the numeric value itself.
+    m = re.search(r"\d[\d.,]*", text)
     if not m:
         return None
     num = m.group(0).replace(",", ".")

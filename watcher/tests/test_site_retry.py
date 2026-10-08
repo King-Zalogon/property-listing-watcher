@@ -72,6 +72,15 @@ def test_a_retry_that_hits_the_anomaly_again_stays_paused_without_new_probation(
     assert health.paused is True and health.probation_runs_left == 0   # no fresh probation for a bad site
 
 
+def test_a_timed_out_retry_restores_the_previous_paused_state(monkeypatch):
+    site = _paused()
+    _run(monkeypatch, lambda s, **_: RunReport(site=s, timed_out=True, complete=False))
+    health = SiteHealth.objects.get(site=site)
+    assert health.paused is True and health.parse_anomaly is True
+    assert health.probation_runs_left == 0
+    assert health.note == "no cards parsed"
+
+
 def test_a_retry_that_crashes_puts_the_site_back_and_waits_before_trying_again(monkeypatch):
     site = _paused()
 

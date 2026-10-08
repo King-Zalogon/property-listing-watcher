@@ -82,6 +82,23 @@ class Site(models.Model):
         return settings.WATCHER["REQUEST_DELAY_SECONDS"]
 
 
+class Property(models.Model):
+    """One physical unit, however many sites publish it (Issue #232).
+
+    Listings are grouped into a Property by ``watcher.identity.resolve``: a
+    Fellegi-Sunter score above the auto-link threshold, or the owner's
+    "confirmed duplicate". Ids are kept stable across re-runs.
+    """
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name_plural = "properties"
+
+    def __str__(self):
+        return f"property {self.pk}"
+
+
 class Listing(models.Model):
     """Stable identity of a property as published on one site."""
 
@@ -102,6 +119,11 @@ class Listing(models.Model):
     # Pixel shared-listings network: the agency actually publishing the listing
     # (defaults to the site owner when not otherwise shown).
     source_agency = models.CharField(max_length=200, blank=True)
+
+    # The physical unit this listing publishes (Issue #232); set by identity resolution.
+    property = models.ForeignKey(
+        Property, null=True, blank=True, on_delete=models.SET_NULL, related_name="listings"
+    )
 
     first_seen = models.DateTimeField(default=timezone.now)
     last_seen = models.DateTimeField(default=timezone.now)
@@ -180,6 +202,33 @@ class Observation(models.Model):
     )
     rooms = models.PositiveIntegerField(null=True, blank=True)
 
+    # Facts parsed from the existing listing payload. Every value belongs to
+    # the observation that saw it; missing values are distinct from explicit
+    # false/zero. Descriptions and downloaded images are never stored.
+    expensas_ars = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    age_years = models.PositiveSmallIntegerField(null=True, blank=True)
+    a_estrenar = models.BooleanField(null=True, blank=True)
+    garage = models.BooleanField(null=True, blank=True)
+    balcony = models.BooleanField(null=True, blank=True)
+    terrace = models.BooleanField(null=True, blank=True)
+    floor = models.CharField(max_length=12, blank=True)
+    disposition = models.CharField(
+        max_length=10, blank=True,
+        choices=[("front", "Front"), ("rear", "Rear"),
+                 ("interior", "Interior"), ("side", "Side")],
+    )
+    orientation = models.CharField(
+        max_length=2, blank=True,
+        choices=[(code, code) for code in ("N", "NE", "E", "SE", "S", "SW", "W", "NW")],
+    )
+    apto_credito = models.BooleanField(null=True, blank=True)
+    amenities = models.JSONField(null=True, blank=True, default=None)
+    bathrooms = models.PositiveSmallIntegerField(null=True, blank=True)
+    main_photo_url = models.URLField(max_length=1000, blank=True)
+    attribute_sources = models.JSONField(default=dict, blank=True)
+
     # USD per m² of whichever surface match_m2 reflects (Prompt #10b). Stored
     # at ingest time so historical trends can be queried without recomputing;
     # the matches view derives its own copy at render time regardless (see
@@ -225,12 +274,23 @@ class Observation(models.Model):
 
 
 class DuplicateFlag(models.Model):
-    """A candidate cross-site duplicate awaiting human review (never auto-resolved)."""
+    """A scored pair of listings that may publish the same unit (Issue #232).
+
+    ``pending`` pairs wait for the owner. ``auto`` pairs scored above the auto-link
+    threshold and were linked without review; the owner can still reject them, and a
+    human ``rejected`` is a cannot-link the model never overrides (as ``confirmed``
+    is a must-link).
+    """
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending review"
+        AUTO = "auto", "Linked automatically"
         CONFIRMED = "confirmed", "Confirmed duplicate"
         REJECTED = "rejected", "Not a duplicate"
+
+    class DecidedBy(models.TextChoices):
+        HUMAN = "human", "Owner"
+        MODEL = "model", "Model"
 
     listing_a = models.ForeignKey(
         Listing, on_delete=models.CASCADE, related_name="dup_flags_a"
@@ -246,6 +306,11 @@ class DuplicateFlag(models.Model):
                   "comparing the two listings via their source links.",
     )
     user_decision_at = models.DateTimeField(null=True, blank=True)
+    # Who set a confirmed/rejected status: only the owner's decisions constrain the model.
+    decided_by = models.CharField(max_length=5, choices=DecidedBy.choices, blank=True)
+    # Match probability and its per-feature explanation (see watcher.identity.model.score).
+    score = models.FloatField(null=True, blank=True)
+    explanation = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -498,6 +563,9 @@ class WatchRun(models.Model):
     trigger = models.CharField(max_length=10, choices=Trigger.choices, default=Trigger.CLI)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.RUNNING)
     site_filter = models.CharField(max_length=200, blank=True)
+    sites_total = models.PositiveIntegerField(default=0)
+    current_site = models.CharField(max_length=200, blank=True)
+    current_site_started_at = models.DateTimeField(null=True, blank=True)
     fx_rate = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     fx_source = models.CharField(max_length=80, blank=True)
     new_duplicate_flags = models.PositiveIntegerField(default=0)
@@ -518,12 +586,51 @@ class WatchRun(models.Model):
         return self.finished_at - self.started_at
 
 
+class ManualRunRequest(models.Model):
+    """Durable handoff from the local web UI to its detached crawl worker."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RUNNING = "running", "Running"
+        DONE = "done", "Done"
+        ERROR = "error", "Error"
+
+    site_filter = models.CharField(max_length=200, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    active_key = models.CharField(max_length=8, null=True, blank=True, default="active", editable=False)
+    requested_at = models.DateTimeField(default=timezone.now, db_index=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    worker_pid = models.PositiveIntegerField(null=True, blank=True)
+    watch_run = models.OneToOneField(
+        WatchRun, null=True, blank=True, on_delete=models.SET_NULL, related_name="manual_request"
+    )
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-requested_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["active_key"],
+                condition=models.Q(active_key__isnull=False),
+                name="one_active_manual_run_request",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(status__in=["pending", "running"], active_key="active")
+                    | models.Q(status__in=["done", "error"], active_key__isnull=True)
+                ),
+                name="manual_run_request_active_key_matches_status",
+            ),
+        ]
+
 class SiteRun(models.Model):
     """Per-site outcome within a WatchRun (mirrors ingest.RunReport)."""
 
     class Outcome(models.TextChoices):
         OK = "ok", "OK"
         INCOMPLETE = "incomplete", "Incomplete (no delisting)"
+        TIMED_OUT = "timed_out", "Timed out (no delisting)"
         ANOMALY = "anomaly", "Parse anomaly (paused)"
         SKIPPED = "skipped", "Skipped (paused)"
         FAILED = "failed", "Failed"
@@ -535,6 +642,10 @@ class SiteRun(models.Model):
     site_name = models.CharField(max_length=200)
     outcome = models.CharField(max_length=12, choices=Outcome.choices)
     pages_fetched = models.PositiveIntegerField(default=0)
+    duration_seconds = models.FloatField(default=0)
+    requests_attempted = models.PositiveIntegerField(default=0)
+    retry_count = models.PositiveIntegerField(default=0)
+    last_progress = models.CharField(max_length=200, blank=True)
     seen = models.PositiveIntegerField(default=0)
     new_count = models.PositiveIntegerField(default=0)
     price_changes = models.PositiveIntegerField(default=0)
