@@ -58,6 +58,8 @@ Read-only means:
   `generic` config-driven), all yielding `ParsedListing`.
 - `watcher/identity/`: which listings publish the same unit (Fellegi-Sunter scoring,
   clustering into `Property`, learning from the owner's duplicate decisions; ADR 0001).
+- `watcher/geo/`: canonical CABA barrios (`barrios`) and the street-block gazetteer that infers a
+  missing barrio from other listings (`gazetteer`, `infer_barrios [--eval]`; Issue #224).
 - `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
   crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
   (price change, delisting), `matching`, `dedup`, `alerts`, `health_alerts`,

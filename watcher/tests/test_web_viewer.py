@@ -219,6 +219,15 @@ def test_a_relisted_flat_says_so_and_counts_days_from_its_first_listing(page, cl
     expect(page.locator(".stat-row")).to_contain_text("with earlier listings")
 
 
+def test_an_inferred_barrio_is_marked(page, cloud):
+    """Issue #224: Mandia published no barrio for m-312; the one inferred from the block says so."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    listing_id = cloud.psql("select id from listings where publication_id = 'm-312'")
+    page.goto(cloud.url + f"/#/listing/{listing_id}")
+    expect(page.locator("p.sub")).to_contain_text("Villa Urquiza (inferred from the block)")
+
+
 def test_listing_page_chart_and_note(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")

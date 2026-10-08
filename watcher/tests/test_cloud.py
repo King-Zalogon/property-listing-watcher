@@ -277,6 +277,15 @@ def test_push_carries_true_market_start_and_relisted(sb, cloud, match_world):
     assert parse_datetime(row["market_since"]) == old.first_seen
 
 
+def test_push_carries_where_the_barrio_comes_from(sb, cloud, match_world):
+    """Issue #224: the viewer marks a barrio inferred from the street block."""
+    Listing.objects.filter(pk=match_world.pk).update(neighborhood_source="inferred")
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert row["neighborhood_source"] == "inferred"
+
+
 def test_price_points_are_incremental(sb, cloud, match_world):
     push(cloud)
     Observation.objects.create(listing=match_world, native_price=Decimal("55000"),

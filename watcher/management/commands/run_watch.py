@@ -9,6 +9,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from watcher.fetch.fetcher import build_fetcher
+from watcher.geo import gazetteer
 from watcher.models import Site, SiteHealth, WatchRun
 from watcher.services import crawl_lock, preflight
 from watcher.services.alerts import run_alerts
@@ -147,6 +148,10 @@ class Command(BaseCommand):
         finally:
             fetcher.close()
 
+        barrios = gazetteer.infer_all()   # before alerts: an inferred barrio can make a match (#224)
+        if barrios["inferred"] or barrios["cleared"]:
+            self.stdout.write(f"barrios inferred from the street block: {barrios['inferred']} new, "
+                              f"{barrios['cleared']} cleared")
         created = find_duplicate_candidates()
         if created:
             self.stdout.write(self.style.WARNING(f"{len(created)} new duplicate flag(s) pending review."))

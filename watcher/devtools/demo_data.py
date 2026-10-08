@@ -134,11 +134,17 @@ def build_demo_data():
             site=site, publication_id=pub_id,
             canonical_url=f"{site.base_url}/p/{pub_id}",
             operation_type=Operation.SALE, property_type=ptype, neighborhood=hood,
+            neighborhood_published=hood, neighborhood_source="published" if hood else "",
             address_block=address, address_block_key=address_block_key(address),
             source_agency=site.name, first_seen=first_seen, last_seen=now,
             status=ListingStatus(status), seen=seen,
             triage_updated_at=first_seen + timedelta(hours=1) if seen else None,
             latest_price=Decimal(prices[-1]), latest_currency=currency)
+        if pub_id == "m-312":
+            # Mandia published no barrio here; it was inferred from the other listings on the
+            # block (Issue #224), and the viewer says so.
+            listing.neighborhood_published, listing.neighborhood_source = "", "inferred"
+            listing.save(update_fields=["neighborhood_published", "neighborhood_source"])
         for i, price in enumerate(prices):
             native = Decimal(price)
             usd = native / FX_RATE if currency == Currency.ARS else None

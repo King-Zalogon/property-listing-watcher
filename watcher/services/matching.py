@@ -11,6 +11,7 @@ from statistics import median
 from django.db.models import Prefetch
 from django.utils import timezone
 
+from ..geo.barrios import same_barrio
 from ..models import Listing, ListingStatus, Observation, SearchCriteria
 from ..normalize import _fold_accents, compute_cost_per_m2
 from .changes import detect_price_change
@@ -90,7 +91,7 @@ def exclusion_reason(criteria, listing, obs):
     if criteria.operation_type and listing.operation_type != criteria.operation_type:
         return "operation"
 
-    if criteria.neighborhoods and listing.neighborhood not in criteria.neighborhoods:
+    if criteria.neighborhoods and not any(same_barrio(listing.neighborhood, n) for n in criteria.neighborhoods):
         return "neighborhood"
 
     if criteria.property_types and not property_type_allowed(criteria.property_types, listing.property_type):

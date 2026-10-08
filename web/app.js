@@ -262,6 +262,12 @@ function isDismissed(listing, drops) {
   return !(dropped && new Date(dropped) > new Date(t.dismissed_at));
 }
 
+// The barrio, marked when it was inferred from other listings on the same street block (Issue #224).
+function hoodText(listing) {
+  if (!listing.neighborhood) return null;
+  return listing.neighborhood_source === "inferred" ? t("listing.hood_inferred", { name: listing.neighborhood }) : listing.neighborhood;
+}
+
 // When the unit first appeared on any site (Issue #232): earlier than this listing when it was relisted or
 // another agency had it first. Null when it adds nothing to first_seen.
 const MARKET_TOLERANCE_MS = 2 * 86400e3;
@@ -495,7 +501,7 @@ function matchCard(m, showSearches, onSeenChange = () => {}, others = []) {
     el("div", { class: "match-title" },
       el("a", { href: `#/listing/${m.id}` }, `${m.property_type || t("listing.title_fallback")} · ${m.address_block || t("common.no_address")}`)),
     el("div", { class: "match-meta" },
-      [m.neighborhood, m.m2 ? `${dec(m.m2)} m² ${t(`listing.surface.${m.surface_kind}`)}` : null, m.rooms ? t("matches.rooms", { count: num(m.rooms) }) : null]
+      [hoodText(m), m.m2 ? `${dec(m.m2)} m² ${t(`listing.surface.${m.surface_kind}`)}` : null, m.rooms ? t("matches.rooms", { count: num(m.rooms) }) : null]
         .filter(Boolean).join(" · ")),
     cardFactSummary(m),
     el("div", { class: "match-meta" }, [m.site ? m.site.name : "", t("matches.first_seen", { when: ago(m.first_seen) }),
@@ -760,7 +766,7 @@ async function renderListing(id) {
   paintRoute(seq, 
     el("p", { class: "crumbs" }, el("a", { href: "#/" }, t("listing.back_matches"))),
     el("h1", {}, `${m.property_type || t("listing.title_fallback")} · ${m.address_block || t("common.no_address")}`),
-    el("p", { class: "sub" }, [m.neighborhood, m.site && m.site.name].filter(Boolean).join(" · "), " · ",
+    el("p", { class: "sub" }, [hoodText(m), m.site && m.site.name].filter(Boolean).join(" · "), " · ",
       source ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, t("listing.view_source")) : null),
     el("div", { class: "status-line" }, badges(m),
       el("label", { class: "seen-toggle", for: "seen" }, seen, t("matches.seen")), dismissBtn),

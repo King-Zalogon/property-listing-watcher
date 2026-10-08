@@ -8,6 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from ..fetch.fetcher import CrawlBudgetExceeded, SiteClient, build_fetcher
+from ..geo.barrios import canonical_barrio
 from ..models import (
     Currency,
     Listing,
@@ -84,7 +85,9 @@ def _upsert_listing(site, pl):
             "canonical_url": pl.canonical_url,
             "operation_type": pl.operation_type,
             "property_type": pl.property_type,
-            "neighborhood": pl.neighborhood,
+            "neighborhood": canonical_barrio(pl.neighborhood) or pl.neighborhood,
+            "neighborhood_published": pl.neighborhood,
+            "neighborhood_source": "published" if pl.neighborhood else "",
             "address_block": pl.address_block,
             "address_block_key": address_block_key(pl.address_block),
             "source_agency": source_agency,
@@ -100,7 +103,11 @@ def _upsert_listing(site, pl):
     listing.canonical_url = pl.canonical_url or listing.canonical_url
     listing.operation_type = pl.operation_type or listing.operation_type
     listing.property_type = pl.property_type or listing.property_type
-    listing.neighborhood = pl.neighborhood or listing.neighborhood
+    if pl.neighborhood:
+        # A published neighborhood always wins over an inferred one (Issue #224).
+        listing.neighborhood = canonical_barrio(pl.neighborhood) or pl.neighborhood
+        listing.neighborhood_published = pl.neighborhood
+        listing.neighborhood_source = "published"
     listing.address_block = pl.address_block or listing.address_block
     listing.address_block_key = address_block_key(listing.address_block)
     listing.source_agency = pl.source_agency or listing.source_agency or site.name
