@@ -680,3 +680,35 @@ class SyncState(models.Model):
 
     def __str__(self):
         return f"{self.key}={self.value}"
+
+
+class ValuationRun(models.Model):
+    """One offline training of the valuation model (Issue #233), with its temporal backtest.
+
+    Estimates are only shown when ``passed`` (the backtest met ``valuation.model.GATE``)."""
+
+    created_at = models.DateTimeField(default=timezone.now)
+    rows = models.PositiveIntegerField(default=0, help_text="Units (Properties) trained on.")
+    alpha = models.FloatField(default=0.2, help_text="1 - interval coverage target.")
+    metrics = models.JSONField(default=dict, blank=True, help_text="Backtest: mape, coverage, folds...")
+    passed = models.BooleanField(default=False)
+    note = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        get_latest_by = "created_at"
+
+    def __str__(self):
+        return f"valuation {self.created_at:%Y-%m-%d} ({'passed' if self.passed else 'not shown'})"
+
+
+class ListingValuation(models.Model):
+    """The latest estimate for one live sale listing (replaced on every valuation run)."""
+
+    listing = models.OneToOneField(Listing, on_delete=models.CASCADE, related_name="valuation")
+    run = models.ForeignKey(ValuationRun, on_delete=models.CASCADE, related_name="valuations")
+    estimate_usd = models.DecimalField(max_digits=14, decimal_places=0)
+    low_usd = models.DecimalField(max_digits=14, decimal_places=0)
+    high_usd = models.DecimalField(max_digits=14, decimal_places=0)
+
+    def __str__(self):
+        return f"{self.listing_id}: USD {self.low_usd}-{self.high_usd}"

@@ -12,6 +12,7 @@ from .models import (
     SiteConfig,
     SiteHealth,
     SiteRun,
+    ValuationRun,
     WatchRun,
 )
 
@@ -161,3 +162,9 @@ class WatchRunAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+
+@admin.register(ValuationRun)
+class ValuationRunAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "rows", "passed", "note")
+    readonly_fields = ("created_at", "rows", "alpha", "metrics", "passed", "note")

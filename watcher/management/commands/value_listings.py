@@ -1,0 +1,40 @@
+"""Train the valuation model, backtest it, and estimate every live sale listing (Issue #233).
+
+Offline and on demand (never during a scheduled crawl). Estimates are stored either way, but the
+viewer only shows them when the backtest meets the gate (``watcher.valuation.model.GATE``).
+Model card: docs/valuation/MODEL_CARD.md.
+"""
+from django.core.management.base import BaseCommand
+
+from watcher.valuation import model
+from watcher.valuation.service import run_valuation
+
+
+def _pct(value):
+    return "n/a" if value is None else f"{value:.1%}"
+
+
+class Command(BaseCommand):
+    help = "Train + backtest the valuation model and estimate live sale listings."
+
+    def add_arguments(self, parser):
+        parser.add_argument("--folds", type=int, default=4, help="Temporal backtest folds (default 4).")
+        parser.add_argument("--dry-run", action="store_true", help="Report without saving estimates.")
+
+    def handle(self, *args, **options):
+        run, estimates = run_valuation(folds=options["folds"], dry_run=options["dry_run"])
+        m = run.metrics
+        self.stdout.write(f"units trained on: {run.rows}")
+        if m.get("n"):
+            self.stdout.write(f"backtest on {m['n']} later units: MAPE {_pct(m['mape'])} "
+                              f"(median {_pct(m['median_ape'])}), {1 - run.alpha:.0%} interval coverage "
+                              f"{_pct(m['coverage'])}, median width {_pct(m['median_width'])}")
+            for f in m["folds"]:
+                self.stdout.write(f"  train {f['train']:5} -> test {f['test']:4} ({f['from'][:10]}..{f['to'][:10]}): "
+                                  f"MAPE {_pct(f['mape'])}, coverage {_pct(f['coverage'])}")
+        gate = model.GATE
+        verdict = (self.style.SUCCESS("PASSED: estimates will be shown") if run.passed
+                   else self.style.WARNING(f"NOT SHOWN: {run.note}"))
+        self.stdout.write(f"gate (>= {gate['min_rows']} units, MAPE <= {gate['max_mape']:.0%}, "
+                          f"coverage {gate['coverage'][0]:.0%}-{gate['coverage'][1]:.0%}): {verdict}")
+        self.stdout.write(f"{'(dry run) ' if options['dry_run'] else ''}live listings estimated: {len(estimates)}")
