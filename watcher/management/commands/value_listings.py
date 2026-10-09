@@ -7,6 +7,7 @@ Model card: docs/valuation/MODEL_CARD.md.
 from django.core.management.base import BaseCommand
 
 from watcher.valuation import model
+from watcher.valuation.features import PLAUSIBLE_USD_M2
 from watcher.valuation.service import run_valuation
 
 
@@ -44,6 +45,7 @@ class Command(BaseCommand):
         self.stdout.write(f"{'(dry run) ' if options['dry_run'] else ''}live listings estimated: {len(estimates)}")
         if options["diagnose"]:
             self._diagnose(run.backtest)
+            self._exclusions(run.excluded)
 
     def _diagnose(self, metrics):
         if not metrics.results:
@@ -57,3 +59,17 @@ class Command(BaseCommand):
                 self.stdout.write(f"  {str(label)[:34]:34} {n:5} {_pct(mape):>7} {_pct(median):>7} {_pct(coverage):>8}")
             if len(rows) > 20:
                 self.stdout.write(f"  ... {len(rows) - 20} more")
+
+    def _exclusions(self, excluded):
+        if excluded.other_types:
+            self.stdout.write("\nproperty types read as 'otro' (not valued; most common first):")
+            for raw, n in excluded.other_types.most_common(30):
+                self.stdout.write(f"  {n:5}  {raw}")
+        if excluded.implausible:
+            lo, hi = PLAUSIBLE_USD_M2
+            self.stdout.write(f"\nimplausible USD/m² (outside {lo}-{hi}) by site, with examples:")
+            for site, items in excluded.implausible_by_site()[:12]:
+                self.stdout.write(f"  {site}: {len(items)}")
+                for pk, address, price, m2, basis in items[:3]:
+                    self.stdout.write(f"      #{pk} {address[:40]!r}: USD {price:,.0f} / {m2} m² {basis or '?'}"
+                                      f" = USD {price / m2:,.0f}/m²")

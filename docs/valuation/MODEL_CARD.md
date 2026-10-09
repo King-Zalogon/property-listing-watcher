@@ -42,7 +42,8 @@ Not yet: coordinates (geocoding is blocked by the network policy, #224), so loca
 
 ## Method
 
-- scikit-learn `HistGradientBoostingRegressor` on log(price), with native categorical splits.
+- scikit-learn `HistGradientBoostingRegressor` on log(price) with **absolute error** (a median
+  regression: listings priced far off pull it less), with native categorical splits.
   Gradient boosting beats linear hedonic models on listing data, Buenos Aires included.
 - **Split-conformal interval** (Lei et al., 2018): fit on the older 75% of the training rows, take
   the 80% quantile (finite-sample corrected) of the absolute log residuals on the newest 25%, and
@@ -71,6 +72,12 @@ when the pooled backtest meets the gate (`model.GATE`):
 (units listed Oct 4–8) was worst (MAPE 49%, coverage 40%). The gate held it back. That led to
 the scope above (homes with a location, places outside CABA kept apart) and `--diagnose`.
 
+Second run (2026-10-09), with that scope: 3,799 units, MAPE 24.3% (median 20.1%), coverage 77.8%,
+width 79%. The interval is honest now; the estimate is not yet precise enough. The error is
+spread evenly over sites and barrios (20–33%), the ceiling of a barrio-level location. Next:
+the median-regression loss, recovering the 1,074 units read as "otro" and the 686 without a
+plausible USD/m² (`--diagnose` lists them), and coordinates (#224).
+
 ### Backtest on the synthetic market (committed test artifact)
 
 `watcher/valuation/synthetic.py` is a market with a known hedonic price (10 barrios, 3 kinds,
@@ -79,11 +86,11 @@ facts missing as on real sites. `test_valuation.py` asserts the pooled numbers s
 
 | fold | rows | MAPE | median APE | coverage (80%) | median width |
 |---|---|---|---|---|---|
-| all | 913 | 12.0% | 9.7% | 83.9% | 43.4% |
-| 1 | train 240 / test 193 | 13.6% | 10.7% | 86.5% | 55.1% |
-| 2 | train 480 / test 240 | 11.8% | 9.1% | 89.6% | 49.0% |
-| 3 | train 720 / test 240 | 12.4% | 10.7% | 70.4% | 33.5% |
-| 4 | train 960 / test 240 | 10.7% | 9.1% | 89.6% | 43.4% |
+| all | 913 | 11.8% | 10.1% | 82.8% | 41.7% |
+| 1 | train 240 / test 193 | 13.8% | 11.8% | 89.6% | 54.8% |
+| 2 | train 480 / test 240 | 11.1% | 9.1% | 84.6% | 41.7% |
+| 3 | train 720 / test 240 | 12.5% | 10.9% | 71.2% | 32.4% |
+| 4 | train 960 / test 240 | 10.1% | 8.9% | 87.1% | 42.3% |
 
 The irreducible error of that market is about 10% (its noise), so the model is close to the best
 possible. Per-fold coverage swings ±7 points with 240 test units: that is sampling noise, which is
