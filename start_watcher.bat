@@ -1,11 +1,11 @@
 @echo off
 REM ===================================================================
 REM  Property Watcher launcher (double-click me).
-REM  Starts the local web UI in the property-watcher conda env and
+REM  Starts the local web UI in the project's .venv (or conda env) and
 REM  opens your browser to the matches page.
 REM
 REM  First time on this machine? Run setup.bat once first -- it creates
-REM  the conda env this file expects.
+REM  the .venv this file expects.
 REM ===================================================================
 setlocal
 cd /d "%~dp0"
@@ -16,7 +16,8 @@ REM auto-detection ever fails on a given machine).
 call "%~dp0_env_locate.bat"
 
 if not exist "%PYEXE%" (
-  echo [!] Could not find the 'property-watcher' conda environment.
+  echo [!] Could not find the project's Python environment ^(.venv, or the
+  echo     'property-watcher' conda env^).
   if defined PYEXE (
     echo     Expected: %PYEXE%
   ) else (

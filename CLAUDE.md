@@ -2,7 +2,8 @@
 
 Local, single-user Django app that crawls Argentine real-estate agency sites
 and surfaces listings matching the user's criteria. The user runs it on native
-Windows in a conda env (`property-watcher`); cloud sessions install deps via
+Windows in the project's own `.venv` (README "Setup"; `_env_locate.bat` falls back to a
+`property-watcher` conda env); cloud sessions install deps via
 `.claude/hooks/session-start.sh`.
 
 ## Commands

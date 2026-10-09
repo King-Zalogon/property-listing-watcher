@@ -1,8 +1,8 @@
 @echo off
 REM ===================================================================
-REM  Shared helper: locates this machine's conda/miniconda installation
-REM  and the property-watcher env's python.exe. Sourced (via `call`) by
-REM  setup.bat, start_watcher.bat, and scheduled_run.bat -- do not run
+REM  Shared helper: locates the python.exe to run the project with: the
+REM  project's own .venv (preferred), else the property-watcher conda env.
+REM  Sourced (via `call`) by setup.bat, start_watcher.bat, and scheduled_run.bat -- do not run
 REM  this file directly.
 REM
 REM  On success sets CONDABAT and PYEXE and exits 0.
@@ -13,6 +13,15 @@ REM  If auto-detection below doesn't find your install, set the base
 REM  directory on the line marked below. That's the ONE line to edit
 REM  per machine if this ever fails to auto-detect.
 REM ===================================================================
+
+REM --- The project's own virtual environment wins (setup.bat creates it) ---
+REM  .venv\ inside the project folder: its own packages, so other projects on
+REM  this machine (and their numpy/pandas versions) can't break this one.
+if exist "%~dp0.venv\Scripts\python.exe" (
+  set "PYEXE=%~dp0.venv\Scripts\python.exe"
+  set "CONDABAT="
+  exit /b 0
+)
 
 REM --- Machine-specific override (leave blank unless auto-detect fails) ---
 REM   set "MINICONDA_BASE_OVERRIDE=D:\tools\miniconda3"

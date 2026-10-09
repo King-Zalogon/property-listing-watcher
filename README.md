@@ -40,19 +40,48 @@ architecture: [docs/CLOUD.md](docs/CLOUD.md).
 
 ## Setup
 
-This project runs in a **conda environment** named `property-watcher`.
+The project runs in **its own Python environment**, a `.venv` folder inside the project. Its
+packages (numpy, pandas, scikit-learn...) are pinned in `requirements.lock` and can't clash with
+other Python projects on the same machine, nor break them.
+
+**Easiest:** double-click `setup.bat` once. It creates `.venv` with Python 3.11, installs the
+pinned dependencies, runs the migrations and asks for your admin login. Every `.bat` file
+(`start_watcher.bat`, `scheduled_run.bat`, `scheduled_poll.bat`) then finds `.venv` by itself.
+
+**By hand**, in PowerShell from the project folder (needs Python 3.11 from python.org):
 
 ```powershell
-conda create -n property-watcher python=3.11 -y
-conda activate property-watcher
-pip install -r requirements.lock    # exact pinned versions (see "Dependencies")
+py -3.11 -m venv .venv                     # once: creates .venv\ (git-ignored)
+.\.venv\Scripts\Activate.ps1               # every new terminal; the prompt shows (.venv)
+python -m pip install --upgrade pip
+pip install -r requirements.lock           # exact pinned versions (see "Dependencies")
 python manage.py migrate
-python manage.py seed_data          # Hakim + Mandia + v1 criteria
-python manage.py createsuperuser    # for the admin UI
+python manage.py seed_data                 # Hakim + Mandia + v1 criteria (first time only)
+python manage.py createsuperuser           # for the admin UI (first time only)
 ```
 
-Run `conda activate property-watcher` first in every new shell. All commands
-below assume the env is active. (See `MANUAL.md` for a full task-by-task guide.)
+All commands below assume the environment is active (`(.venv)` in the prompt). Without
+activating, call it directly: `.\.venv\Scripts\python.exe manage.py ...`.
+
+If PowerShell refuses to run `Activate.ps1` ("running scripts is disabled"), allow local scripts
+once for your user: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+**Moving from the global Python** (the project used to be installed into the machine-wide
+Python 3.11): create `.venv` as above, then check with `.\.venv\Scripts\python.exe manage.py
+check`. Your data (`db.sqlite3`) and `.env` stay where they are. If installing this project's
+requirements into the global Python broke other tools there (e.g. streamlit or prince needing
+`pandas<3` and `numpy<2`), restore their versions in the global Python, outside `.venv`:
+
+```powershell
+deactivate                                  # if (.venv) is active
+python -m pip install "numpy<2" "pandas<3"
+```
+
+**Conda** still works: a `property-watcher` conda env is used when there is no `.venv`
+(`conda create -n property-watcher python=3.11 -y`, `conda activate property-watcher`, then the
+same `pip install` / `manage.py` lines). `.venv` wins when both exist.
+
+(See `MANUAL.md` for a full task-by-task guide.)
 
 ## Use
 
@@ -259,13 +288,12 @@ Task Scheduler remains an option. For unattended local alerts, set
 `PW_NOTIFIER=email` in `.env` — desktop toasts need an active session, self-email
 does not.
 
-1. Use the provided `scheduled_run.bat` in the project root (it activates the
-   conda env and runs the shared-state cycle), or create your own:
+1. Use the provided `scheduled_run.bat` in the project root (it finds the project's
+   `.venv`, or the conda env, and runs the shared-state cycle), or create your own:
    ```bat
    @echo off
    cd /d "%~dp0"
-   call conda activate property-watcher
-   python manage.py cycle --shared-state --trigger scheduled >> run_watch.log 2>&1
+   .venv\Scripts\python.exe manage.py cycle --shared-state --trigger scheduled >> run_watch.log 2>&1
    ```
 2. Open **Task Scheduler → Create Task**.
    - *General*: "Property Watcher"; run whether logged on or not.
@@ -295,7 +323,7 @@ CI fails if a lock no longer matches its `.txt`.
 ## Tests
 
 ```powershell
-conda activate property-watcher
+.\.venv\Scripts\Activate.ps1
 pytest -q
 ruff check .        # lint (pip install -r requirements-dev.txt)
 ```
