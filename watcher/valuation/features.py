@@ -16,6 +16,7 @@ or the place's own name outside CABA ("~olivos"), so a Vicente López flat isn't
 were in any CABA barrio; ``zone`` (CABA / outside) is the coarse fallback for rare places.
 """
 import math
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -41,9 +42,34 @@ _TYPES = (("monoambiente", "departamento"), ("depto", "departamento"), ("departa
           ("terreno", "terreno"), ("lote", "terreno"))
 
 
+_KINDS = {word for word, _ in _TYPES}
+
+
+def _singular(word):
+    """Departamentos -> departamento, PHs -> ph, Locales -> local (agencies use both)."""
+    if word.endswith("es") and word[:-2] in _KINDS:
+        return word[:-2]
+    return word[:-1] if word.endswith("s") and word[:-1] in _KINDS else word
+
+
 def property_kind(raw):
-    words = fold(raw).split()
+    words = {_singular(w) for w in fold(raw).split()}
     return next((kind for word, kind in _TYPES if word in words), "otro")
+
+
+def kind_of(listing):
+    """The listing's kind from its published type; when the site publishes none, from the words of
+    its link ("/propiedad/departamento-en-venta-...") or its title-like address. 960 of the owner's
+    units had no type at all (2026-10-09)."""
+    kind = property_kind(listing.property_type)
+    if kind != "otro" or (listing.property_type or "").strip():
+        return kind
+    for text in (re.sub(r"[^a-z0-9]+", " ", (getattr(listing, "canonical_url", "") or "").lower()),
+                 getattr(listing, "address_block", "") or ""):
+        kind = property_kind(text)
+        if kind != "otro":
+            return kind
+    return "otro"
 
 
 def location_of(neighborhood):
@@ -89,7 +115,7 @@ def feature_dict(listing, obs, when):
         "lat": _num(getattr(listing, "lat", None)), "lon": _num(getattr(listing, "lon", None)),
         **{name: _bool(getattr(obs, name)) for name in BOOLEAN},
         **dict(zip(("location", "zone"), location_of(listing.neighborhood), strict=True)),
-        "property_type": property_kind(listing.property_type),
+        "property_type": kind_of(listing),
         "surface_kind": obs.surface_kind or "",
         "disposition": obs.disposition or "",
     }
@@ -121,6 +147,7 @@ class Exclusions:
     """Why units were left out of training, with what ``--diagnose`` needs to fix the causes."""
     reasons: Counter = field(default_factory=Counter)
     other_types: Counter = field(default_factory=Counter)      # raw property types read as "otro"
+    by_site: dict = field(default_factory=dict)                # reason -> Counter(site)
     implausible: dict = field(default_factory=dict)            # site -> [(listing id, address, USD, m², basis)]
 
     def implausible_by_site(self):
@@ -157,10 +184,14 @@ def training_rows(excluded=None):
             excluded.reasons[f"not a home ({features['property_type']})"] += 1
             if features["property_type"] == "otro":
                 excluded.other_types[li.property_type.strip() or "(empty)"] += 1
+                if not li.property_type.strip():
+                    excluded.by_site.setdefault("no property type", Counter())[li.site.name] += 1
         elif not features["location"]:
             excluded.reasons["no location"] += 1
+            excluded.by_site.setdefault("no location", Counter())[li.site.name] += 1
         elif math.isnan(features["log_m2"]):
             excluded.reasons["no surface"] += 1
+            excluded.by_site.setdefault("no surface", Counter())[li.site.name] += 1
         elif not plausible(price, features):
             excluded.reasons["implausible USD/m²"] += 1
             excluded.implausible.setdefault(li.site.name, []).append(
