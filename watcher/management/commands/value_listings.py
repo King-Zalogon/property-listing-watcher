@@ -65,6 +65,10 @@ class Command(BaseCommand):
             self.stdout.write("\nproperty types read as 'otro' (not valued; most common first):")
             for raw, n in excluded.other_types.most_common(30):
                 self.stdout.write(f"  {n:5}  {raw}")
+        for reason, sites in sorted(excluded.by_site.items()):
+            self.stdout.write(f"\n{reason}, by site (fix the site's spec to recover them):")
+            for site, n in sites.most_common(12):
+                self.stdout.write(f"  {n:5}  {site}")
         if excluded.implausible:
             lo, hi = PLAUSIBLE_USD_M2
             self.stdout.write(f"\nimplausible USD/m² (outside {lo}-{hi}) by site, with examples:")

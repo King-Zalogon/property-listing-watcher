@@ -200,3 +200,44 @@ def test_value_listings_diagnose_prints_the_breakdown(market):
         assert heading in text
     assert "left out:     1 implausible USD/m²" in text
     assert "implausible USD/m² (outside 300-15000) by site" in text and "= USD 30/m²" in text
+
+
+@pytest.mark.parametrize("raw, kind", [("Departamentos", "departamento"), ("Casas", "casa"), ("PHs", "ph"),
+                                       ("Terrenos", "terreno"), ("Oficinas", "oficina"), ("Locales comerciales", "local"),
+                                       ("Cocheras", "cochera"), ("Depósito", "otro"), ("Quinta", "otro")])
+def test_plural_types(raw, kind):
+    assert property_kind(raw) == kind
+
+
+@pytest.mark.parametrize("ptype, url, address, kind", [
+    ("", "https://x.com.ar/propiedad/departamento-en-venta-en-belgrano-123", "Cuba 2200", "departamento"),
+    ("", "https://x.com.ar/p/9-PH-en-Venta-en-Villa-Urquiza", "Monroe 5100", "ph"),
+    ("", "https://x.com.ar/ficha/4411", "Casa Venta Santa Clara Sur 5 Ambientes", "casa"),
+    ("", "https://x.com.ar/ficha/4411", "Cuba 2200", "otro"),
+    ("Galpón", "https://x.com.ar/propiedad/departamento-1", "Cuba 2200", "otro"),   # a published type wins
+])
+def test_kind_from_the_link_when_the_site_publishes_none(ptype, url, address, kind):
+    from types import SimpleNamespace
+
+    from watcher.valuation.features import kind_of
+    assert kind_of(SimpleNamespace(property_type=ptype, canonical_url=url, address_block=address)) == kind
+
+
+def test_diagnose_lists_units_without_type_or_surface_by_site(market):
+    from watcher.valuation.features import Exclusions
+
+    site = Site.objects.get()
+    for pid, kind, m2 in (("e1", "", "40"), ("e2", "Departamento", None)):
+        li = Listing.objects.create(site=site, publication_id=pid, canonical_url=f"https://s.example/ficha/{pid}",
+                                    operation_type=Operation.SALE, property_type=kind, neighborhood="Palermo")
+        Observation.objects.create(listing=li, native_price=Decimal("90000"), native_currency="USD",
+                                   covered_m2=Decimal(m2) if m2 else None, surface_kind=SurfaceKind.COVERED)
+    excluded = Exclusions()
+    from io import StringIO
+
+    training_rows(excluded)
+    assert excluded.by_site["no property type"] == {"S": 1}
+    assert excluded.by_site["no surface"] == {"S": 1}
+    out = StringIO()
+    call_command("value_listings", "--folds", "3", "--dry-run", "--diagnose", stdout=out)
+    assert "no property type, by site" in out.getvalue() and "no surface, by site" in out.getvalue()
