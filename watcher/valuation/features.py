@@ -33,6 +33,9 @@ PLAUSIBLE_USD_M2 = (300, 15000)
 EPOCH = datetime(2026, 1, 1)
 
 _TYPES = (("monoambiente", "departamento"), ("depto", "departamento"), ("departamento", "departamento"),
+          ("dpto", "departamento"), ("apartamento", "departamento"), ("semipiso", "departamento"),
+          ("piso", "departamento"), ("loft", "departamento"), ("triplex", "departamento"),
+          ("chalet", "casa"),
           ("ph", "ph"), ("casa", "casa"), ("duplex", "casa"), ("local", "local"),
           ("oficina", "oficina"), ("cochera", "cochera"), ("garage", "cochera"),
           ("terreno", "terreno"), ("lote", "terreno"))
@@ -111,10 +114,21 @@ def plausible(price, features):
     return lo <= price / math.exp(features["log_m2"]) <= hi
 
 
+@dataclass
+class Exclusions:
+    """Why units were left out of training, with what ``--diagnose`` needs to fix the causes."""
+    reasons: Counter = field(default_factory=Counter)
+    other_types: Counter = field(default_factory=Counter)      # raw property types read as "otro"
+    implausible: dict = field(default_factory=dict)            # site -> [(listing id, address, USD, m², basis)]
+
+    def implausible_by_site(self):
+        return sorted(self.implausible.items(), key=lambda kv: -len(kv[1]))
+
+
 def training_rows(excluded=None):
     """One Row per Property (or unlinked listing) with a plausible first USD asking price.
-    ``excluded`` (a Counter), when given, counts the units left out and why."""
-    excluded = excluded if excluded is not None else Counter()
+    ``excluded`` (an Exclusions), when given, records the units left out and why."""
+    excluded = excluded if excluded is not None else Exclusions()
     from django.db.models import Prefetch
 
     from ..models import Listing, Observation, Operation
@@ -132,17 +146,23 @@ def training_rows(excluded=None):
     for key, (li, obs) in first.items():
         priced = next((o for o in obs if o.usd_price), None)
         if priced is None:
-            excluded["no USD price"] += 1
+            excluded.reasons["no USD price"] += 1
             continue
         features = feature_dict(li, obs[-1], li.first_seen)
         price = float(priced.usd_price)
         row = Row(key, li.first_seen, price, features, li.pk, li.site.name)
         if features["property_type"] not in RESIDENTIAL:
-            excluded[f"not a home ({features['property_type']})"] += 1
+            excluded.reasons[f"not a home ({features['property_type']})"] += 1
+            if features["property_type"] == "otro":
+                excluded.other_types[li.property_type.strip() or "(empty)"] += 1
         elif not features["location"]:
-            excluded["no location"] += 1
+            excluded.reasons["no location"] += 1
+        elif math.isnan(features["log_m2"]):
+            excluded.reasons["no surface"] += 1
         elif not plausible(price, features):
-            excluded["no surface or implausible USD/m²"] += 1
+            excluded.reasons["implausible USD/m²"] += 1
+            excluded.implausible.setdefault(li.site.name, []).append(
+                (li.pk, li.address_block, price, round(math.exp(features["log_m2"]), 1), features["surface_kind"]))
         else:
             rows.append(row)
     return rows

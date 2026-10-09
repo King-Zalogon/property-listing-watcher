@@ -25,8 +25,11 @@ CALIBRATION_SHARE = 0.25
 GATE = {"min_rows": 300, "max_mape": 0.20, "coverage": (0.75, 0.85)}
 MIN_CATEGORY = 10          # a category seen fewer times in training is treated as unknown
 MIN_LOCATION = 15          # a unit is only estimated (and tested) where training has this many units
-PARAMS = {"max_iter": 300, "learning_rate": 0.06, "max_leaf_nodes": 15, "min_samples_leaf": 10,
-          "l2_regularization": 1.0}
+# Absolute error on log price = a median regression: a few listings priced far off (typos, a
+# different unit) pull it less than squared error does (owner data, 2026-10-09; on the synthetic
+# market with 5% such outliers it cut MAPE ~1.5 points and the interval width ~10%).
+PARAMS = {"loss": "absolute_error", "max_iter": 300, "learning_rate": 0.06, "max_leaf_nodes": 15,
+          "min_samples_leaf": 10, "l2_regularization": 1.0}
 
 
 @dataclass

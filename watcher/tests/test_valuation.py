@@ -68,6 +68,7 @@ def test_floor_level(raw, level):
 
 
 @pytest.mark.parametrize("raw, kind", [("Departamento", "departamento"), ("Monoambiente", "departamento"),
+                                       ("Semipiso", "departamento"), ("Dpto.", "departamento"),
                                        ("PH", "ph"), ("Casa", "casa"), ("Cochera", "cochera"),
                                        ("Lote", "terreno"), ("Galpón", "otro")])
 def test_property_kind(raw, kind):
@@ -169,17 +170,25 @@ def test_breakdown_ranks_the_worst_group_first():
 
 
 def test_homes_with_a_location_only_and_the_rest_is_counted(market):
+    from collections import Counter
+
+    from watcher.valuation.features import Exclusions
+
     site = Site.objects.get()
-    for pid, kind, hood in (("g1", "Cochera", "Palermo"), ("t1", "Terreno", "Palermo"), ("n1", "Departamento", "")):
+    for pid, kind, hood, m2 in (("g1", "Cochera", "Palermo", "40"), ("t1", "Terreno", "Palermo", "40"),
+                                ("n1", "Departamento", "", "40"), ("w1", "Galpón", "Palermo", "40"),
+                                ("x-semi", "Semipiso", "Palermo", None)):
         li = Listing.objects.create(site=site, publication_id=pid, canonical_url=f"https://s.example/{pid}",
                                     operation_type=Operation.SALE, property_type=kind, neighborhood=hood)
         Observation.objects.create(listing=li, native_price=Decimal("90000"), native_currency="USD",
-                                   covered_m2=Decimal("40"), surface_kind=SurfaceKind.COVERED)
-    from collections import Counter
-    excluded = Counter()
+                                   covered_m2=Decimal(m2) if m2 else None, surface_kind=SurfaceKind.COVERED)
+    excluded = Exclusions()
     assert len(training_rows(excluded)) == 800
-    assert excluded == Counter({"not a home (cochera)": 1, "not a home (terreno)": 1, "no location": 1,
-                                "no surface or implausible USD/m²": 1})
+    assert excluded.reasons == Counter({"not a home (cochera)": 1, "not a home (terreno)": 1, "no location": 1,
+                                        "not a home (otro)": 1, "no surface": 1, "implausible USD/m²": 1})
+    assert excluded.other_types == Counter({"Galpón": 1})        # what to teach property_kind next
+    [(site_name, [(_, _, price, m2, basis)])] = excluded.implausible_by_site()
+    assert (site_name, price, m2, basis) == ("S", 1500.0, 50.0, "covered")
 
 
 def test_value_listings_diagnose_prints_the_breakdown(market):
@@ -189,4 +198,5 @@ def test_value_listings_diagnose_prints_the_breakdown(market):
     text = out.getvalue()
     for heading in ("by kind", "by zone", "by site", "by location", "by listed"):
         assert heading in text
-    assert "left out:     1 no surface or implausible USD/m²" in text
+    assert "left out:     1 implausible USD/m²" in text
+    assert "implausible USD/m² (outside 300-15000) by site" in text and "= USD 30/m²" in text

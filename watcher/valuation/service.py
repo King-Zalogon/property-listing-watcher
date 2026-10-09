@@ -1,13 +1,12 @@
 """Train, backtest and store estimates (Issue #233). Offline only: ``manage.py value_listings``,
 never from a scheduled crawl."""
 import math
-from collections import Counter
 from decimal import Decimal
 
 from django.db import transaction
 
 from . import model
-from .features import scoring_rows, training_rows
+from .features import Exclusions, scoring_rows, training_rows
 
 
 def _clean(metrics):
@@ -23,7 +22,7 @@ def run_valuation(*, folds=4, alpha=model.ALPHA, dry_run=False):
     """Backtest, then estimate every live sale listing out of fold. Returns (ValuationRun, estimates)."""
     from ..models import ListingValuation, ValuationRun
 
-    excluded = Counter()
+    excluded = Exclusions()
     training = training_rows(excluded)
     run = ValuationRun(rows=len(training), alpha=alpha)
     run.excluded = excluded
@@ -37,7 +36,7 @@ def run_valuation(*, folds=4, alpha=model.ALPHA, dry_run=False):
             run.note = (f"backtest MAPE {metrics.mape:.1%}, coverage {metrics.coverage:.1%}: outside the gate "
                         f"(MAPE <= {model.GATE['max_mape']:.0%}, coverage {model.GATE['coverage']})")
     run.metrics = _clean(metrics)
-    run.metrics["excluded"] = dict(excluded)
+    run.metrics["excluded"] = dict(excluded.reasons)
     run.backtest = metrics          # with the per-unit results, for --diagnose (not stored)
     estimates = model.out_of_fold(training, scoring_rows(), alpha=alpha) if run.rows >= model.GATE["min_rows"] else {}
     if dry_run:
