@@ -38,7 +38,9 @@ disposition. Unknown facts stay unknown (NaN): the model handles them natively, 
 coarse **zone** (CABA / outside) for rare places; a category seen fewer than 10 times counts as unknown.
 The agency is never a feature: the estimate is the market's, not the agency's (it is used only
 to diagnose the error).
-Not yet: coordinates (geocoding is blocked by the network policy, #224), so location is only the barrio.
+**Coordinates** (lat/lon from Georef, #224) when the address was geocoded unambiguously and in the
+published barrio's comuna; until `geocode_listings` has run they are unknown (NaN) and location is
+the barrio alone.
 
 ## Method
 

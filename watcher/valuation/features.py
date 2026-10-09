@@ -23,7 +23,7 @@ from datetime import datetime
 from ..geo.barrios import QUALIFIERS, canonical_barrio, fold
 
 NUMERIC = ("log_m2", "rooms", "bathrooms", "age_years", "floor_level", "log_expensas_m2",
-           "amenity_count", "months")
+           "amenity_count", "months", "lat", "lon")
 BOOLEAN = ("a_estrenar", "garage", "balcony", "terrace", "apto_credito")
 CATEGORICAL = ("location", "zone", "property_type", "surface_kind", "disposition")
 RESIDENTIAL = ("departamento", "ph", "casa")
@@ -85,6 +85,8 @@ def feature_dict(listing, obs, when):
         "log_expensas_m2": math.log(float(expensas) / float(m2)) if expensas and m2 else math.nan,
         "amenity_count": float(len(obs.amenities)) if obs.amenities is not None else math.nan,
         "months": (when.replace(tzinfo=None) - EPOCH).days / 30.44,
+        # Where in the barrio (Issue #224): a block in Belgrano R is not one in Bajo Belgrano.
+        "lat": _num(getattr(listing, "lat", None)), "lon": _num(getattr(listing, "lon", None)),
         **{name: _bool(getattr(obs, name)) for name in BOOLEAN},
         **dict(zip(("location", "zone"), location_of(listing.neighborhood), strict=True)),
         "property_type": property_kind(listing.property_type),

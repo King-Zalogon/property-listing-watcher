@@ -85,3 +85,24 @@ def same_barrio(a, b):
     if ca and cb:
         return ca == cb
     return fold(a) == fold(b) and bool(fold(a))
+
+
+# The comuna each barrio belongs to (Ley 1777; every barrio lies inside one comuna). A geocoder
+# that puts a listing published in Núñez into Comuna 14 has matched the wrong street.
+COMUNA = {
+    **dict.fromkeys(("Retiro", "San Nicolás", "Puerto Madero", "San Telmo", "Monserrat", "Constitución"), 1),
+    "Recoleta": 2,
+    **dict.fromkeys(("Balvanera", "San Cristóbal"), 3),
+    **dict.fromkeys(("La Boca", "Barracas", "Parque Patricios", "Nueva Pompeya"), 4),
+    **dict.fromkeys(("Almagro", "Boedo"), 5),
+    "Caballito": 6,
+    **dict.fromkeys(("Flores", "Parque Chacabuco"), 7),
+    **dict.fromkeys(("Villa Soldati", "Villa Riachuelo", "Villa Lugano"), 8),
+    **dict.fromkeys(("Liniers", "Mataderos", "Parque Avellaneda"), 9),
+    **dict.fromkeys(("Villa Real", "Monte Castro", "Versalles", "Floresta", "Vélez Sarsfield", "Villa Luro"), 10),
+    **dict.fromkeys(("Villa General Mitre", "Villa Devoto", "Villa del Parque", "Villa Santa Rita"), 11),
+    **dict.fromkeys(("Coghlan", "Saavedra", "Villa Urquiza", "Villa Pueyrredón"), 12),
+    **dict.fromkeys(("Núñez", "Belgrano", "Colegiales"), 13),
+    "Palermo": 14,
+    **dict.fromkeys(("Chacarita", "Villa Crespo", "La Paternal", "Villa Ortúzar", "Agronomía", "Parque Chas"), 15),
+}
