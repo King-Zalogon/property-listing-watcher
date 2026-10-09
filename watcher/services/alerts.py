@@ -56,29 +56,35 @@ def reset_stale_new_match(matches):
     Notification.objects.filter(kind="new_match").exclude(key__in=current).delete()
 
 
+def quiet_sites(reports):
+    """Sites whose matches must not alert this run: a run that failed its quality checks or timed
+    out (its data can't be trusted), and a site still on probation after being auto-enabled
+    (Issue #108): if its parser turns out to be wrong, no false alert ever went out."""
+    untrusted = {r.site.id for r in reports if getattr(r, "quality_verdict", "ok") != "ok"}
+    timed_out = {r.site.pk for r in reports if getattr(r, "timed_out", False) and r.site.pk}
+    on_probation = set(SiteHealth.objects.filter(probation_runs_left__gt=0).values_list("site_id", flat=True))
+    return untrusted | timed_out | on_probation
+
+
+def price_drops_of(reports):
+    """{listing id: PriceChange} for this run's price cuts."""
+    return {ch.listing_id: ch for r in reports for ch in r.price_changes if ch.direction == "down"}
+
+
 def collect_events(reports, matches=None):
     """Build the full candidate event list (before idempotency filtering)."""
     if matches is None:
         matches = all_matches()
-    reopened_ids = {l.id for r in reports for l in r.reopened}
-    timed_out_sites = {
-        r.site.pk for r in reports if getattr(r, "timed_out", False) and r.site.pk
+    untrusted_sites = {
+        r.site.id for r in reports if getattr(r, "quality_verdict", "ok") != "ok"
     }
-    price_drops = {}
-    for r in reports:
-        for ch in r.price_changes:
-            if ch.direction == "down":
-                price_drops[ch.listing_id] = ch
-
-    # A site that was just auto-enabled stays quiet until its probation runs pass the quality
-    # gates (Issue #108): if its parser turns out to be wrong, no false alert ever went out.
-    on_probation = set(SiteHealth.objects.filter(probation_runs_left__gt=0).values_list("site_id", flat=True))
+    reopened_ids = {l.id for r in reports for l in r.reopened}
+    price_drops = price_drops_of(reports)
+    quiet = quiet_sites(reports)
     events = []
     for match in matches:
         lid = match.listing.id
-        if match.listing.site_id in timed_out_sites:
-            continue
-        if match.listing.site_id in on_probation:
+        if match.listing.site_id in quiet:
             continue
         # A dismissed listing stays quiet; a price drop restores it during
         # ingest (before alerts run), so drops still get through.
@@ -102,6 +108,8 @@ def collect_events(reports, matches=None):
                .select_related("listing_a__site", "listing_b__site"))
     for flag in pending:
         a, b = flag.listing_a, flag.listing_b
+        if a.site_id in untrusted_sites or b.site_id in untrusted_sites:
+            continue
         events.append(_Event(
             "duplicate", str(flag.id),
             AlertItem(

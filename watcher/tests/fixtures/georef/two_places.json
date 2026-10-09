@@ -1,0 +1,8 @@
+{"cantidad": 2, "inicio": 0, "total": 2,
+ "direcciones": [
+  {"altura": {"unidad": null, "valor": 1200}, "calle": {"categoria": "CALLE", "id": "1", "nombre": "SAN MARTIN"},
+   "departamento": {"id": "02007", "nombre": "Comuna 1"}, "nomenclatura": "SAN MARTIN 1200, Comuna 1, Ciudad Autónoma de Buenos Aires",
+   "provincia": {"id": "02", "nombre": "Ciudad Autónoma de Buenos Aires"}, "ubicacion": {"lat": -34.5951, "lon": -58.3738}},
+  {"altura": {"unidad": null, "valor": 1200}, "calle": {"categoria": "CALLE", "id": "2", "nombre": "SAN MARTIN"},
+   "departamento": {"id": "02105", "nombre": "Comuna 15"}, "nomenclatura": "SAN MARTIN 1200, Comuna 15, Ciudad Autónoma de Buenos Aires",
+   "provincia": {"id": "02", "nombre": "Ciudad Autónoma de Buenos Aires"}, "ubicacion": {"lat": -34.5930, "lon": -58.4620}}]}

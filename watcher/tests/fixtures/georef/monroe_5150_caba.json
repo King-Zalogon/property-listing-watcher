@@ -1,0 +1,13 @@
+{"cantidad": 1, "inicio": 0, "total": 1,
+ "direcciones": [{
+   "altura": {"unidad": null, "valor": 5150},
+   "calle": {"categoria": "CALLE", "id": "0207001009530", "nombre": "MONROE"},
+   "calle_cruce_1": {"categoria": null, "id": null, "nombre": null},
+   "calle_cruce_2": {"categoria": null, "id": null, "nombre": null},
+   "departamento": {"id": "02084", "nombre": "Comuna 12"},
+   "localidad_censal": {"id": "02000010", "nombre": "Ciudad de Buenos Aires"},
+   "nomenclatura": "MONROE 5150, Comuna 12, Ciudad Autónoma de Buenos Aires",
+   "piso": null,
+   "provincia": {"id": "02", "nombre": "Ciudad Autónoma de Buenos Aires"},
+   "ubicacion": {"lat": -34.5761, "lon": -58.4889}}],
+ "parametros": {"direccion": "monroe 5150", "provincia": "02"}}

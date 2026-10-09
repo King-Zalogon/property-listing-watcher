@@ -9,6 +9,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from watcher.fetch.fetcher import build_fetcher
+from watcher.geo import gazetteer
 from watcher.models import Site, SiteHealth, WatchRun
 from watcher.services import crawl_lock, preflight
 from watcher.services.alerts import run_alerts
@@ -17,6 +18,7 @@ from watcher.services.currency import fetch_fx_rate
 from watcher.services.dedup import find_duplicate_candidates
 from watcher.services.health_alerts import run_operational_alerts
 from watcher.services.ingest import RunReport, ingest_site
+from watcher.services.push_alerts import run_push_alerts
 from watcher.services.run_log import finish_run, record_site, record_skipped, start_run
 from watcher.services.site_retry import abort_retry, begin_retry, due_for_retry, finish_retry
 
@@ -147,12 +149,19 @@ class Command(BaseCommand):
         finally:
             fetcher.close()
 
+        barrios = gazetteer.infer_all()   # before alerts: an inferred barrio can make a match (#224)
+        if barrios["inferred"] or barrios["cleared"]:
+            self.stdout.write(f"barrios inferred from the street block: {barrios['inferred']} new, "
+                              f"{barrios['cleared']} cleared")
         created = find_duplicate_candidates()
         if created:
             self.stdout.write(self.style.WARNING(f"{len(created)} new duplicate flag(s) pending review."))
 
         sent = ops = 0
         if not options["no_alerts"]:
+            pushed = run_push_alerts(reports)   # the instant channel first (Issue #239; off unless PW_PUSH)
+            if pushed:
+                self.stdout.write(self.style.SUCCESS(f"push alerts sent: {pushed}"))
             sent = run_alerts(reports)
             self.stdout.write(self.style.SUCCESS(f"match alerts sent: {sent}") if sent
                               else "match alerts: nothing new")
@@ -189,7 +198,7 @@ class Command(BaseCommand):
             f"[{site.name}] pages={report.pages_fetched} seen={report.seen} "
             f"new={len(report.new_listings)} reactivated={len(report.reactivated)} "
             f"price_changes={len(report.price_changes)} delisted={len(report.delisted)} "
-            f"complete={report.complete}"
+            f"complete={report.complete} quality={report.quality_verdict}"
         ))
         if report.timed_out:
             self.stdout.write(self.style.WARNING(

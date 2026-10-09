@@ -29,11 +29,13 @@ from ..models import (
     Currency,
     Listing,
     ListingStatus,
+    ListingValuation,
     Observation,
     Operation,
     SearchCriteria,
     Site,
     SyncState,
+    ValuationRun,
     WatchRun,
 )
 from ..normalize import compute_cost_per_m2
@@ -112,6 +114,20 @@ def site_rows():
                    note=(health.note if health else "") or "", synced_at=timezone.now())
 
 
+NO_VALUATION = {"estimate_usd": None, "estimate_low_usd": None, "estimate_high_usd": None}
+
+
+def shown_valuations():
+    """{listing id: estimate columns} from the latest valuation run, only if it passed its gate
+    (Issue #233): a model that failed its backtest shows nothing rather than wrong numbers."""
+    run = ValuationRun.objects.order_by("-created_at", "-id").first()
+    if run is None or not run.passed:
+        return {}
+    return {v.listing_id: {"estimate_usd": v.estimate_usd, "estimate_low_usd": v.low_usd,
+                           "estimate_high_usd": v.high_usd}
+            for v in ListingValuation.objects.filter(run=run)}
+
+
 def listing_rows():
     """Full rows for active/reserved listings (with match data), and short
     status-only rows for delisted ones (so the web shows them as gone)."""
@@ -121,6 +137,7 @@ def listing_rows():
         SearchCriteria.objects.filter(enabled=True).order_by("id"), candidates)}
     medians = area_medians(candidates)
     market = market_facts()
+    valuations = shown_valuations()
     full = []
     for listing in candidates:
         obs = listing.recent_obs[0] if listing.recent_obs else None
@@ -136,6 +153,8 @@ def listing_rows():
             id=listing.id, site_id=listing.site_id, publication_id=listing.publication_id,
             canonical_url=listing.canonical_url, operation_type=listing.operation_type,
             property_type=listing.property_type, neighborhood=listing.neighborhood,
+            neighborhood_source=listing.neighborhood_source,
+            **valuations.get(listing.id, NO_VALUATION),
             address_block=listing.address_block, source_agency=listing.source_agency,
             property_id=listing.property_id,
             market_since=market.get(listing.id, (listing.first_seen, False))[0],

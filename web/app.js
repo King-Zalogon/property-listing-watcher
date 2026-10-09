@@ -231,6 +231,35 @@ function vsArea(listing) {
     `${pct0(value)} ${t("matches.vs_area")}`);
 }
 
+// The valuation model's estimate (Issue #233): only pushed when its backtest passed the gate.
+// Asking prices, not closing prices, so the copy says "estimated" and never "worth".
+const kAmount = (v) => v >= 1e6 ? `${dec(Math.round(v / 1e5) / 10)}M` : `${num(Math.round(v / 1000))}k`;
+const usdRange = (listing) => `USD ${kAmount(listing.estimate_low_usd)}–${kAmount(listing.estimate_high_usd)}`;
+
+function dealPosition(listing) {
+  if (listing.estimate_usd == null || !listing.usd_price) return null;
+  if (listing.usd_price < listing.estimate_low_usd) return "below";
+  if (listing.usd_price > listing.estimate_high_usd) return "above";
+  return "inside";
+}
+
+function dealTag(listing) {
+  const where = dealPosition(listing);
+  if (!where || where === "inside") return null;
+  return el("span", { class: `vs-area deal ${where}`,
+    title: t("deal.range", { range: usdRange(listing) }) },
+    t(`deal.${where}_short`));
+}
+
+function dealStat(listing) {
+  const where = dealPosition(listing);
+  if (!where) return null;
+  return stat(t("deal.estimate"), usdRange(listing),
+    el("span", { class: `vs-area deal ${where === "inside" ? "" : where}` },
+      t(`deal.${where}`, { price: money("USD", Math.round(listing.usd_price)) })),
+    el("div", { class: "kind" }, t("deal.caveat")));
+}
+
 // ---- since your last visit (Issue #159) -------------------------------------------------
 
 const VISIT_GAP_MS = 30 * 60 * 1000;   // a load this soon after the last one is the same visit
@@ -260,6 +289,12 @@ function isDismissed(listing, drops) {
   if (!t.dismissed_at) return false;
   const dropped = drops.get(listing.id);
   return !(dropped && new Date(dropped) > new Date(t.dismissed_at));
+}
+
+// The barrio, marked when it was inferred from other listings on the same street block (Issue #224).
+function hoodText(listing) {
+  if (!listing.neighborhood) return null;
+  return listing.neighborhood_source === "inferred" ? t("listing.hood_inferred", { name: listing.neighborhood }) : listing.neighborhood;
 }
 
 // When the unit first appeared on any site (Issue #232): earlier than this listing when it was relisted or
@@ -491,11 +526,11 @@ function matchCard(m, showSearches, onSeenChange = () => {}, others = []) {
     el("div", { class: "match-badges" }, badges(m)),
     el("div", { class: "match-price" }, money("USD", m.usd_price),
       m.cost_per_m2 ? el("span", { class: "kind" }, `USD ${num(m.cost_per_m2)}/m²`) : null),
-    vsArea(m),
+    (vsArea(m) || dealTag(m)) ? el("div", { class: "price-context" }, vsArea(m), dealTag(m)) : null,
     el("div", { class: "match-title" },
       el("a", { href: `#/listing/${m.id}` }, `${m.property_type || t("listing.title_fallback")} · ${m.address_block || t("common.no_address")}`)),
     el("div", { class: "match-meta" },
-      [m.neighborhood, m.m2 ? `${dec(m.m2)} m² ${t(`listing.surface.${m.surface_kind}`)}` : null, m.rooms ? t("matches.rooms", { count: num(m.rooms) }) : null]
+      [hoodText(m), m.m2 ? `${dec(m.m2)} m² ${t(`listing.surface.${m.surface_kind}`)}` : null, m.rooms ? t("matches.rooms", { count: num(m.rooms) }) : null]
         .filter(Boolean).join(" · ")),
     cardFactSummary(m),
     el("div", { class: "match-meta" }, [m.site ? m.site.name : "", t("matches.first_seen", { when: ago(m.first_seen) }),
@@ -760,7 +795,7 @@ async function renderListing(id) {
   paintRoute(seq, 
     el("p", { class: "crumbs" }, el("a", { href: "#/" }, t("listing.back_matches"))),
     el("h1", {}, `${m.property_type || t("listing.title_fallback")} · ${m.address_block || t("common.no_address")}`),
-    el("p", { class: "sub" }, [m.neighborhood, m.site && m.site.name].filter(Boolean).join(" · "), " · ",
+    el("p", { class: "sub" }, [hoodText(m), m.site && m.site.name].filter(Boolean).join(" · "), " · ",
       source ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, t("listing.view_source")) : null),
     el("div", { class: "status-line" }, badges(m),
       el("label", { class: "seen-toggle", for: "seen" }, seen, t("matches.seen")), dismissBtn),
@@ -774,7 +809,8 @@ async function renderListing(id) {
         t(pts.length === 2 ? "listing.price_change_one" : "listing.price_change_many", { count: num(Math.max(0, pts.length - 1)) })),
       stat(t("listing.on_market"), days === null ? "—" : t(days === 1 ? "listing.days_one" : "listing.days_many", { count: num(days) }),
         marketSince(m) ? t("listing.market_since", { date: fmtDate(marketSince(m)) })
-          : m.first_seen ? t("listing.first_seen", { date: fmtDate(m.first_seen) }) : null)),
+          : m.first_seen ? t("listing.first_seen", { date: fmtDate(m.first_seen) }) : null),
+      dealStat(m)),
     listingFactsSection(m),
     card,
     el("form", { class: "card", onsubmit: async (e) => {

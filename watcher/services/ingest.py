@@ -2,24 +2,28 @@
 detect price changes -> apply delisting (if enumeration complete) -> breakage.
 """
 from dataclasses import dataclass, field
+from statistics import median
 
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
 from ..fetch.fetcher import CrawlBudgetExceeded, SiteClient, build_fetcher
+from ..geo.barrios import canonical_barrio
 from ..models import (
     Currency,
     Listing,
     ListingStatus,
     Observation,
     SiteHealth,
+    SiteRun,
 )
 from ..normalize import address_block_key, compute_cost_per_m2
 from ..platforms.attributes import attribute_coverage
 from ..platforms.registry import resolve_adapter
 from . import site_quality
 from .changes import apply_delisting, detect_price_change
+from .run_quality import assess as assess_run_quality
 
 
 @dataclass
@@ -37,10 +41,13 @@ class RunReport:
     anomaly: bool = False
     error: str = ""  # set by run_watch when the crawl raised (operational alert)
     note: str = ""
+    quality_verdict: str = "ok"
+    quality_metrics: dict = field(default_factory=dict)
     attribute_coverage: dict = field(default_factory=dict)
     duration_seconds: float = 0.0
     requests_attempted: int = 0
     retry_count: int = 0
+    http_error_count: int = 0
     last_progress: str = ""
     timed_out: bool = False
 
@@ -80,7 +87,9 @@ def _upsert_listing(site, pl):
             "canonical_url": pl.canonical_url,
             "operation_type": pl.operation_type,
             "property_type": pl.property_type,
-            "neighborhood": pl.neighborhood,
+            "neighborhood": canonical_barrio(pl.neighborhood) or pl.neighborhood,
+            "neighborhood_published": pl.neighborhood,
+            "neighborhood_source": "published" if pl.neighborhood else "",
             "address_block": pl.address_block,
             "address_block_key": address_block_key(pl.address_block),
             "source_agency": source_agency,
@@ -96,7 +105,11 @@ def _upsert_listing(site, pl):
     listing.canonical_url = pl.canonical_url or listing.canonical_url
     listing.operation_type = pl.operation_type or listing.operation_type
     listing.property_type = pl.property_type or listing.property_type
-    listing.neighborhood = pl.neighborhood or listing.neighborhood
+    if pl.neighborhood:
+        # A published neighborhood always wins over an inferred one (Issue #224).
+        listing.neighborhood = canonical_barrio(pl.neighborhood) or pl.neighborhood
+        listing.neighborhood_published = pl.neighborhood
+        listing.neighborhood_source = "published"
     listing.address_block = pl.address_block or listing.address_block
     listing.address_block_key = address_block_key(listing.address_block)
     listing.source_agency = pl.source_agency or listing.source_agency or site.name
@@ -201,7 +214,14 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         report.duration_seconds = round(telemetry.elapsed_seconds, 2)
         report.requests_attempted = telemetry.requests_attempted
         report.retry_count = telemetry.retry_count
+        report.http_error_count = telemetry.http_error_count
         report.last_progress = telemetry.last_progress
+        report.quality_metrics = {
+            "requests_attempted": telemetry.requests_attempted,
+            "retry_count": telemetry.retry_count,
+            "http_errors": telemetry.http_error_count,
+            "duration_seconds": report.duration_seconds,
+        }
     if report.timed_out:
         report.note = f"site crawl timed out: {report.note}; delisting skipped"
     report.attribute_coverage = attribute_coverage(result.listings)
@@ -223,27 +243,81 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         health.save()
         return report
 
+    previous = SiteRun.objects.filter(site=site, outcome=SiteRun.Outcome.OK).first()
+    successful_durations = list(
+        SiteRun.objects.filter(site=site, outcome=SiteRun.Outcome.OK, duration_seconds__gt=0)
+        .order_by("-run__started_at").values_list("duration_seconds", flat=True)[:10]
+    )
+    duration_baseline = median(successful_durations) if successful_durations else None
+    quality = assess_run_quality(
+        result.listings,
+        previous_success_count=previous.seen if previous else None,
+        complete=result.complete,
+        max_invalid_rate=settings.WATCHER["QUALITY_MAX_INVALID_RATE"],
+        max_duplicate_rate=settings.WATCHER["QUALITY_MAX_DUPLICATE_RATE"],
+        max_catalog_drop=settings.WATCHER["QUALITY_MAX_CATALOG_DROP"],
+        min_baseline_for_drop=settings.WATCHER["QUALITY_MIN_BASELINE_FOR_DROP"],
+        http_errors=report.http_error_count,
+        requests_attempted=report.requests_attempted,
+        retries=report.retry_count,
+        duration_seconds=report.duration_seconds,
+        duration_median=duration_baseline,
+        duration_baseline_count=len(successful_durations),
+        max_http_error_rate=settings.WATCHER["QUALITY_MAX_HTTP_ERROR_RATE"],
+        max_retry_rate=settings.WATCHER["QUALITY_MAX_RETRY_RATE"],
+        max_duration_median_multiple=settings.WATCHER["QUALITY_DURATION_MAX_MEDIAN_MULTIPLE"],
+        min_duration_baseline=settings.WATCHER["QUALITY_DURATION_MIN_BASELINE"],
+    )
+    report.quality_verdict = quality.verdict
+    report.quality_metrics = quality.metrics
+    metrics = quality.metrics
+    metric_note = (
+        f"quality metrics: {metrics['valid_count']}/{metrics['listing_count']} valid, "
+        f"duplicates={metrics['duplicate_count']}, coverage price/area/location/type="
+        f"{metrics['price_coverage']:.0%}/{metrics['area_coverage']:.0%}/"
+        f"{metrics['location_coverage']:.0%}/{metrics['type_coverage']:.0%}, "
+        f"HTTP errors={metrics['http_error_rate']:.0%}, retries={metrics['retry_rate']:.0%}, "
+        f"duration={metrics['duration_seconds']:.1f}s"
+    )
+    report.note = (report.note + " | " if report.note else "") + metric_note
+    if quality.failures:
+        report.note = (report.note + " | " if report.note else "") + (
+            f"quality {quality.verdict}: " + "; ".join(quality.failures)
+        )
+        if quality.samples:
+            report.note += "; sample publication IDs: " + ", ".join(quality.samples)
+
+    if quality.verdict == "failed":
+        # Fail closed: none of this run's observations, matches, or absence signal
+        # may replace the previously published catalog.
+        report.anomaly = True
+        health.parse_anomaly = True
+        health.expected_fields_present = False
+        health.paused = True
+        health.note = report.note
+        health.save()
+        return report
+
     on_probation = health.probation_runs_left > 0
     if on_probation:
         # An auto-enabled site is re-checked against the quality gates before anything it
         # reads is written; a failure is a breakage (pause + alert), like a parse anomaly.
-        quality = site_quality.assess([pl for pl in result.listings if pl.has_core_fields()],
+        probation_quality = site_quality.assess(quality.accepted,
                                       site.base_url, min_listings=1)
-        if not quality.ok:
+        if not probation_quality.ok:
             report.anomaly = True
+            report.quality_verdict = "failed"
             health.parse_anomaly = True
             health.expected_fields_present = False
             health.paused = True
-            health.note = "probation check failed: " + "; ".join(quality.failures)
+            health.note = "probation check failed: " + "; ".join(probation_quality.failures)
             health.save()
             return report
 
     threshold = settings.WATCHER["DELIST_AFTER_MISSES"]
     seen_ids = set()
     with transaction.atomic():
-        for pl in result.listings:
-            if not pl.has_core_fields():
-                continue
+        for pl in quality.accepted:
             seen_ids.add(pl.publication_id)
             listing, created, prev_status = _upsert_listing(site, pl)
             _create_observation(listing, pl, fx)
@@ -273,16 +347,15 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         report.seen = len(seen_ids)
 
         # Delisting only on a fully successful enumeration (M1 Change #5).
-        if result.complete:
+        if result.complete and quality.verdict == "ok":
             report.delisted = apply_delisting(site, seen_ids, threshold)
-        else:
-            report.note = (report.note + " | " if report.note else "") + (
-                "incomplete enumeration: delisting skipped"
-            )
+        elif quality.verdict != "suspect":
+            reason = "incomplete enumeration: delisting skipped"
+            report.note = (report.note + " | " if report.note else "") + reason
 
     health.parse_anomaly = False
     health.expected_fields_present = True
-    if result.complete:
+    if result.complete and quality.verdict == "ok":
         health.last_success_at = timezone.now()
     if on_probation:
         health.probation_runs_left -= 1

@@ -6,7 +6,7 @@ This page gets the **same** run working on a Windows machine, so a PR is checked
 ## One-time setup
 
 ```powershell
-conda activate property-watcher
+.\.venv\Scripts\Activate.ps1          # the project's own environment (README "Setup")
 pip install -r requirements-dev.lock
 powershell -ExecutionPolicy Bypass -File scripts\setup-local-stack.ps1
 ```

@@ -110,8 +110,21 @@ class Listing(models.Model):
 
     operation_type = models.CharField(max_length=10, choices=Operation.choices)
     property_type = models.CharField(max_length=60, blank=True)
+    # The barrio used everywhere (matching, area medians, the viewer): the official name when the
+    # published text names a CABA barrio, else the published text, else one inferred from other
+    # listings on the same street block (Issue #224; ``neighborhood_source`` says which).
     neighborhood = models.CharField(max_length=120, blank=True)
+    neighborhood_published = models.CharField(
+        max_length=120, blank=True, help_text="The neighborhood as the site published it.")
+    neighborhood_source = models.CharField(
+        max_length=10, blank=True, choices=[("published", "published"), ("inferred", "inferred")],
+        help_text="published = from the listing itself; inferred = from other listings on the "
+                  "same street block (watcher.geo.gazetteer); empty = unknown.")
     address_block = models.CharField(max_length=200, blank=True)
+    # Where the address is (Issue #224), from the Georef geocoder via the Geocode cache: only set
+    # when the match was unambiguous and agrees with the published barrio. Null = unknown.
+    lat = models.FloatField(null=True, blank=True)
+    lon = models.FloatField(null=True, blank=True)
     # Canonical, cross-platform key for the address block (accent-folded,
     # de-abbreviated street + block-rounded number) used for dedup matching.
     address_block_key = models.CharField(max_length=200, blank=True)
@@ -522,6 +535,10 @@ class Notification(models.Model):
         SITE_PAUSED = "site_paused", "Site paused (anomaly)"
         STALE = "stale", "Site stale (no recent success)"
         FX_UNAVAILABLE = "fx_unavailable", "FX rate unavailable"
+        # Instant push (Issue #239), keyed per unit (Property), not per listing.
+        PUSH_NEW = "push_new", "Pushed: new unit"
+        PUSH_DROP = "push_drop", "Pushed: price cut"
+        PUSH_HEARTBEAT = "push_heartbeat", "Pushed: daily heartbeat"
 
     listing = models.ForeignKey(
         Listing, on_delete=models.CASCADE, related_name="notifications", null=True, blank=True
@@ -645,6 +662,8 @@ class SiteRun(models.Model):
     duration_seconds = models.FloatField(default=0)
     requests_attempted = models.PositiveIntegerField(default=0)
     retry_count = models.PositiveIntegerField(default=0)
+    quality_verdict = models.CharField(max_length=12, default="ok")
+    quality_metrics = models.JSONField(default=dict, blank=True)
     last_progress = models.CharField(max_length=200, blank=True)
     seen = models.PositiveIntegerField(default=0)
     new_count = models.PositiveIntegerField(default=0)
@@ -671,3 +690,61 @@ class SyncState(models.Model):
 
     def __str__(self):
         return f"{self.key}={self.value}"
+
+
+class ValuationRun(models.Model):
+    """One offline training of the valuation model (Issue #233), with its temporal backtest.
+
+    Estimates are only shown when ``passed`` (the backtest met ``valuation.model.GATE``)."""
+
+    created_at = models.DateTimeField(default=timezone.now)
+    rows = models.PositiveIntegerField(default=0, help_text="Units (Properties) trained on.")
+    alpha = models.FloatField(default=0.2, help_text="1 - interval coverage target.")
+    metrics = models.JSONField(default=dict, blank=True, help_text="Backtest: mape, coverage, folds...")
+    passed = models.BooleanField(default=False)
+    note = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        get_latest_by = "created_at"
+
+    def __str__(self):
+        return f"valuation {self.created_at:%Y-%m-%d} ({'passed' if self.passed else 'not shown'})"
+
+
+class ListingValuation(models.Model):
+    """The latest estimate for one live sale listing (replaced on every valuation run)."""
+
+    listing = models.OneToOneField(Listing, on_delete=models.CASCADE, related_name="valuation")
+    run = models.ForeignKey(ValuationRun, on_delete=models.CASCADE, related_name="valuations")
+    estimate_usd = models.DecimalField(max_digits=14, decimal_places=0)
+    low_usd = models.DecimalField(max_digits=14, decimal_places=0)
+    high_usd = models.DecimalField(max_digits=14, decimal_places=0)
+
+    def __str__(self):
+        return f"{self.listing_id}: USD {self.low_usd}-{self.high_usd}"
+
+
+class Geocode(models.Model):
+    """One address lookup (Issue #224), cached so an address is asked for once, ever.
+
+    ``query`` is the normalized request ("02|monroe 5150"): agencies publishing the same address
+    share it. ``status``: ok (a single, consistent match), not_found, ambiguous (several places),
+    mismatch (the match is in another comuna than the published barrio), error (retry later)."""
+
+    class Status(models.TextChoices):
+        OK = "ok", "Located"
+        NOT_FOUND = "not_found", "Not found"
+        AMBIGUOUS = "ambiguous", "Ambiguous"
+        MISMATCH = "mismatch", "Disagrees with the published barrio"
+        ERROR = "error", "Error (retried)"
+
+    query = models.CharField(max_length=300, unique=True)
+    status = models.CharField(max_length=10, choices=Status.choices)
+    lat = models.FloatField(null=True, blank=True)
+    lon = models.FloatField(null=True, blank=True)
+    matched = models.CharField(max_length=300, blank=True, help_text="The geocoder's normalized address.")
+    area = models.CharField(max_length=120, blank=True, help_text="Comuna / partido of the match.")
+    looked_up_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"{self.query}: {self.status}"

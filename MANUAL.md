@@ -3,6 +3,10 @@
 A task-by-task guide for daily use. For the design overview and architecture, see
 `README.md`. Every command below has been verified against the current code.
 
+> **Update (2026-10-09):** the recommended environment is now the project's own `.venv`
+> (`setup.bat` creates it; see README "Setup"). The `.bat` files use `.venv` when it exists and
+> fall back to the conda env described below, so everything here still works with conda.
+
 The tool runs in a **conda environment named `property-watcher`**. On this
 machine that's Miniconda at `C:\Users\Gin\miniconda3`, but the `.bat` files
 **auto-detect** the conda install on whichever machine they run on (see

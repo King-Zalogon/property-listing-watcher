@@ -108,6 +108,18 @@ WATCHER = {
     # Consecutive fully-successful runs a listing must be missing before
     # it is marked delisted (kickstart §5; never on a single miss).
     "DELIST_AFTER_MISSES": 3,
+    # Per-crawl data-quality contract (issue #222). Small catalogs are exempt
+    # from percentage-drop checks to avoid treating one listing change as an outage.
+    "QUALITY_MAX_INVALID_RATE": 0.10,
+    "QUALITY_MAX_DUPLICATE_RATE": 0.05,
+    "QUALITY_MAX_CATALOG_DROP": 0.30,
+    "QUALITY_MIN_BASELINE_FOR_DROP": 10,
+    # Per-site run monitors (#222): rates use request attempts as denominator;
+    # duration needs at least five previous successful runs to avoid noisy baselines.
+    "QUALITY_MAX_HTTP_ERROR_RATE": 0.25,
+    "QUALITY_MAX_RETRY_RATE": 0.50,
+    "QUALITY_DURATION_MAX_MEDIAN_MULTIPLE": 3.0,
+    "QUALITY_DURATION_MIN_BASELINE": 5,
     # Free FX source for ARS->USD (blue / MEP, NOT official).
     "FX_URL_BLUE": "https://dolarapi.com/v1/dolares/blue",
     "FX_URL_MEP": "https://dolarapi.com/v1/dolares/bolsa",
@@ -119,6 +131,22 @@ WATCHER = {
     "SMTP_USER": os.environ.get("PW_SMTP_USER", ""),
     "SMTP_PASSWORD": os.environ.get("PW_SMTP_PASSWORD", ""),
     "ALERT_TO": os.environ.get("PW_ALERT_TO", "zalogonking@gmail.com"),
+    # Addresses geocoded with Georef after each cycle's crawl (Issue #224): a few per cycle keeps new
+    # listings located; the first backfill is `manage.py geocode_listings`. 0 = off.
+    "GEOCODE_PER_CYCLE": int(os.environ.get("PW_GEOCODE_PER_CYCLE", "30")),
+    # Instant push alerts (Issue #239): opt-in, off unless PW_PUSH names a channel.
+    # "telegram", "ntfy" or "telegram,ntfy". Secrets stay in .env.
+    "PUSH_CHANNELS": [c.strip().lower() for c in os.environ.get("PW_PUSH", "").split(",") if c.strip()],
+    "TELEGRAM_BOT_TOKEN": os.environ.get("PW_TELEGRAM_BOT_TOKEN", ""),
+    "TELEGRAM_CHAT_ID": os.environ.get("PW_TELEGRAM_CHAT_ID", ""),
+    "NTFY_URL": os.environ.get("PW_NTFY_URL", "https://ntfy.sh").rstrip("/"),
+    "NTFY_TOPIC": os.environ.get("PW_NTFY_TOPIC", ""),
+    "NTFY_TOKEN": os.environ.get("PW_NTFY_TOKEN", ""),
+    "PUSH_PRICE_DROPS": os.environ.get("PW_PUSH_PRICE_DROPS", "1") in ("1", "true", "True"),
+    "PUSH_MIN_DROP_PCT": float(os.environ.get("PW_PUSH_MIN_DROP_PCT", "3")),
+    "PUSH_QUIET_HOURS": os.environ.get("PW_PUSH_QUIET_HOURS", ""),     # e.g. "23-8" (local time)
+    "PUSH_MAX_PER_RUN": int(os.environ.get("PW_PUSH_MAX_PER_RUN", "10")),
+    "PUSH_HEARTBEAT": os.environ.get("PW_PUSH_HEARTBEAT", "0") in ("1", "true", "True"),
     # Cloud copy for the web viewer (Supabase). The service_role key bypasses
     # row-level security: it stays in .env on this laptop only.
     "SUPABASE_URL": os.environ.get("PW_SUPABASE_URL", "").rstrip("/"),

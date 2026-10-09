@@ -12,6 +12,7 @@ from .models import (
     SiteConfig,
     SiteHealth,
     SiteRun,
+    ValuationRun,
     WatchRun,
 )
 
@@ -58,7 +59,7 @@ class ListingAdmin(admin.ModelAdmin):
         "consecutive_misses",
         "last_seen",
     )
-    list_filter = ("status", "operation_type", "property_type", "neighborhood", "site")
+    list_filter = ("status", "operation_type", "property_type", "neighborhood_source", "neighborhood", "site")
     search_fields = ("publication_id", "address_block", "canonical_url")
     readonly_fields = ("first_seen", "last_seen", "canonical_url")
     inlines = [ObservationInline]
@@ -161,3 +162,9 @@ class WatchRunAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+
+@admin.register(ValuationRun)
+class ValuationRunAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "rows", "passed", "note")
+    readonly_fields = ("created_at", "rows", "alpha", "metrics", "passed", "note")
