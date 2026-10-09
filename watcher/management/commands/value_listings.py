@@ -20,11 +20,15 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--folds", type=int, default=4, help="Temporal backtest folds (default 4).")
         parser.add_argument("--dry-run", action="store_true", help="Report without saving estimates.")
+        parser.add_argument("--diagnose", action="store_true",
+                            help="Backtest error by kind, zone, site, location and listing month.")
 
     def handle(self, *args, **options):
         run, estimates = run_valuation(folds=options["folds"], dry_run=options["dry_run"])
         m = run.metrics
         self.stdout.write(f"units trained on: {run.rows}")
+        for reason, n in sorted(run.metrics.get("excluded", {}).items(), key=lambda kv: -kv[1]):
+            self.stdout.write(f"  left out: {n:5} {reason}")
         if m.get("n"):
             self.stdout.write(f"backtest on {m['n']} later units: MAPE {_pct(m['mape'])} "
                               f"(median {_pct(m['median_ape'])}), {1 - run.alpha:.0%} interval coverage "
@@ -38,3 +42,18 @@ class Command(BaseCommand):
         self.stdout.write(f"gate (>= {gate['min_rows']} units, MAPE <= {gate['max_mape']:.0%}, "
                           f"coverage {gate['coverage'][0]:.0%}-{gate['coverage'][1]:.0%}): {verdict}")
         self.stdout.write(f"{'(dry run) ' if options['dry_run'] else ''}live listings estimated: {len(estimates)}")
+        if options["diagnose"]:
+            self._diagnose(run.backtest)
+
+    def _diagnose(self, metrics):
+        if not metrics.results:
+            self.stdout.write("Nothing to diagnose: the backtest did not run.")
+            return
+        for name, group in model.DIAGNOSES.items():
+            rows = model.breakdown(metrics.results, group, min_n=15)
+            self.stdout.write(f"\nby {name} (worst first, groups of >= 15 tested units):")
+            self.stdout.write(f"  {'':34} {'n':>5} {'MAPE':>7} {'median':>7} {'covered':>8}")
+            for label, n, mape, median, coverage in rows[:20]:
+                self.stdout.write(f"  {str(label)[:34]:34} {n:5} {_pct(mape):>7} {_pct(median):>7} {_pct(coverage):>8}")
+            if len(rows) > 20:
+                self.stdout.write(f"  ... {len(rows) - 20} more")

@@ -21,8 +21,12 @@ scheduled crawl, and no LLM is involved.
 - **One row per Property** (Issue #232): a unit published by three agencies is one sale, not three.
   The row is its first listing, at the USD asking price when first seen (ARS prices use the stored
   conversion), with the unit facts from the latest scrape.
-- Excluded from training: no surface, or a price per m² outside USD 300–15,000 (parse errors).
-  Those listings are still *estimated*, which is how a wrong price stands out.
+- **Homes with a location only** (departamento, PH, casa). Shops, offices, garages and land price
+  on other terms; a unit with no location can't be valued from its size. Also left out: no
+  surface, or a price per m² outside USD 300–15,000 (parse errors), which are still *estimated*
+  so a wrong price stands out. `value_listings` prints how many units each reason left out.
+- A unit is only estimated (and only tested in the backtest) where training has at least 15
+  units in its location; elsewhere the model would be guessing.
 
 ## Features
 
@@ -30,6 +34,10 @@ m² (log), rooms, bathrooms, age, floor (PB = 0, basements negative), expensas p
 count, listing month, a estrenar / garage / balcony / terrace / apto crédito, and the categories
 barrio (canonical, Issue #224), property kind (departamento, PH, casa, …), surface basis and
 disposition. Unknown facts stay unknown (NaN): the model handles them natively, nothing is imputed.
+**Location** is the official CABA barrio, or the place's own name outside CABA ("~olivos"), with a
+coarse **zone** (CABA / outside) for rare places; a category seen fewer than 10 times counts as unknown.
+The agency is never a feature: the estimate is the market's, not the agency's (it is used only
+to diagnose the error).
 Not yet: coordinates (geocoding is blocked by the network policy, #224), so location is only the barrio.
 
 ## Method
@@ -54,7 +62,14 @@ when the pooled backtest meets the gate (`model.GATE`):
 | MAPE | ≤ 20% |
 | 80% interval coverage | 75%–85% |
 
-`value_listings` prints the numbers for the real data and stores them on the `ValuationRun`.
+`value_listings` prints the numbers for the real data and stores them on the `ValuationRun`;
+`--diagnose` adds the error by property kind, zone, site, location and listing month.
+
+### Real data, first run (2026-10-08)
+
+5,171 units, all sales: MAPE 34.5%, coverage 65.4%, interval width 92%; the newest fold
+(units listed Oct 4–8) was worst (MAPE 49%, coverage 40%). The gate held it back. That led to
+the scope above (homes with a location, places outside CABA kept apart) and `--diagnose`.
 
 ### Backtest on the synthetic market (committed test artifact)
 
@@ -64,11 +79,11 @@ facts missing as on real sites. `test_valuation.py` asserts the pooled numbers s
 
 | fold | rows | MAPE | median APE | coverage (80%) | median width |
 |---|---|---|---|---|---|
-| all | 960 | 12.5% | 10.6% | 77.9% | 40.8% |
-| 1 | train 240 / test 240 | 13.8% | 11.7% | 75.0% | 41.4% |
-| 2 | train 480 / test 240 | 11.0% | 8.9% | 86.2% | 44.3% |
-| 3 | train 720 / test 240 | 12.7% | 11.5% | 71.7% | 34.9% |
-| 4 | train 960 / test 240 | 12.2% | 11.2% | 78.8% | 40.2% |
+| all | 913 | 12.0% | 9.7% | 83.9% | 43.4% |
+| 1 | train 240 / test 193 | 13.6% | 10.7% | 86.5% | 55.1% |
+| 2 | train 480 / test 240 | 11.8% | 9.1% | 89.6% | 49.0% |
+| 3 | train 720 / test 240 | 12.4% | 10.7% | 70.4% | 33.5% |
+| 4 | train 960 / test 240 | 10.7% | 9.1% | 89.6% | 43.4% |
 
 The irreducible error of that market is about 10% (its noise), so the model is close to the best
 possible. Per-fold coverage swings ±7 points with 240 test units: that is sampling noise, which is

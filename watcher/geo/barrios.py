@@ -58,7 +58,7 @@ _LOOKUP = {fold(name): name for name in OFFICIAL_BARRIOS}
 _LOOKUP.update({fold(alias): name for alias, name in _ALIASES.items()})
 
 # Province / city qualifiers agencies append: never a barrio on their own.
-_QUALIFIERS = {"capital federal", "caba", "c a b a", "ciudad autonoma de buenos aires",
+QUALIFIERS = {"capital federal", "caba", "c a b a", "ciudad autonoma de buenos aires",
                "buenos aires", "argentina", "gba norte", "gba"}
 
 
@@ -74,7 +74,7 @@ def canonical_barrio(raw):
     if whole in _LOOKUP:
         return _LOOKUP[whole]
     for part in (fold(p) for p in raw.split(",")):
-        if part and part not in _QUALIFIERS and part in _LOOKUP:
+        if part and part not in QUALIFIERS and part in _LOOKUP:
             return _LOOKUP[part]
     return None
 

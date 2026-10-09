@@ -1,6 +1,7 @@
 """Train, backtest and store estimates (Issue #233). Offline only: ``manage.py value_listings``,
 never from a scheduled crawl."""
 import math
+from collections import Counter
 from decimal import Decimal
 
 from django.db import transaction
@@ -10,15 +11,22 @@ from .features import scoring_rows, training_rows
 
 
 def _clean(metrics):
-    return {k: (None if isinstance(v, float) and math.isnan(v) else v) for k, v in vars(metrics).items()}
+    """The metrics as JSON: no NaN, no per-row results, plus the error by kind / zone / site."""
+    out = {k: (None if isinstance(v, float) and math.isnan(v) else v)
+           for k, v in vars(metrics).items() if k != "results"}
+    out["by"] = {name: [list(g) for g in model.breakdown(metrics.results, fn, min_n=20)][:15]
+                 for name, fn in model.DIAGNOSES.items() if name != "location"}
+    return out
 
 
 def run_valuation(*, folds=4, alpha=model.ALPHA, dry_run=False):
     """Backtest, then estimate every live sale listing out of fold. Returns (ValuationRun, estimates)."""
     from ..models import ListingValuation, ValuationRun
 
-    training = training_rows()
+    excluded = Counter()
+    training = training_rows(excluded)
     run = ValuationRun(rows=len(training), alpha=alpha)
+    run.excluded = excluded
     if len(training) < model.GATE["min_rows"]:
         run.note = f"only {len(training)} units with a plausible USD price and a surface; need {model.GATE['min_rows']}"
         metrics = model.Metrics()
@@ -29,6 +37,8 @@ def run_valuation(*, folds=4, alpha=model.ALPHA, dry_run=False):
             run.note = (f"backtest MAPE {metrics.mape:.1%}, coverage {metrics.coverage:.1%}: outside the gate "
                         f"(MAPE <= {model.GATE['max_mape']:.0%}, coverage {model.GATE['coverage']})")
     run.metrics = _clean(metrics)
+    run.metrics["excluded"] = dict(excluded)
+    run.backtest = metrics          # with the per-unit results, for --diagnose (not stored)
     estimates = model.out_of_fold(training, scoring_rows(), alpha=alpha) if run.rows >= model.GATE["min_rows"] else {}
     if dry_run:
         return run, estimates

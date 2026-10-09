@@ -38,7 +38,8 @@ def rows(n=1200, seed=7, months=12, noise=0.12):
             "a_estrenar": float(age == 0) if age is not None else math.nan,
             "garage": float(garage) if rng.random() < 0.8 else math.nan,
             "balcony": math.nan, "terrace": math.nan, "apto_credito": math.nan,
-            "barrio": barrio, "property_type": kind, "surface_kind": "covered", "disposition": "",
+            "location": barrio, "zone": "caba", "property_type": kind, "surface_kind": "covered", "disposition": "",
         }
-        out.append(Row(f"s{i}", EPOCH + timedelta(days=30.44 * t), math.exp(log_price), features, i))
+        out.append(Row(f"s{i}", EPOCH + timedelta(days=30.44 * t), math.exp(log_price), features, i,
+                       site=rng.choice(("Hakim", "Mandia", "Elite"))))
     return out
