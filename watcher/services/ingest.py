@@ -2,6 +2,7 @@
 detect price changes -> apply delisting (if enumeration complete) -> breakage.
 """
 from dataclasses import dataclass, field
+from statistics import median
 
 from django.conf import settings
 from django.db import transaction
@@ -46,6 +47,7 @@ class RunReport:
     duration_seconds: float = 0.0
     requests_attempted: int = 0
     retry_count: int = 0
+    http_error_count: int = 0
     last_progress: str = ""
     timed_out: bool = False
 
@@ -212,7 +214,14 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         report.duration_seconds = round(telemetry.elapsed_seconds, 2)
         report.requests_attempted = telemetry.requests_attempted
         report.retry_count = telemetry.retry_count
+        report.http_error_count = telemetry.http_error_count
         report.last_progress = telemetry.last_progress
+        report.quality_metrics = {
+            "requests_attempted": telemetry.requests_attempted,
+            "retry_count": telemetry.retry_count,
+            "http_errors": telemetry.http_error_count,
+            "duration_seconds": report.duration_seconds,
+        }
     if report.timed_out:
         report.note = f"site crawl timed out: {report.note}; delisting skipped"
     report.attribute_coverage = attribute_coverage(result.listings)
@@ -235,6 +244,11 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         return report
 
     previous = SiteRun.objects.filter(site=site, outcome=SiteRun.Outcome.OK).first()
+    successful_durations = list(
+        SiteRun.objects.filter(site=site, outcome=SiteRun.Outcome.OK, duration_seconds__gt=0)
+        .order_by("-run__started_at").values_list("duration_seconds", flat=True)[:10]
+    )
+    duration_baseline = median(successful_durations) if successful_durations else None
     quality = assess_run_quality(
         result.listings,
         previous_success_count=previous.seen if previous else None,
@@ -243,6 +257,16 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         max_duplicate_rate=settings.WATCHER["QUALITY_MAX_DUPLICATE_RATE"],
         max_catalog_drop=settings.WATCHER["QUALITY_MAX_CATALOG_DROP"],
         min_baseline_for_drop=settings.WATCHER["QUALITY_MIN_BASELINE_FOR_DROP"],
+        http_errors=report.http_error_count,
+        requests_attempted=report.requests_attempted,
+        retries=report.retry_count,
+        duration_seconds=report.duration_seconds,
+        duration_median=duration_baseline,
+        duration_baseline_count=len(successful_durations),
+        max_http_error_rate=settings.WATCHER["QUALITY_MAX_HTTP_ERROR_RATE"],
+        max_retry_rate=settings.WATCHER["QUALITY_MAX_RETRY_RATE"],
+        max_duration_median_multiple=settings.WATCHER["QUALITY_DURATION_MAX_MEDIAN_MULTIPLE"],
+        min_duration_baseline=settings.WATCHER["QUALITY_DURATION_MIN_BASELINE"],
     )
     report.quality_verdict = quality.verdict
     report.quality_metrics = quality.metrics
@@ -251,7 +275,9 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         f"quality metrics: {metrics['valid_count']}/{metrics['listing_count']} valid, "
         f"duplicates={metrics['duplicate_count']}, coverage price/area/location/type="
         f"{metrics['price_coverage']:.0%}/{metrics['area_coverage']:.0%}/"
-        f"{metrics['location_coverage']:.0%}/{metrics['type_coverage']:.0%}"
+        f"{metrics['location_coverage']:.0%}/{metrics['type_coverage']:.0%}, "
+        f"HTTP errors={metrics['http_error_rate']:.0%}, retries={metrics['retry_rate']:.0%}, "
+        f"duration={metrics['duration_seconds']:.1f}s"
     )
     report.note = (report.note + " | " if report.note else "") + metric_note
     if quality.failures:

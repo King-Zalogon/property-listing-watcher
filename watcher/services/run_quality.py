@@ -92,6 +92,16 @@ def assess(
     max_duplicate_rate=0.05,
     max_catalog_drop=0.30,
     min_baseline_for_drop=10,
+    http_errors=0,
+    requests_attempted=0,
+    retries=0,
+    duration_seconds=0,
+    duration_median=None,
+    duration_baseline_count=0,
+    max_http_error_rate=0.25,
+    max_retry_rate=0.50,
+    max_duration_median_multiple=3.0,
+    min_duration_baseline=5,
 ):
     """Validate items, calculate per-run coverage, and return an ``ok/suspect/failed`` verdict.
 
@@ -103,6 +113,39 @@ def assess(
     failed = False
     count = len(rows)
     report.metrics["listing_count"] = count
+    request_count = max(int(requests_attempted or 0), 0)
+    error_count = max(int(http_errors or 0), 0)
+    retry_count = max(int(retries or 0), 0)
+    http_error_rate = error_count / request_count if request_count else 0.0
+    retry_rate = retry_count / request_count if request_count else 0.0
+    report.metrics.update({
+        "http_errors": error_count,
+        "http_error_rate": round(http_error_rate, 4),
+        "retry_count": retry_count,
+        "retry_rate": round(retry_rate, 4),
+        "requests_attempted": request_count,
+        "duration_seconds": round(max(float(duration_seconds or 0), 0.0), 2),
+    })
+    if duration_median is not None:
+        baseline = float(duration_median)
+        report.metrics["duration_median_seconds"] = round(baseline, 2)
+        report.metrics["duration_baseline_count"] = int(duration_baseline_count)
+        if duration_baseline_count >= min_duration_baseline and baseline > 0:
+            duration_multiple = duration_seconds / baseline
+            report.metrics["duration_median_multiple"] = round(duration_multiple, 2)
+            if duration_multiple > max_duration_median_multiple:
+                report.failures.append(
+                    f"run duration was {duration_multiple:.1f}x the median of successful runs "
+                    f"(limit {max_duration_median_multiple:.1f}x)"
+                )
+    if request_count and http_error_rate > max_http_error_rate:
+        report.failures.append(
+            f"HTTP error rate {http_error_rate:.0%} exceeds {max_http_error_rate:.0%}"
+        )
+    if request_count and retry_rate > max_retry_rate:
+        report.failures.append(
+            f"retry rate {retry_rate:.0%} exceeds {max_retry_rate:.0%}"
+        )
 
     invalid = []
     valid = []

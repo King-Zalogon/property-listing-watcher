@@ -658,6 +658,8 @@ class SiteRun(models.Model):
     duration_seconds = models.FloatField(default=0)
     requests_attempted = models.PositiveIntegerField(default=0)
     retry_count = models.PositiveIntegerField(default=0)
+    quality_verdict = models.CharField(max_length=12, default="ok")
+    quality_metrics = models.JSONField(default=dict, blank=True)
     last_progress = models.CharField(max_length=200, blank=True)
     seen = models.PositiveIntegerField(default=0)
     new_count = models.PositiveIntegerField(default=0)

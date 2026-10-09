@@ -58,6 +58,7 @@ def test_retries_are_counted_and_progress_logs_never_include_query_values(
     assert telemetry.requests_attempted == 2
     assert telemetry.pages_fetched == 1
     assert telemetry.retry_count == 1
+    assert telemetry.http_error_count == 1
     assert telemetry.last_progress == "request 1 completed"
     assert "do-not-log" not in caplog.text and "secret" not in caplog.text
     assert '"event": "site_crawl_progress"' in caplog.text
