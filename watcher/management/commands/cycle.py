@@ -153,8 +153,21 @@ class Command(BaseCommand):
                     self._step("crawl", failures, lambda: call_command(
                         "run_watch", "--trigger", opts["trigger"],
                         stdout=self.stdout, stderr=self.stderr))
+                    if settings.WATCHER.get("GEOCODE_PER_CYCLE", 0) > 0:
+                        time.sleep(settings.WATCHER["REQUEST_DELAY_SECONDS"])   # the shared >=5s gap
+                        self._step("geocode", failures, self._geocode)
         except crawl_lock.CrawlBusy as exc:
             self.stdout.write(self.style.WARNING(f"{exc} Skipping site requests and crawl this cycle."))
+
+    def _geocode(self):
+        """A few new addresses per cycle (Issue #224); the backfill is geocode_listings."""
+        from watcher.geo.geocode import apply_geocodes
+        from watcher.management.commands.geocode_listings import geocode_pending
+
+        asked, counts = geocode_pending(settings.WATCHER["GEOCODE_PER_CYCLE"])
+        changed = apply_geocodes()
+        found = ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+        return f"{asked} address(es) looked up{f' ({found})' if found else ''}; {changed} listing(s) located"
 
     def _step(self, name, failures, fn):
         self.stdout.write(f"== {name}")

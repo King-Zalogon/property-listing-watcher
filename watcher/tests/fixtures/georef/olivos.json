@@ -1,0 +1,8 @@
+{"cantidad": 1, "inicio": 0, "total": 1,
+ "direcciones": [{
+   "altura": {"unidad": null, "valor": 2100}, "calle": {"categoria": "CALLE", "id": "0663801001234", "nombre": "MAIPU"},
+   "departamento": {"id": "06861", "nombre": "Vicente López"},
+   "localidad_censal": {"id": "06861010", "nombre": "Vicente López"},
+   "nomenclatura": "MAIPU 2100, Vicente López, Buenos Aires",
+   "provincia": {"id": "06", "nombre": "Buenos Aires"},
+   "ubicacion": {"lat": -34.5170, "lon": -58.4930}}]}

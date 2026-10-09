@@ -35,6 +35,7 @@ def rows(n=1200, seed=7, months=12, noise=0.12):
             "log_m2": math.log(m2), "rooms": float(rooms), "bathrooms": math.nan,
             "age_years": float(age) if age is not None else math.nan, "floor_level": float(floor),
             "log_expensas_m2": math.nan, "amenity_count": math.nan, "months": t,
+            "lat": math.nan, "lon": math.nan,
             "a_estrenar": float(age == 0) if age is not None else math.nan,
             "garage": float(garage) if rng.random() < 0.8 else math.nan,
             "balcony": math.nan, "terrace": math.nan, "apto_credito": math.nan,

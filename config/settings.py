@@ -131,6 +131,9 @@ WATCHER = {
     "SMTP_USER": os.environ.get("PW_SMTP_USER", ""),
     "SMTP_PASSWORD": os.environ.get("PW_SMTP_PASSWORD", ""),
     "ALERT_TO": os.environ.get("PW_ALERT_TO", "zalogonking@gmail.com"),
+    # Addresses geocoded with Georef after each cycle's crawl (Issue #224): a few per cycle keeps new
+    # listings located; the first backfill is `manage.py geocode_listings`. 0 = off.
+    "GEOCODE_PER_CYCLE": int(os.environ.get("PW_GEOCODE_PER_CYCLE", "30")),
     # Instant push alerts (Issue #239): opt-in, off unless PW_PUSH names a channel.
     # "telegram", "ntfy" or "telegram,ntfy". Secrets stay in .env.
     "PUSH_CHANNELS": [c.strip().lower() for c in os.environ.get("PW_PUSH", "").split(",") if c.strip()],

@@ -121,6 +121,10 @@ class Listing(models.Model):
         help_text="published = from the listing itself; inferred = from other listings on the "
                   "same street block (watcher.geo.gazetteer); empty = unknown.")
     address_block = models.CharField(max_length=200, blank=True)
+    # Where the address is (Issue #224), from the Georef geocoder via the Geocode cache: only set
+    # when the match was unambiguous and agrees with the published barrio. Null = unknown.
+    lat = models.FloatField(null=True, blank=True)
+    lon = models.FloatField(null=True, blank=True)
     # Canonical, cross-platform key for the address block (accent-folded,
     # de-abbreviated street + block-rounded number) used for dedup matching.
     address_block_key = models.CharField(max_length=200, blank=True)
@@ -718,3 +722,29 @@ class ListingValuation(models.Model):
 
     def __str__(self):
         return f"{self.listing_id}: USD {self.low_usd}-{self.high_usd}"
+
+
+class Geocode(models.Model):
+    """One address lookup (Issue #224), cached so an address is asked for once, ever.
+
+    ``query`` is the normalized request ("02|monroe 5150"): agencies publishing the same address
+    share it. ``status``: ok (a single, consistent match), not_found, ambiguous (several places),
+    mismatch (the match is in another comuna than the published barrio), error (retry later)."""
+
+    class Status(models.TextChoices):
+        OK = "ok", "Located"
+        NOT_FOUND = "not_found", "Not found"
+        AMBIGUOUS = "ambiguous", "Ambiguous"
+        MISMATCH = "mismatch", "Disagrees with the published barrio"
+        ERROR = "error", "Error (retried)"
+
+    query = models.CharField(max_length=300, unique=True)
+    status = models.CharField(max_length=10, choices=Status.choices)
+    lat = models.FloatField(null=True, blank=True)
+    lon = models.FloatField(null=True, blank=True)
+    matched = models.CharField(max_length=300, blank=True, help_text="The geocoder's normalized address.")
+    area = models.CharField(max_length=120, blank=True, help_text="Comuna / partido of the match.")
+    looked_up_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"{self.query}: {self.status}"
