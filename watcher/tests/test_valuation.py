@@ -24,7 +24,7 @@ def test_backtest_on_the_synthetic_market_meets_the_gate():
     75-85% of later prices, and the error stays near the market's own noise (12%)."""
     rows = synthetic.rows()
     m = model.backtest(rows)
-    assert m.n == 960 and len(m.folds) == 4
+    assert 900 <= m.n <= 960 and len(m.folds) == 4      # early folds skip barrios with < 15 units
     assert 0.75 <= m.coverage <= 0.85
     assert m.mape < 0.15
     assert m.passes(rows=len(rows))
@@ -86,7 +86,7 @@ def market(db):
         m2 = Decimal(str(round(math.exp(r.features["log_m2"]), 1)))
         listings.append(Listing(site=site, publication_id=r.key, canonical_url=f"https://s.example/{r.key}",
                                 operation_type=Operation.SALE, property_type=r.features["property_type"],
-                                neighborhood=r.features["barrio"], first_seen=now - timedelta(days=400) + (r.when - synthetic.EPOCH)))
+                                neighborhood=r.features["location"], first_seen=now - timedelta(days=400) + (r.when - synthetic.EPOCH)))
         observations.append((round(r.price), m2, r))
     Listing.objects.bulk_create(listings)
     Observation.objects.bulk_create([
@@ -113,7 +113,7 @@ def test_training_rows_one_per_unit_sales_only_plausible(market):
     assert len({r.key for r in rows}) == 800
     li = Listing.objects.get(publication_id="s0")
     f = feature_dict(li, li.observations.get(), li.first_seen)
-    assert f["barrio"] in synthetic.BARRIO_USD_M2 and f["property_type"] in synthetic.TYPES
+    assert f["location"] in synthetic.BARRIO_USD_M2 and f["zone"] == "caba" and f["property_type"] in synthetic.TYPES
     assert not plausible(1500, {"log_m2": math.log(50)})
 
 
@@ -133,3 +133,60 @@ def test_value_listings_stores_estimates_and_reports_the_gate(market):
 def test_too_little_data_is_never_shown(db):
     run, estimates = run_valuation()
     assert not run.passed and "need" in run.note and estimates == {}
+
+
+# -- scope and diagnostics (owner data, 2026-10-09) ----------------------------------------------
+
+@pytest.mark.parametrize("raw, expected", [
+    ("Nuñez", ("Núñez", "caba")), ("Villa Devoto, Capital Federal", ("Villa Devoto", "caba")),
+    ("Olivos, Vicente López", ("~olivos", "outside")), ("Martínez", ("~martinez", "outside")),
+    ("Capital Federal", ("", "")), ("GBA Norte", ("", "")), ("", ("", "")),
+])
+def test_location_of(raw, expected):
+    from watcher.valuation.features import location_of
+    assert location_of(raw) == expected
+
+
+def test_rare_categories_are_unknown_to_the_model():
+    rows = synthetic.rows(n=200)
+    rows[0].features["location"] = "Agronomía"            # one unit only
+    enc = model.Encoder.fit(rows)
+    assert "Agronomía" not in enc.codes["location"] and "Palermo" in enc.codes["location"]
+
+
+def test_units_in_thin_locations_get_no_estimate():
+    rows = synthetic.rows(n=400)
+    lone = Row("x", rows[0].when, 0.0, {**rows[0].features, "location": "~olivos", "zone": "outside"}, 9999)
+    assert model.supported(rows, [lone, rows[1]]) == [rows[1]]
+    assert 9999 not in model.out_of_fold(rows, [lone])
+
+
+def test_breakdown_ranks_the_worst_group_first():
+    rows = synthetic.rows(n=40)
+    results = [(r, (r.price * (2 if r.site == "Hakim" else 1.01),) * 3) for r in rows]
+    worst = model.breakdown(results, model.DIAGNOSES["site"])
+    assert worst[0][0] == "Hakim" and worst[0][2] == pytest.approx(1.0)
+
+
+def test_homes_with_a_location_only_and_the_rest_is_counted(market):
+    site = Site.objects.get()
+    for pid, kind, hood in (("g1", "Cochera", "Palermo"), ("t1", "Terreno", "Palermo"), ("n1", "Departamento", "")):
+        li = Listing.objects.create(site=site, publication_id=pid, canonical_url=f"https://s.example/{pid}",
+                                    operation_type=Operation.SALE, property_type=kind, neighborhood=hood)
+        Observation.objects.create(listing=li, native_price=Decimal("90000"), native_currency="USD",
+                                   covered_m2=Decimal("40"), surface_kind=SurfaceKind.COVERED)
+    from collections import Counter
+    excluded = Counter()
+    assert len(training_rows(excluded)) == 800
+    assert excluded == Counter({"not a home (cochera)": 1, "not a home (terreno)": 1, "no location": 1,
+                                "no surface or implausible USD/m²": 1})
+
+
+def test_value_listings_diagnose_prints_the_breakdown(market):
+    from io import StringIO
+    out = StringIO()
+    call_command("value_listings", "--folds", "3", "--dry-run", "--diagnose", stdout=out)
+    text = out.getvalue()
+    for heading in ("by kind", "by zone", "by site", "by location", "by listed"):
+        assert heading in text
+    assert "left out:     1 no surface or implausible USD/m²" in text

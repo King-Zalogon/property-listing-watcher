@@ -8,17 +8,25 @@ a model of their own.
 
 Rows whose price per m² is implausible are left out of training (parse errors, a price per m²
 of USD 50 or 50,000), as are units with no surface.
+
+Scope (owner data, 2026-10-09: the first real backtest missed the gate): only homes (departamento,
+PH, casa) with a known location. Shops, offices, garages and land price on other terms, and a unit
+with no location can't be valued from its size alone. The location is the official CABA barrio,
+or the place's own name outside CABA ("~olivos"), so a Vicente López flat isn't priced as if it
+were in any CABA barrio; ``zone`` (CABA / outside) is the coarse fallback for rare places.
 """
 import math
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from ..geo.barrios import canonical_barrio, fold
+from ..geo.barrios import QUALIFIERS, canonical_barrio, fold
 
 NUMERIC = ("log_m2", "rooms", "bathrooms", "age_years", "floor_level", "log_expensas_m2",
            "amenity_count", "months")
 BOOLEAN = ("a_estrenar", "garage", "balcony", "terrace", "apto_credito")
-CATEGORICAL = ("barrio", "property_type", "surface_kind", "disposition")
+CATEGORICAL = ("location", "zone", "property_type", "surface_kind", "disposition")
+RESIDENTIAL = ("departamento", "ph", "casa")
 FEATURES = NUMERIC + BOOLEAN + CATEGORICAL
 
 PLAUSIBLE_USD_M2 = (300, 15000)
@@ -33,6 +41,17 @@ _TYPES = (("monoambiente", "departamento"), ("depto", "departamento"), ("departa
 def property_kind(raw):
     words = fold(raw).split()
     return next((kind for word, kind in _TYPES if word in words), "otro")
+
+
+def location_of(neighborhood):
+    """(location, zone): the CABA barrio, or "~<place>" outside CABA; zone "caba" / "outside" / ""."""
+    barrio = canonical_barrio(neighborhood)
+    if barrio:
+        return barrio, "caba"
+    # The first comma part that names a place ("Olivos, Vicente López" -> olivos); a bare
+    # "Capital Federal" or "GBA" says nothing about where, so the unit has no location.
+    place = next((p for p in (fold(part) for part in (neighborhood or "").split(",")) if p and p not in QUALIFIERS), "")
+    return ("~" + place, "outside") if place else ("", "")
 
 
 def floor_level(raw):
@@ -64,7 +83,7 @@ def feature_dict(listing, obs, when):
         "amenity_count": float(len(obs.amenities)) if obs.amenities is not None else math.nan,
         "months": (when.replace(tzinfo=None) - EPOCH).days / 30.44,
         **{name: _bool(getattr(obs, name)) for name in BOOLEAN},
-        "barrio": canonical_barrio(listing.neighborhood) or "",
+        **dict(zip(("location", "zone"), location_of(listing.neighborhood), strict=True)),
         "property_type": property_kind(listing.property_type),
         "surface_kind": obs.surface_kind or "",
         "disposition": obs.disposition or "",
@@ -78,6 +97,11 @@ class Row:
     price: float        # USD asking price (0 for rows that are only predicted)
     features: dict = field(default_factory=dict)
     listing_id: int | None = None
+    site: str = ""      # for diagnostics only: never a feature (the estimate is the market's, not the agency's)
+
+    @property
+    def in_scope(self):
+        return self.features["property_type"] in RESIDENTIAL and bool(self.features["location"])
 
 
 def plausible(price, features):
@@ -87,13 +111,15 @@ def plausible(price, features):
     return lo <= price / math.exp(features["log_m2"]) <= hi
 
 
-def training_rows():
-    """One Row per Property (or unlinked listing) with a plausible first USD asking price."""
+def training_rows(excluded=None):
+    """One Row per Property (or unlinked listing) with a plausible first USD asking price.
+    ``excluded`` (a Counter), when given, counts the units left out and why."""
+    excluded = excluded if excluded is not None else Counter()
     from django.db.models import Prefetch
 
     from ..models import Listing, Observation, Operation
 
-    listings = (Listing.objects.filter(operation_type=Operation.SALE)
+    listings = (Listing.objects.filter(operation_type=Operation.SALE).select_related("site")
                 .prefetch_related(Prefetch("observations", queryset=Observation.objects.order_by("scraped_at")))
                 .order_by("first_seen", "id"))
     first = {}
@@ -106,11 +132,19 @@ def training_rows():
     for key, (li, obs) in first.items():
         priced = next((o for o in obs if o.usd_price), None)
         if priced is None:
+            excluded["no USD price"] += 1
             continue
         features = feature_dict(li, obs[-1], li.first_seen)
         price = float(priced.usd_price)
-        if plausible(price, features):
-            rows.append(Row(key, li.first_seen, price, features, li.pk))
+        row = Row(key, li.first_seen, price, features, li.pk, li.site.name)
+        if features["property_type"] not in RESIDENTIAL:
+            excluded[f"not a home ({features['property_type']})"] += 1
+        elif not features["location"]:
+            excluded["no location"] += 1
+        elif not plausible(price, features):
+            excluded["no surface or implausible USD/m²"] += 1
+        else:
+            rows.append(row)
     return rows
 
 
@@ -124,6 +158,7 @@ def scoring_rows():
     now = timezone.now()
     listings = (Listing.objects.filter(operation_type=Operation.SALE,
                                        status__in=(ListingStatus.ACTIVE, ListingStatus.RESERVED))
+                .select_related("site")
                 .prefetch_related(Prefetch("observations", queryset=Observation.objects.order_by("-scraped_at"))))
     rows = []
     for li in listings:
@@ -132,5 +167,7 @@ def scoring_rows():
             continue
         key = f"p{li.property_id}" if li.property_id else f"l{li.pk}"
         price = float(latest.usd_price) if latest.usd_price else 0.0
-        rows.append(Row(key, now, price, feature_dict(li, latest, now), li.pk))
+        row = Row(key, now, price, feature_dict(li, latest, now), li.pk, li.site.name)
+        if row.in_scope:
+            rows.append(row)
     return rows
