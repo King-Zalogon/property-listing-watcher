@@ -127,20 +127,21 @@ def test_errors_are_retried_and_never_located(site):
     assert geocode_pending(client=FakeClient({"monroe+5150": "monroe_5150_caba.json"}))[1] == {"ok": 1}
 
 
-def test_a_mismatch_is_cached_but_never_applied(site):
+def test_a_mismatch_is_used_agencies_stretch_barrios(site):
+    """Georef's single CABA match wins over the agency's barrio (Núñez 3400 is Saavedra; 2026-10-10)."""
     li = _listing(site, "1", "Monroe 5150", hood="Palermo")
     geocode_pending(client=FakeClient({"monroe+5150": "monroe_5150_caba.json"}))
     assert Geocode.objects.get().status == "mismatch"
     geocode.apply_geocodes()
     li.refresh_from_db()
-    assert li.lat is None
+    assert (li.lat, li.lon) == (-34.5761, -58.4889)
 
 
 def test_coordinates_no_longer_trusted_are_cleared(site):
     li = _listing(site, "1", "Monroe 5150")
     geocode_pending(client=FakeClient({"monroe+5150": "monroe_5150_caba.json"}))
     geocode.apply_geocodes()
-    Geocode.objects.update(status="mismatch")
+    Geocode.objects.update(status="ambiguous")
     assert geocode.apply_geocodes() == 1
     li.refresh_from_db()
     assert li.lat is None
@@ -199,3 +200,64 @@ def test_robots_disallow_stops_the_run_instead_of_caching_errors(site):
     with pytest.raises(RobotsDisallowed):
         geocode_pending(client=FakeClient({}, status=RobotsDisallowed("https://apis.datos.gob.ar/georef")))
     assert not Geocode.objects.exists()
+
+
+
+# -- recall improvements (owner data, 2026-10-10) ---------------------------------------------------
+
+def test_a_street_crossing_comunas_takes_the_published_barrios_comuna():
+    status, lat, lon, matched, area = geocode.judge(payload("two_places.json"), _li("San Martín 1200", "Chacarita"))
+    assert (status, lat, area) == ("ok", -34.5930, "Comuna 15")
+    # Without a barrio, or with one in neither comuna, it stays ambiguous.
+    assert geocode.judge(payload("two_places.json"), _li("San Martín 1200"))[0] == "ambiguous"
+    assert geocode.judge(payload("two_places.json"), _li("San Martín 1200", "Palermo"))[0] == "ambiguous"
+
+
+def test_fallbacks_drop_initials_then_the_locality():
+    _, params = geocode.query_for(_li("J. de Garay 2200", "Balvanera"))
+    assert [p["direccion"] for p in geocode.fallbacks(params)] == ["garay 2200"]
+    _, params = geocode.query_for(_li("Maipú 2100", "Olivos-Vias/Maipu"))
+    tries = geocode.fallbacks(params)
+    assert tries == [{k: v for k, v in params.items() if k != "localidad_censal"}]
+    _, params = geocode.query_for(_li("Monroe 5150", "Villa Urquiza"))
+    assert geocode.fallbacks(params) == []
+
+
+def test_lookup_tries_the_fallbacks_until_something_is_found(site):
+    _listing(site, "1", "J. de Garay 2200", hood="Coghlan")
+    client = FakeClient({"direccion=garay+2200": "monroe_5150_caba.json"})
+    assert geocode_pending(client=client)[1] == {"ok": 1}
+    assert [u.split("direccion=")[1].split("&")[0] for u in client.urls] == ["j+de+garay+2200", "garay+2200"]
+
+
+def test_congreso_is_searched_in_caba():
+    key, params = geocode.query_for(_li("Talcahuano 109", "Congreso"))
+    assert params["provincia"] == "02" and "localidad_censal" not in params
+    assert key == "02||talcahuano 109"
+
+
+def test_a_barrio_followed_by_a_sub_area_is_that_barrio():
+    from watcher.geo.barrios import canonical_barrio
+
+    assert canonical_barrio("Belgrano Barrancas") == "Belgrano"
+    assert canonical_barrio("Almagro Norte") == "Almagro"
+    assert canonical_barrio("Las Flores") is None          # a GBA town, not Flores
+    key, _ = geocode.query_for(_li("Luis María Campos 1300", "Belgrano Barrancas"))
+    assert key == "02|c13|luis maria campos 1300"
+
+
+def test_retry_asks_again_only_the_given_statuses(site):
+    _listing(site, "1", "Monroe 5150")
+    _listing(site, "2", "Calle Falsa 123")
+    geocode_pending(client=FakeClient({"monroe+5150": "monroe_5150_caba.json"}))
+    assert geocode_pending(client=FakeClient({}))[0] == 0
+    client = FakeClient({})
+    assert geocode_pending(client=client, retry=("not_found",))[0] == 1
+    assert all("falsa" in u for u in client.urls)
+
+
+def test_command_rejects_an_unknown_retry_status(site):
+    from django.core.management.base import CommandError
+
+    with pytest.raises(CommandError, match="unknown status"):
+        call_command("geocode_listings", "--retry", "notfound", "--dry-run")
