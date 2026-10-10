@@ -249,3 +249,25 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
 .since-strip { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2); padding:var(--space-2) var(--space-3);
                margin:var(--space-2) 0; border-radius:var(--radius); background:var(--accent-bg); color:var(--text-0); font-size:.92rem; }
 .since-strip strong { color:var(--accent-ink); }
+
+/* Feedback: one primary action, readable message history, no private draft storage. */
+.feedback-layout { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:var(--space-4); align-items:start; }
+.feedback-layout > .card { min-width:0; }
+.feedback-actions, .feedback-item-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--space-3); }
+.feedback-actions { margin-top:var(--space-3); }
+.feedback-page { min-height:100vh; }
+.feedback-status, .feedback-quota { min-height:1.5em; }
+.feedback-quota { font-weight:600; }
+.feedback-page .btn-primary:hover { background:var(--accent); }
+.feedback-reset { min-height:2.8em; }
+.feedback-item { padding:var(--space-4) 0; border-top:1px solid var(--border); }
+.feedback-item-header time { font-size:.85rem; color:var(--text-1); }
+.feedback-message { white-space:pre-wrap; overflow-wrap:anywhere; }
+.feedback-status, .feedback-reference { overflow-wrap:anywhere; }
+.feedback-issue { display:inline-block; min-height:32px; margin-right:var(--space-3); padding-top:var(--space-2); }
+.feedback-item summary { cursor:pointer; min-height:32px; padding:var(--space-1) 0; }
+.feedback-layout .banner button { margin:var(--space-2); }
+@media(max-width:800px) {
+  .feedback-layout { grid-template-columns:minmax(0,1fr); gap:0; }
+  .feedback-reset { min-height:4.2em; }
+}

@@ -1023,3 +1023,146 @@ def test_a_member_deletes_her_data_from_the_account_page_and_the_owner_is_sent_t
         cloud.psql("".join(f"delete from {t} where user_id = '{ana}'; insert into {t} select * from bk_{t}; "
                            f"drop table bk_{t};" for t in tables)
                    + f"update site_requests set requested_by = '{ana}' where id in (select id from bk_req); drop table bk_req;")
+
+
+# -- #303: authenticated feedback, drafts and server-derived quota ---------------
+
+
+def _feedback_open(page, cloud):
+    cloud.psql("truncate public.feedback, pw_feedback.quota cascade;")
+    _sign_in(page)
+    page.locator("[data-nav=feedback]").click()
+    expect(page.locator("#feedback-form-title")).to_be_visible()
+    expect(page.locator(".feedback-quota")).to_have_text("0 of 10 messages sent today")
+
+
+def test_feedback_browser_send_safe_text_own_history_and_locale(page, cloud):
+    _feedback_open(page, cloud)
+    message = "<script>window.stolen=true</script> Please improve sorting."
+    page.locator("#feedback-message").fill(message)
+    page.get_by_role("button", name="Send feedback", exact=True).click()
+    expect(page.locator(".feedback-status")).to_contain_text("Message received.")
+    expect(page.locator(".feedback-quota")).to_have_text("1 of 10 messages sent today")
+    expect(page.locator(".feedback-message")).to_have_text(message)
+    expect(page.locator("#feedback-message")).to_have_value("")
+    assert page.evaluate("window.stolen") is None
+    page.locator("#lang-toggle").click()
+    expect(page.locator("#feedback-form-title")).to_have_text("Compartir una idea o un problema")
+    expect(page.locator(".feedback-item-header .badge")).to_have_text("Nuevo")
+
+
+def test_feedback_browser_lost_response_retry_same_key_and_preserved_draft(page, cloud):
+    _feedback_open(page, cloud)
+    bodies = []
+
+    def lose_response(route):
+        bodies.append(route.request.post_data_json)
+        route.fetch()  # Server commits the message, but the browser loses the response.
+        route.abort()
+
+    page.route("**/rest/v1/rpc/submit_feedback", lose_response)
+    page.locator("#feedback-message").fill("Keep this draft after an uncertain delivery")
+    page.get_by_role("button", name="Send feedback", exact=True).click()
+    expect(page.locator("[role=alert]")).to_contain_text("Your text is kept")
+    expect(page.locator("#feedback-message")).to_have_value("Keep this draft after an uncertain delivery")
+    page.unroute("**/rest/v1/rpc/submit_feedback", lose_response)
+
+    def capture(route):
+        bodies.append(route.request.post_data_json)
+        route.continue_()
+
+    page.route("**/rest/v1/rpc/submit_feedback", capture)
+    page.get_by_role("button", name="Send feedback", exact=True).click()
+    expect(page.locator(".feedback-status")).to_contain_text("Message received.")
+    assert bodies[0]["p_submission_key"] == bodies[1]["p_submission_key"]
+    expect(page.locator(".feedback-item")).to_have_count(1)
+    expect(page.locator(".feedback-quota")).to_have_text("1 of 10 messages sent today")
+
+
+def test_feedback_browser_quota_race_preserves_text_and_load_failure_retry(page, cloud):
+    _feedback_open(page, cloud)
+    uid = cloudstack._uuid_for(EMAIL)
+    cloud.psql(
+        f"insert into pw_feedback.quota values ('{uid}',"
+        "(now() at time zone 'America/Argentina/Buenos_Aires')::date,10);"
+    )
+    page.locator("#feedback-message").fill("Send tomorrow")
+    page.get_by_role("button", name="Send feedback", exact=True).click()
+    expect(page.locator("[role=alert]")).to_contain_text("daily limit")
+    expect(page.locator("#feedback-message")).to_have_value("Send tomorrow")
+    expect(page.get_by_role("button", name="Send feedback", exact=True)).to_be_disabled()
+    assert page.locator(".feedback-item").count() == 0
+    page.route("**/rest/v1/rpc/feedback_quota", lambda route: route.abort())
+    page.locator("[data-nav=account]").click()
+    page.locator("[data-nav=feedback]").click()
+    expect(page.locator("[role=alert]")).to_contain_text("could not load")
+    expect(page.locator("#feedback-message")).to_have_value("Send tomorrow")
+    page.unroute("**/rest/v1/rpc/feedback_quota")
+    page.get_by_role("button", name="Retry", exact=True).click()
+    expect(page.locator(".feedback-quota")).to_have_text("You have sent all 10 messages today")
+
+
+def test_feedback_browser_member_cannot_see_owner_messages_or_draft(open_as, cloud):
+    owner = open_as(EMAIL, PASSWORD)
+    owner.locator("[data-nav=feedback]").click()
+    expect(owner.locator(".feedback-item")).to_have_count(6)
+    owner.locator("#feedback-message").fill("Private unsent owner draft")
+    member = open_as(*cloudstack.DEMO_MEMBER)
+    member.locator("[data-nav=feedback]").click()
+    expect(member.locator(".feedback-item")).to_have_count(0)
+    expect(member.locator("#feedback-message")).to_have_value("")
+    expect(member.locator(".feedback-quota")).to_have_text("0 of 10 messages sent today")
+    assert "Private unsent owner draft" not in member.locator("main").inner_text()
+
+
+def test_feedback_session_expiry_returns_to_login_without_private_draft(page, cloud):
+    _feedback_open(page, cloud)
+    page.locator("#feedback-message").fill("Private draft before session expiry")
+    page.route(
+        "**/rest/v1/rpc/submit_feedback",
+        lambda route: route.fulfill(status=401, content_type="application/json", body='{"message":"JWT expired"}'),
+    )
+    page.get_by_role("button", name="Send feedback", exact=True).click()
+    expect(page.locator("#email")).to_be_visible()
+    assert "Private draft before session expiry" not in page.locator("main").inner_text()
+    page.unroute("**/rest/v1/rpc/submit_feedback")
+    _sign_in(page)
+    expect(page.locator("#feedback-message")).to_have_value("")
+
+
+def test_feedback_allowance_resets_after_session_refresh(page, cloud):
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    uid = cloudstack._uuid_for(EMAIL)
+    cloud.psql(f"update pw_feedback.quota set used=10 where user_id='{uid}';")
+    calls = 0
+
+    def quota_response(route):
+        nonlocal calls
+        calls += 1
+        response = route.fetch(headers=route.request.all_headers())
+        body = response.json()
+        if calls == 1:
+            # Bring tomorrow's server-advertised reset forward for this test;
+            # the browser still reads all usage values from the real RPC.
+            body["reset_at"] = (datetime.now(UTC) + timedelta(seconds=10)).isoformat()
+        route.fulfill(response=response, body=json.dumps(body))
+
+    page.route("**/rest/v1/rpc/feedback_quota", quota_response)
+    _sign_in(page)
+    page.locator("[data-nav=feedback]").click()
+    expect(page.locator(".feedback-quota")).to_have_text("You have sent all 10 messages today")
+    # Exercise a real auth refresh before the scheduled allowance reset.
+    page.evaluate("""async () => {
+      const originalNow = Date.now;
+      Date.now = () => originalNow() + 3700000;
+      try {
+        const { rest } = await import('/api.js');
+        await rest('/rpc/feedback_quota', { method: 'POST', body: {} });
+      } finally { Date.now = originalNow; }
+    }""")
+    cloud.psql(f"update pw_feedback.quota set day=day-1 where user_id='{uid}';")
+    expect(page.locator(".feedback-quota")).to_have_text("0 of 10 messages sent today", timeout=15000)
+    page.locator("#feedback-message").fill("A new day has a new allowance")
+    expect(page.get_by_role("button", name="Send feedback", exact=True)).to_be_enabled()

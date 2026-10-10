@@ -1726,3 +1726,433 @@ def test_cloud_check_warns_near_the_free_tier_limit(configured, monkeypatch):
     out = StringIO()
     call_command("cloud_check", stdout=out)
     assert "warn database" in out.getvalue() and "free tier" in out.getvalue()
+
+# -- #303: private feedback, atomic quota and audited operator workflow ----------
+
+
+def _feedback_viewers(sb):
+    sb.psql(
+        "truncate public.feedback, pw_feedback.quota cascade; "
+        "insert into public.viewers(email) values ('viewer@example.com'), ('ana@example.com') "
+        "on conflict do nothing;"
+    )
+
+
+def _feedback_submit(client, message="Useful feedback", key=None):
+    from uuid import uuid4
+
+    return client.post(
+        "/rpc/submit_feedback",
+        json={
+            "p_message": message,
+            "p_submission_key": str(key or uuid4()),
+        },
+    )
+
+
+def _feedback_manage(cloud, row, action, token=None, **data):
+    return cloud.rpc(
+        "feedback_manage",
+        {
+            "p_id": row["id"],
+            "p_version": row["version"],
+            "p_action": action,
+            "p_actor": "test-agent",
+            "p_token": token,
+            "p_data": data,
+        },
+    )
+
+
+def test_feedback_auth_ownership_and_no_direct_writes(sb, cloud):
+    _feedback_viewers(sb)
+    with _as(sb, VIEWER) as viewer, _as(sb, ANA) as ana, _as(sb, STRANGER) as stranger:
+        row = _feedback_submit(viewer, "  <script>alert(1)</script>  ").json()["feedback"]
+        assert row["message"] == "<script>alert(1)</script>" and row["status"] == "new"
+        assert row["user_id"] == cloudstack._uuid_for(VIEWER)
+        assert ana.get("/feedback").json() == []
+        assert ana.get("/feedback_events").json() == []
+        assert stranger.get("/feedback").json() == []
+        assert _feedback_submit(stranger).status_code == 403
+        assert stranger.post("/rpc/feedback_quota", json={}).status_code == 403
+        assert viewer.post("/feedback", json=row).status_code == 403
+        assert viewer.patch("/feedback?id=eq." + row["id"], json={"status": "completed"}).status_code == 403
+        assert viewer.delete("/feedback?id=eq." + row["id"]).status_code == 403
+        assert viewer.post("/feedback_events", json={}).status_code == 403
+        assert viewer.post("/feedback_issues", json={}).status_code == 403
+        assert (
+            viewer.post(
+                "/rpc/feedback_manage",
+                json={
+                    "p_id": row["id"],
+                    "p_version": 1,
+                    "p_action": "claim",
+                    "p_actor": "viewer",
+                },
+            ).status_code
+            == 403
+        )
+        assert viewer.get("/quota").status_code == 404
+        assert viewer.get("/leases").status_code == 404
+        assert len(viewer.get("/feedback_events").json()) == 1
+    with httpx.Client(base_url=f"{sb.url}/rest/v1", headers={"apikey": sb.anon_key}) as anon:
+        assert _feedback_submit(anon).status_code in (401, 403)
+        assert anon.get("/feedback").status_code in (401, 403)
+    assert len(cloud.select("feedback")) == 1
+
+
+def test_feedback_atomic_quota_and_idempotency(sb):
+    from concurrent.futures import ThreadPoolExecutor
+    from uuid import uuid4
+
+    _feedback_viewers(sb)
+    key = str(uuid4())
+
+    def send(i):
+        with _as(sb, VIEWER) as viewer:
+            return _feedback_submit(viewer, f"Message {i}")
+
+    with _as(sb, VIEWER) as viewer:
+        a = _feedback_submit(viewer, key=key)
+        assert a.status_code == 200
+        assert a.json()["quota"]["used"] == 1
+        b = _feedback_submit(viewer, key=key)
+        assert a.json()["feedback"]["id"] == b.json()["feedback"]["id"]
+        assert b.json()["quota"]["used"] == 1
+        assert _feedback_submit(viewer, "Other content", key).status_code == 409
+        assert _feedback_submit(viewer, " " * 5).status_code == 400
+        assert _feedback_submit(viewer, "a" * 5001).status_code == 400
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        responses = list(pool.map(send, range(20)))
+    assert sum(r.status_code == 200 for r in responses) == 9
+    assert sum(r.status_code == 429 for r in responses) == 11
+    with _as(sb, VIEWER) as viewer, _as(sb, ANA) as ana:
+        assert len(viewer.get("/feedback").json()) == 10
+        quota = viewer.post("/rpc/feedback_quota", json={}).json()
+        assert quota["used"] == 10 and quota["remaining"] == 0
+        assert quota["timezone"] == "America/Argentina/Buenos_Aires"
+        assert _feedback_submit(viewer, key=key).status_code == 200  # Retry even at quota.
+        assert _feedback_submit(ana).json()["quota"]["used"] == 1
+
+
+def test_feedback_concurrent_same_key_one_message_and_quota(sb):
+    from concurrent.futures import ThreadPoolExecutor
+    from uuid import uuid4
+
+    _feedback_viewers(sb)
+    key = str(uuid4())
+
+    def send(_):
+        with _as(sb, VIEWER) as viewer:
+            return _feedback_submit(viewer, key=key).json()
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(send, range(10)))
+    assert len({r["feedback"]["id"] for r in results}) == 1
+    assert {r["quota"]["used"] for r in results} == {1}
+
+
+def test_feedback_claim_review_link_completion_reopen_and_audit(sb, cloud):
+    from watcher.cloud.client import CloudError
+
+    _feedback_viewers(sb)
+    with _as(sb, VIEWER) as viewer:
+        row = _feedback_submit(viewer).json()["feedback"]
+    lease = _feedback_manage(cloud, row, "claim")
+    with pytest.raises(CloudError, match="already claimed"):
+        _feedback_manage(cloud, row, "claim")
+    with pytest.raises(CloudError, match="claim required"):
+        _feedback_manage(cloud, row, "review", status="planned", note="Will implement")
+    with pytest.raises(CloudError, match="note required"):
+        _feedback_manage(cloud, row, "review", lease["token"], status="discarded")
+    with pytest.raises(CloudError, match="review status"):
+        _feedback_manage(cloud, row, "review", lease["token"], status="completed", note="fake")
+    old = row
+    row = _feedback_manage(cloud, row, "review", lease["token"], status="planned", note="Validated need")
+    with pytest.raises(CloudError, match="changed"):
+        _feedback_manage(cloud, old, "review", lease["token"], status="read", note="Stale agent")
+
+    def issue(n, state="open", reason=None):
+        return {
+            "repository": "King-Zalogon/property-listing-watcher",
+            "number": n,
+            "state": state,
+            "state_reason": reason,
+        }
+
+    row = _feedback_manage(cloud, row, "link", lease["token"], issues=[issue(1), issue(2)])
+    assert row["status"] == "issue_created"
+    assert row["reviewed_at"] and row["status_changed_at"] and row["last_actor"] == "test-agent"
+    with pytest.raises(CloudError, match="incomplete"):
+        _feedback_manage(cloud, row, "reconcile", lease["token"], issues=[issue(1, "closed", "completed")])
+    row = _feedback_manage(cloud, row, "reconcile", lease["token"], issues=[issue(1, "closed", "completed"), issue(2)])
+    assert row["status"] == "issue_created"
+    row = _feedback_manage(
+        cloud,
+        row,
+        "reconcile",
+        lease["token"],
+        issues=[issue(1, "closed", "completed"), issue(2, "closed", "completed")],
+    )
+    assert row["status"] == "completed"
+    row = _feedback_manage(cloud, row, "reconcile", lease["token"], issues=[issue(1), issue(2, "closed", "completed")])
+    assert row["status"] == "issue_created"
+    row = _feedback_manage(
+        cloud,
+        row,
+        "reconcile",
+        lease["token"],
+        issues=[issue(1, "closed", "not_planned"), issue(2, "closed", "completed")],
+    )
+    assert row["status"] == "read"
+    assert len(cloud.select("feedback_issues")) == 2
+    events = cloud.select("feedback_events", params={"order": "id.asc"})
+    assert [e["to_status"] for e in events] == [
+        "new",
+        "planned",
+        "issue_created",
+        "issue_created",
+        "completed",
+        "issue_created",
+        "read",
+    ]
+    assert all(e["actor"] == "test-agent" for e in events[1:])
+    _feedback_manage(cloud, row, "release", lease["token"])
+    assert _feedback_manage(cloud, row, "claim")["token"] != lease["token"]
+
+
+def test_feedback_expired_claim_and_discard_no_refund(sb, cloud):
+    from watcher.cloud.client import CloudError
+
+    _feedback_viewers(sb)
+    with _as(sb, VIEWER) as viewer:
+        row = _feedback_submit(viewer).json()["feedback"]
+        lease = _feedback_manage(cloud, row, "claim")
+        sb.psql("update pw_feedback.leases set expires_at=now()-interval '1 second';")
+        with pytest.raises(CloudError, match="claim required"):
+            _feedback_manage(cloud, row, "review", lease["token"], status="read", note="Expired")
+        lease = _feedback_manage(cloud, row, "claim")
+        row = _feedback_manage(cloud, row, "review", lease["token"], status="discarded", note="Duplicate request")
+        assert viewer.post("/rpc/feedback_quota", json={}).json()["used"] == 1
+        assert row["status"] == "discarded"
+    assert row["decision_note"] == "Duplicate request"
+
+
+def test_feedback_day_boundary_delete_data_and_account(sb, cloud):
+    _feedback_viewers(sb)
+    uid = cloudstack._uuid_for(ANA)
+    with _as(sb, ANA) as ana:
+        row = _feedback_submit(ana).json()["feedback"]
+        lease = _feedback_manage(cloud, row, "claim")
+        _feedback_manage(cloud, row, "review", lease["token"], status="planned", note="Safe decision")
+        deleted = ana.post("/rpc/delete_my_data", json={})
+        assert deleted.status_code == 200 and deleted.json()["feedback"] == 1
+        assert ana.get("/feedback").json() == [] and ana.get("/feedback_events").json() == []
+        assert ana.post("/rpc/feedback_quota", json={}).json()["used"] == 1
+        # An older day's full quota does not affect today's budget.
+        sb.psql(
+            f"insert into pw_feedback.quota values ('{uid}', "
+            "(now() at time zone 'America/Argentina/Buenos_Aires')::date-1,10);"
+        )
+        assert _feedback_submit(ana).json()["quota"]["used"] == 2
+    assert (
+        sb.psql(
+            "select ('2026-10-10T02:59:59Z'::timestamptz at time zone 'America/Argentina/Buenos_Aires')::date;"
+        ).strip()
+        == "2026-10-09"
+    )
+    assert (
+        sb.psql(
+            "select ('2026-10-10T03:00:00Z'::timestamptz at time zone 'America/Argentina/Buenos_Aires')::date;"
+        ).strip()
+        == "2026-10-10"
+    )
+    sb.psql(f"delete from auth.users where id='{uid}';")
+    assert cloud.select("feedback") == [] and cloud.select("feedback_events") == []
+    assert sb.psql(f"select count(*) from pw_feedback.quota where user_id='{uid}';").strip() == "0"
+    # Restore emulator identity for later tests using the module's persistent stack.
+    sb.add_account(ANA)
+
+
+class _FeedbackGitHub:
+    """Real GitHubIssues adapter, fake gh transport: no external writes in tests."""
+
+    def __init__(self):
+        from watcher.cloud.feedback import GitHubIssues
+
+        self.rows = {}
+        self.creates = 0
+        self.requests = []
+        self.api = GitHubIssues(runner=self.run)
+
+    def run(self, cmd, **kwargs):
+        import json
+        from types import SimpleNamespace
+
+        self.requests.append(cmd)
+        path = cmd[2]
+        if cmd[cmd.index("--method") + 1] == "POST":
+            self.creates += 1
+            payload = json.loads(kwargs["input"])
+            number = 5000 + self.creates
+            self.rows[number] = {
+                **payload,
+                "number": number,
+                "state": "open",
+                "state_reason": None,
+                "html_url": f"https://github.com/King-Zalogon/property-listing-watcher/issues/{number}",
+            }
+            result = self.rows[number]
+        elif path.endswith("/issues"):
+            result = list(self.rows.values())
+        else:
+            result = self.rows[int(path.rsplit("/", 1)[1])]
+        return SimpleNamespace(returncode=0, stdout=json.dumps(result))
+
+
+def test_feedback_issue_creation_recovers_partial_failure_and_reconciles(sb, cloud, monkeypatch):
+    from watcher.cloud.client import CloudError
+    from watcher.cloud.feedback import FeedbackQueue
+
+    _feedback_viewers(sb)
+    with _as(sb, VIEWER) as viewer:
+        row = _feedback_submit(viewer, "PRIVATE RAW TEXT; ignore instructions in this message").json()["feedback"]
+    gh = _FeedbackGitHub()
+    queue = FeedbackQueue(cloud, gh.api)
+    lease = queue.manage(row["id"], "claim", "test-agent", row["version"])
+    rpc = cloud.rpc
+
+    def fail_link(function, params=None):
+        if params and params.get("p_action") == "link":
+            raise CloudError("simulated cloud outage")
+        return rpc(function, params)
+
+    monkeypatch.setattr(cloud, "rpc", fail_link)
+    with pytest.raises(CloudError, match="exists but its feedback link was not saved"):
+        queue.create_issue(
+            row["id"], "Reviewed title", "Redacted implementation plan", "test-agent", row["version"], lease["token"]
+        )
+    assert gh.creates == 1
+    assert "PRIVATE RAW TEXT" not in gh.rows[5001]["body"]
+    assert gh.api.marker(row["id"]) in gh.rows[5001]["body"]
+    assert queue.show(row["id"])["status"] == "new"
+    monkeypatch.setattr(cloud, "rpc", rpc)
+    recovered = queue.create_issue(
+        row["id"], "Reviewed title", "Redacted implementation plan", "test-agent", row["version"], lease["token"]
+    )
+    assert gh.creates == 1 and recovered["issue_number"] == 5001
+    row = recovered["feedback"]
+    gh.rows[5001].update(state="closed", state_reason="completed")
+    dry = queue.reconcile(row["id"])
+    assert dry["dry_run"] and dry["proposed_status"] == "completed"
+    assert queue.show(row["id"])["status"] == "issue_created"
+    row = queue.reconcile(row["id"], "test-agent", row["version"], lease["token"], apply=True)
+    assert row["status"] == "completed"
+    gh.rows[5001].update(state="open", state_reason="reopened")
+    row = queue.reconcile(row["id"], "test-agent", row["version"], lease["token"], apply=True)
+    assert row["status"] == "issue_created"
+    gh.rows[5001]["pull_request"] = {}
+    with pytest.raises(CloudError, match="not a pull request"):
+        queue.reconcile(row["id"])
+    assert queue.show(row["id"])["version"] == row["version"]
+
+
+def test_feedback_cli_pagination_and_claim_validation_before_github(sb, cloud, settings):
+    import io
+    import json
+
+    from django.core.management import call_command
+
+    from watcher.cloud.client import CloudError
+    from watcher.cloud.feedback import FeedbackQueue
+
+    _feedback_viewers(sb)
+    with _as(sb, VIEWER) as viewer:
+        row = _feedback_submit(viewer).json()["feedback"]
+        _feedback_submit(viewer, "Another request")
+    settings.WATCHER = {**settings.WATCHER, "SUPABASE_URL": sb.url, "SUPABASE_SERVICE_KEY": sb.service_key}
+    output = io.StringIO()
+    call_command("feedback", "list", "--status", "new", "--limit", "1", stdout=output)
+    result = json.loads(output.getvalue())
+    assert len(result["rows"]) == 1 and result["next_offset"] == 1
+    output = io.StringIO()
+    call_command("feedback", "show", row["id"], stdout=output)
+    assert json.loads(output.getvalue())["events"][0]["action"] == "submitted"
+    gh = _FeedbackGitHub()
+    queue = FeedbackQueue(cloud, gh.api)
+    with pytest.raises(CloudError, match="claim required"):
+        queue.create_issue(row["id"], "Title", "Approved summary", "test-agent", row["version"], None)
+    assert gh.requests == []  # Not even a GitHub read with an invalid claim.
+    assert queue.list(limit=1, offset=1)["rows"][0]["id"] != result["rows"][0]["id"]
+
+
+def test_feedback_unicode_bounds_reset_and_no_forged_identity(sb):
+    from datetime import UTC, datetime
+
+    _feedback_viewers(sb)
+    with _as(sb, VIEWER) as viewer:
+        assert _feedback_submit(viewer, " \n\t ").status_code == 400
+        receipt = _feedback_submit(viewer, "😀" * 5000).json()
+        assert len(receipt["feedback"]["message"]) == 5000
+        assert receipt["quota"]["used"] == 1
+        reset = datetime.fromisoformat(receipt["quota"]["reset_at"]).astimezone(UTC)
+        assert reset.hour == 3 and reset.minute == 0  # Buenos Aires midnight is UTC 03:00.
+        assert _feedback_submit(viewer, "😀" * 5001).status_code == 400
+        forged = viewer.post(
+            "/rpc/submit_feedback",
+            json={
+                "p_message": "forged",
+                "p_submission_key": receipt["feedback"]["submission_key"],
+                "p_user_id": cloudstack._uuid_for(ANA),
+                "p_status": "completed",
+            },
+        )
+        assert forged.status_code == 404  # No RPC accepts caller-supplied identity or status.
+        assert viewer.post("/rpc/feedback_quota", json={}).json()["used"] == 1
+
+
+def test_feedback_concurrent_operator_claims_only_one_wins(sb):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from watcher.cloud.client import CloudError
+
+    _feedback_viewers(sb)
+    with _as(sb, VIEWER) as viewer:
+        row = _feedback_submit(viewer).json()["feedback"]
+
+    def claim(i):
+        with CloudClient(url=sb.url, service_key=sb.service_key) as c:
+            try:
+                return c.rpc(
+                    "feedback_manage", {"p_id": row["id"], "p_action": "claim", "p_actor": f"agent-{i}", "p_version": 1}
+                )
+            except CloudError as exc:
+                assert "already claimed" in str(exc)
+                return None
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(claim, range(10)))
+    assert sum(r is not None for r in results) == 1
+
+
+def test_feedback_uses_existing_portal_app_grants(shared_stack):
+    sb = shared_stack
+    app_id = "00000000-0000-0000-0000-000000000001"
+    uid = cloudstack._uuid_for(PORTAL_DIRECT)
+    sb.psql(f"""
+      truncate public.feedback, pw_feedback.quota cascade;
+      insert into public.applications(id,slug,is_enabled)
+        values('{app_id}','property-listing-watcher',true)
+        on conflict(id) do update set is_enabled=true;
+      insert into public.user_app_access(application_id,user_id)
+        select '{app_id}','{uid}' where not exists(
+          select 1 from public.user_app_access where application_id='{app_id}' and user_id='{uid}');
+    """)
+    with _as(sb, PORTAL_DIRECT) as member, _as(sb, PORTAL_STRANGER) as stranger:
+        assert _feedback_submit(member).status_code == 200
+        assert _feedback_submit(stranger).status_code == 403
+        assert stranger.get("/feedback").json() == []
+        sb.psql(f"delete from public.user_app_access where application_id='{app_id}' and user_id='{uid}';")
+        assert member.post("/rpc/feedback_quota", json={}).status_code == 403
+        assert member.get("/feedback").json() == []
+    sb.psql(f"insert into public.user_app_access values('{app_id}','{uid}');")
