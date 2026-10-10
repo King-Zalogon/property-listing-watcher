@@ -100,3 +100,10 @@ def test_prune_never_deletes_sole_observation(site):
     _obs(l, 900)  # single, ancient observation
     assert prune_observations(keep=1, days=1) == 0
     assert l.observations.count() == 1
+
+
+def test_sqlite_waits_for_a_busy_writer_instead_of_failing_at_once():
+    """A command run during the scheduled crawl must wait for its write, not fail in 5 s (2026-10-10)."""
+    from django.conf import settings
+
+    assert settings.DATABASES["default"]["OPTIONS"]["timeout"] >= 30
