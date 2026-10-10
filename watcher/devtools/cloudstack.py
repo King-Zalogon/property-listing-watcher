@@ -362,7 +362,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         headers = {k: v for k, v in self.headers.items()
                    if k.lower() in ("authorization", "prefer", "content-type", "accept", "range",
                                     "range-unit", "accept-profile", "content-profile")}
-        if "Authorization" not in headers and self.headers.get("apikey"):
+        if not any(k.lower() == "authorization" for k in headers) and self.headers.get("apikey"):
             headers["Authorization"] = f"Bearer {self.headers['apikey']}"
         req = urllib.request.Request(target, data=self._body() or None, headers=headers,
                                      method=self.command)
@@ -517,6 +517,32 @@ class DemoCloud:
                         "price_currency, price_max) values "
                         f"('{_uuid_for(DEMO_MEMBER[0])}', 'Ana: Coghlan', '{{Coghlan}}', 'sale', 'USD', 80000);")
             run("cloud_sync", "--push")
+            if not self.empty:
+                # All six feedback states, emulator only. Never sync these demo
+                # messages or fictitious issue snapshots to a real project.
+                statuses = ('new', 'read', 'discarded', 'planned', 'issue_created', 'completed')
+                messages = (
+                    'Me gustaría guardar filtros con un nombre.',
+                    'El mapa podría mostrar las búsquedas guardadas.',
+                    'Cambiar el tema desde la barra superior.',
+                    'Comparar dos propiedades sin cambiar de página.',
+                    'Ordenar los sitios por su última corrida.',
+                    'Mostrar mejor el estado de las solicitudes.',
+                )
+                uid = _uuid_for(DEMO_VIEWER[0])
+                for i, (status, message) in enumerate(zip(statuses, messages, strict=True), start=1):
+                    feedback_id = f'30300000-0000-4000-8000-{i:012d}'
+                    sb.psql(f"insert into public.feedback(id,user_id,submission_key,message,status) "
+                            f"values('{feedback_id}','{uid}','{feedback_id}','{message}','{status}');"
+                            f"insert into public.feedback_events(feedback_id,actor,action,to_status) "
+                            f"values('{feedback_id}','demo-operator','demo','{status}');")
+                    if status in ('issue_created', 'completed'):
+                        issue_state = 'open' if status == 'issue_created' else 'closed'
+                        reason = 'null' if issue_state == 'open' else "'completed'"
+                        sb.psql(f"insert into public.feedback_issues(feedback_id,issue_number,state,state_reason) "
+                                f"values('{feedback_id}',303,'{issue_state}',{reason});")
+                sb.psql(f"insert into pw_feedback.quota(user_id,day,used) values('{uid}',"
+                        "(now() at time zone 'America/Argentina/Buenos_Aires')::date,6);")
         except BaseException:
             self.__exit__(None, None, None)
             raise

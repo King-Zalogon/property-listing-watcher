@@ -217,3 +217,12 @@ the next batch.
 - **Watch the free tier:** `python manage.py cloud_check` shows the database size against 500 MB and warns past 80%.
 
 Details: `docs/MULTI_USER.md`, "Privacy".
+
+## Feedback (#303)
+
+After promoting #303, apply `20261010140142_feedback_workflow.sql` once using the
+manual migration procedure above. Keep `pw_feedback` outside exposed Data API
+schemas. Existing app grants and credentials suffice. The viewer exposes only
+personal feedback; trusted operators use `manage.py feedback` for review and
+GitHub issue reconciliation. See [FEEDBACK.md](FEEDBACK.md) for commands, privacy
+and activation checks.
