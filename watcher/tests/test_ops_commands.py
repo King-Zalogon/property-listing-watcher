@@ -111,3 +111,10 @@ def test_shared_state_is_refused_unless_enabled(settings):
     settings.WATCHER = {**settings.WATCHER, "SHARED_STATE_ENABLED": False}
     with pytest.raises(CommandError, match="run `cycle` without --shared-state"):
         call_command("cycle", "--shared-state")
+
+
+def test_sqlite_waits_for_a_busy_writer_instead_of_failing_at_once():
+    """A command run during the scheduled crawl must wait for its write, not fail in 5 s (2026-10-10)."""
+    from django.conf import settings
+
+    assert settings.DATABASES["default"]["OPTIONS"]["timeout"] >= 30

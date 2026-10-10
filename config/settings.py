@@ -76,6 +76,10 @@ DATABASES = {
         # PW_DB_PATH lets tooling (e.g. screenshot_ui) point at a throwaway DB
         # so demo data never touches the real one.
         "NAME": os.environ.get("PW_DB_PATH") or BASE_DIR / "db.sqlite3",
+        # SQLite lets one process write at a time. A command run while the scheduled crawl writes
+        # waited only Django's default 5 s, then failed with "database is locked" (owner, 2026-10-10);
+        # 30 s covers a crawl's write bursts. (No WAL: the shared-state checkpoint copies the file.)
+        "OPTIONS": {"timeout": 30},
     }
 }
 
