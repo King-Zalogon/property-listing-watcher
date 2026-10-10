@@ -1987,6 +1987,7 @@ class _FeedbackGitHub:
 
     def run(self, cmd, **kwargs):
         import json
+        from datetime import UTC, datetime, timedelta
         from types import SimpleNamespace
 
         self.requests.append(cmd)
@@ -2000,11 +2001,16 @@ class _FeedbackGitHub:
                 "number": number,
                 "state": "open",
                 "state_reason": None,
+                # Simulate GitHub's second precision and a small clock skew.
+                "updated_at": (datetime.now(UTC) - timedelta(seconds=2)).isoformat(timespec="seconds"),
                 "html_url": f"https://github.com/King-Zalogon/property-listing-watcher/issues/{number}",
             }
             result = self.rows[number]
         elif path.endswith("/issues"):
-            result = list(self.rows.values())
+            since = next(arg.split("=", 1)[1] for arg in cmd if arg.startswith("since="))
+            result = [
+                r for r in self.rows.values() if datetime.fromisoformat(r["updated_at"]) > datetime.fromisoformat(since)
+            ]
         else:
             result = self.rows[int(path.rsplit("/", 1)[1])]
         return SimpleNamespace(returncode=0, stdout=json.dumps(result))

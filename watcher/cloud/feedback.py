@@ -6,7 +6,7 @@ reviewed body file; the raw feedback is never copied into a public issue.
 
 import json
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from watcher.cloud.client import CloudError
@@ -69,6 +69,13 @@ class GitHubIssues:
     def recover(self, feedback):
         marker = self.marker(feedback["id"])
         found = []
+        # GitHub timestamps have second precision; clocks can also differ from
+        # Postgres. Include a small overlap so recovery cannot miss a new issue.
+        since = (
+            (datetime.fromisoformat(feedback["created_at"].replace("Z", "+00:00")) - timedelta(days=1))
+            .astimezone(UTC)
+            .isoformat(timespec="seconds")
+        )
         # Repository listing, rather than indexed search: recently-created issues
         # must be recoverable immediately after a failed cloud link.
         for page in range(1, 101):
@@ -76,7 +83,7 @@ class GitHubIssues:
                 f"repos/{REPOSITORY}/issues",
                 params={
                     "state": "all",
-                    "since": feedback["created_at"],
+                    "since": since,
                     "per_page": 100,
                     "page": page,
                     "sort": "created",
