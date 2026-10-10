@@ -1,7 +1,12 @@
 @echo off
 REM ===================================================================
-REM  Shared-state cycle for Windows Task Scheduler. Keep the Supabase secrets
-REM  in .env and seed the private checkpoint once with `cloud_state seed`.
+REM  The scheduled cycle for Windows Task Scheduler: pull web triage, crawl,
+REM  push to Supabase. The laptop's db.sqlite3 is the database.
+REM
+REM  It no longer uses --shared-state (2026-10-10): with GitHub Actions retired
+REM  the laptop is the only runner, and restoring the cloud checkpoint at every
+REM  run wiped whatever was done by hand between two runs (duplicate decisions,
+REM  geocoding). See docs/SETUP_CLOUD.md.
 REM ===================================================================
 setlocal
 cd /d "%~dp0"
@@ -17,5 +22,5 @@ if not exist "%PYEXE%" (
   exit /b 1
 )
 
-"%PYEXE%" manage.py cycle --shared-state --trigger scheduled >> run_watch.log 2>&1
+"%PYEXE%" manage.py cycle --trigger scheduled >> run_watch.log 2>&1
 endlocal

@@ -43,6 +43,7 @@ jobs:
       PW_CYCLE_MODE: ${{ inputs.mode || 'full' }}
       PW_CYCLE_REQUEST_LIMIT: ${{ inputs.request_limit || '5' }}
       PW_CYCLE_TRIGGER: ${{ github.event_name == 'schedule' && 'scheduled' || 'manual' }}
+      PW_SHARED_STATE: "1"   # the hosted runner starts empty: it must restore the checkpoint
     steps:
       - name: Check hosted-cycle secrets
         id: config

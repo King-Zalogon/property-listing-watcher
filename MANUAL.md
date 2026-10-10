@@ -3,6 +3,10 @@
 A task-by-task guide for daily use. For the design overview and architecture, see
 `README.md`. Every command below has been verified against the current code.
 
+> **Update (2026-10-10):** the scheduled task runs plain `cycle` on the laptop's database;
+> `--shared-state` (below) is refused unless `PW_SHARED_STATE=1`, because it restored the cloud
+> checkpoint over local work. Use `cycle` wherever this manual says `cycle --shared-state`.
+>
 > **Update (2026-10-09):** the recommended environment is now the project's own `.venv`
 > (`setup.bat` creates it; see README "Setup"). The `.bat` files use `.venv` when it exists and
 > fall back to the conda env described below, so everything here still works with conda.
