@@ -622,6 +622,7 @@ def test_shared_cycle_restores_checkpoint_before_processing(configured, tmp_path
         "PW_SUPABASE_SERVICE_KEY": configured.service_key,
         "PW_VIEWER_EMAILS": VIEWER,
         "PW_NOTIFIER": "none",
+        "PW_SHARED_STATE": "1",
     }
 
     def manage(db_path, *args):

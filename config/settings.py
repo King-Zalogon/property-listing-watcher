@@ -131,6 +131,10 @@ WATCHER = {
     "SMTP_USER": os.environ.get("PW_SMTP_USER", ""),
     "SMTP_PASSWORD": os.environ.get("PW_SMTP_PASSWORD", ""),
     "ALERT_TO": os.environ.get("PW_ALERT_TO", "zalogonking@gmail.com"),
+    # `cycle --shared-state` restores the cloud SQLite checkpoint over the local DB before running.
+    # Only for alternating laptop + hosted runners; with Actions retired (2026-10-08) it would wipe
+    # the laptop's work since the last checkpoint, so it is refused unless PW_SHARED_STATE=1.
+    "SHARED_STATE_ENABLED": os.environ.get("PW_SHARED_STATE", "0") in ("1", "true", "True"),
     # Addresses geocoded with Georef after each cycle's crawl (Issue #224): a few per cycle keeps new
     # listings located; the first backfill is `manage.py geocode_listings`. 0 = off.
     "GEOCODE_PER_CYCLE": int(os.environ.get("PW_GEOCODE_PER_CYCLE", "30")),

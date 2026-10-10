@@ -137,6 +137,14 @@ runs so they continue from the same checkpoint.
 
 ### Hosted schedule and manual run
 
+> **Retired (2026-10-10).** GitHub Actions is off (owner decision, 2026-10-08), so the laptop is
+> the only runner and `scheduled_run.bat` runs plain `cycle` on the laptop's `db.sqlite3`.
+> `--shared-state` restored the cloud checkpoint over the local database at every run, wiping
+> whatever was done by hand in between; it is now refused unless `PW_SHARED_STATE=1` (the hosted
+> workflow sets it). The steps below only apply if a hosted runner is ever turned back on: then
+> run `cycle --shared-state` once on the laptop first, so the checkpoint holds the latest state.
+
+
 1. Run the one-time `cloud_state seed` command above on the laptop with the
    current, migrated database. It refuses to replace an existing checkpoint.
 2. In GitHub, open **Settings → Environments → New environment** and create
@@ -164,8 +172,7 @@ already running, the other waits or reports that the state is busy instead of
 overwriting it. Pick one machine for routine scheduling to avoid redundant
 crawls; either can run manually when needed.
 
-Task Scheduler's `scheduled_run.bat` now uses `cycle --shared-state` for the
-Conda environment. If you use `.venv`, set **Program/script** to the full path
+Task Scheduler's `scheduled_run.bat` runs plain `cycle` (see the note above). If you use `.venv`, set **Program/script** to the full path
 to `.venv\Scripts\python.exe` (for example,
 `C:\path\to\property_watcher\.venv\Scripts\python.exe`), **Arguments** to
 `manage.py cycle --shared-state --trigger scheduled`, and **Start in** to the

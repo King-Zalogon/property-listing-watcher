@@ -100,3 +100,14 @@ def test_prune_never_deletes_sole_observation(site):
     _obs(l, 900)  # single, ancient observation
     assert prune_observations(keep=1, days=1) == 0
     assert l.observations.count() == 1
+
+
+def test_shared_state_is_refused_unless_enabled(settings):
+    """Restoring the cloud checkpoint over the laptop's DB wiped manual work (2026-10-10): opt-in only."""
+    import pytest
+    from django.core.management import call_command
+    from django.core.management.base import CommandError
+
+    settings.WATCHER = {**settings.WATCHER, "SHARED_STATE_ENABLED": False}
+    with pytest.raises(CommandError, match="run `cycle` without --shared-state"):
+        call_command("cycle", "--shared-state")
