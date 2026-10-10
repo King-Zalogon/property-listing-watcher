@@ -5,6 +5,8 @@ Fixtures are the live catalog pages (page 1), trimmed: no images, scripts, email
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
+
 from watcher.normalize import parse_price
 from watcher.onboarding import synth
 from watcher.platforms.generic import GenericConfigAdapter
@@ -137,6 +139,17 @@ def test_achaval_fields():
     assert c.neighborhood == "Barracas"
     assert c.total_m2 == Decimal("83.49")
     assert all(c.has_core_fields() for c in cards)
+    # The type comes from the hidden Tokko reference code ("ABU72027 AP11104100", "ALA10825973").
+    types = [x.property_type for x in cards]
+    assert types.count("Departamento") == 18 and types.count("Terreno") == 6 and "" not in types
+
+
+@pytest.mark.parametrize("raw, kind", [("ABU72027 AP11104100", "Departamento"), ("ALA10825973", "Terreno"),
+                                       ("ACC58403 LA10825688", "Terreno"), ("HO123456", "Casa"),
+                                       ("XX123456", ""), ("", "")])
+def test_tokko_type_code(raw, kind):
+    from watcher.platforms.generic import _t_tokko_type_code
+    assert _t_tokko_type_code(raw) == kind
 
 
 # --- Beigel ---------------------------------------------------------------------------------
