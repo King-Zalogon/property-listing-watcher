@@ -7,7 +7,9 @@ cd "$(dirname "$0")/.."
 python -m ruff check .
 for f in web/*.js web/*.mjs; do node --check "$f"; done
 python manage.py makemigrations --check --dry-run
-PW_REQUIRE_CLOUDSTACK=1 python -m pytest -q
+echo "Random test order seed: ${PW_TEST_ORDER_SEED:-22101} (global)"
+PW_REQUIRE_CLOUDSTACK=1 python -m pytest -q --random-order --random-order-bucket=global \
+  --random-order-seed="${PW_TEST_ORDER_SEED:-22101}"
 if [ "${1:-}" != "--fast" ]; then
   python manage.py screenshot_ui --strict --scenarios demo empty --viewports desktop tablet mobile
   python manage.py screenshot_ui --strict --target web --out screenshots/web-viewer \

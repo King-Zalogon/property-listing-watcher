@@ -56,8 +56,11 @@ pytest==9.1.1
     # via
     #   -r requirements.txt
     #   pytest-django
+    #   pytest-random-order
 pytest-django==4.14.0
     # via -r requirements.txt
+pytest-random-order==1.2.0
+    # via -r requirements-dev.txt
 pyyaml==6.0.3
     # via -r requirements.txt
 ruff==0.16.9
