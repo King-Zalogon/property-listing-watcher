@@ -328,12 +328,22 @@ CI fails if a lock no longer matches its `.txt`.
 ```powershell
 .\.venv\Scripts\Activate.ps1
 pytest -q
+# Reproduce a shuffled full-suite run (use a different seed to probe isolation).
+pytest -q --random-order --random-order-bucket=global --random-order-seed=22101
 ruff check .        # lint (pip install -r requirements-dev.txt)
 ```
 
 Parser tests run fully offline against saved raw-HTTP fixtures in
 `watcher/tests/fixtures/` (captured with the same httpx client the scraper uses).
-CI (`.github/workflows/ci.yml`) runs the suite on every PR.
+With GitHub Actions retired, run the full `scripts/check.sh` locally before
+merging; it shuffles the suite globally with a recorded seed
+(`PW_TEST_ORDER_SEED`, default `22101`).
+
+Browser tests own a disposable emulator database and fixture-managed browser contexts.
+Playwright fixes Date to a database timestamp; timer-boundary tests advance virtual
+time explicitly. Keep mutations test-local: do not restore shared rows in test
+finally blocks, sleep to cross a time boundary, or retry failed assertions.
+Record random-order seeds with failures so they can be reproduced.
 
 ## UI screenshots & design review
 
