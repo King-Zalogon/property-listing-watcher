@@ -280,3 +280,53 @@ def test_parse_price_treats_u_dollar_d_as_usd():
 
     assert parse_price("U$D178,000")[1] == "USD"
     assert parse_price("U$D 120.000") == (Decimal("120000"), "USD")
+
+
+# Detail pages: once per listing, capped per run (owner data, 2026-10-10: 441 units had no surface).
+
+MIG_INDEX = MIGLIORISI_BASE + "/listado-de-propiedades/venta/departamentos/"
+MIG_DETAIL = MIGLIORISI_BASE + "/propiedad/ver/a4239/departamento-4-ambientes-venta-villa-crespo-corrientes-al-6000"
+
+
+def _migliorisi_crawl(site, spec=None, details=None):
+    routes = {MIG_INDEX: fixture("migliorisi_venta.html"), MIG_INDEX + "2": "<html><body></body></html>",
+              **(details or {MIG_DETAIL: fixture("migliorisi_detail_snippet.html")})}
+    client = FakeClient(routes)
+    result = GenericConfigAdapter(site, client, spec=spec or spec_for_host("migliorisi.com.ar")).crawl()
+    return {pl.publication_id: pl for pl in result.listings}, [u for u in client.calls if "/propiedad/" in u], result
+
+
+def test_migliorisi_detail_fetch_recovers_surface():
+    site = SimpleNamespace(base_url=MIGLIORISI_BASE, platform="other")
+    by, detail_calls, result = _migliorisi_crawl(site)
+    assert result.complete
+    assert by["a4239"].covered_m2 == Decimal("30") and by["a4239"].surface_kind == "covered"
+    assert by["a4239"].attribute_sources["detail_fetched"]
+    assert len(detail_calls) == 4                     # every card lacks a surface: each page once
+
+
+def test_detail_fetches_are_capped_per_run():
+    import copy
+
+    spec = copy.deepcopy(spec_for_host("migliorisi.com.ar"))
+    spec["detail_fetch"]["max_per_run"] = 2
+    site = SimpleNamespace(base_url=MIGLIORISI_BASE, platform="other")
+    _, detail_calls, _ = _migliorisi_crawl(site, spec=spec)
+    assert len(detail_calls) == 2
+
+
+def test_a_detail_page_fetched_on_an_earlier_run_is_never_fetched_again(db):
+    from watcher.models import Listing, Observation, Operation, Site
+
+    site = Site.objects.create(name="Migliorisi", base_url=MIGLIORISI_BASE, platform="other")
+    for pid, sources, m2 in (("a4239", {"detail_fetched": "2026-10-10"}, Decimal("30")),
+                             ("a14480", {"detail_fetched": "2026-10-10"}, None),   # fetched, had none
+                             ("a18149", {}, None)):                                # never fetched
+        li = Listing.objects.create(site=site, publication_id=pid, canonical_url=f"{MIGLIORISI_BASE}/x/{pid}",
+                                    operation_type=Operation.SALE)
+        Observation.objects.create(listing=li, native_price=Decimal("100000"), native_currency="USD",
+                                   covered_m2=m2, attribute_sources=sources)
+    by, detail_calls, _ = _migliorisi_crawl(site, details={})
+    assert by["a4239"].covered_m2 == Decimal("30")    # reused, not refetched
+    assert not any("a4239" in u or "a14480" in u for u in detail_calls)
+    assert sorted(u.split("/ver/")[1].split("/")[0] for u in detail_calls) == ["a18149", "a18332"]

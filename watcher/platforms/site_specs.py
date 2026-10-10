@@ -126,9 +126,12 @@ _VEGA_VENDE = {
 # is confirmed live; other property-type index URLs (casas, ph, locales...)
 # exist in nav but weren't confirmed during recon -- add once verified, rather
 # than guessing slugs that could 404 and read as a parse anomaly.
-# Surface area is detail-page-only; detail-fetch is deliberately left OFF here
-# given the volume (~780 listings x a detail fetch each would be a very long,
-# heavy crawl) -- the same tradeoff Tokko/Pixel's dedicated adapters make.
+# Surface area is detail-page-only ("Superficie Cubierta" / "30 m2" under
+# "Información general"). It used to be left off given the volume (~780 listings
+# x a fetch each, every crawl). Detail fetches now happen once per listing (later
+# runs reuse what was stored) and at most 60 per run, so the backlog fills over a
+# few runs inside the site's time budget (owner data, 2026-10-10: 441 units had
+# no surface and could not be valued).
 _MIGLIORISI = {
     "source_type": "selectors",
     "enumeration": {
@@ -159,10 +162,22 @@ _MIGLIORISI = {
         "price": {"source": "selector_text", "selector": "p.price", "transform": "price_amount"},
         "currency": {"source": "selector_text", "selector": "p.price", "transform": "currency"},
     },
+    "detail_fetch": {
+        "enabled": True,
+        "only_if_missing": ["covered_m2", "total_m2"],
+        "satisfied_by_any": True,
+        "max_per_run": 60,
+        "fields": {
+            "covered_m2": {"source": "card_text", "regex": r"(?i)superficie\s+cubierta\s*:?\s*([\d.,]+)\s*m",
+                           "transform": "m2"},
+            "total_m2": {"source": "card_text", "regex": r"(?i)superficie\s+total\s*:?\s*([\d.,]+)\s*m",
+                         "transform": "m2"},
+        },
+    },
     "notes": (
         "Only /listado-de-propiedades/venta/departamentos/ confirmed; add other "
-        "property-type index URLs once their slugs are verified. Detail-fetch "
-        "for surface area deliberately left off given ~780-listing volume."
+        "property-type index URLs once their slugs are verified. Surface from the "
+        "detail page, fetched once per listing, at most 60 per run."
     ),
 }
 
@@ -382,8 +397,11 @@ _ACHAVAL = {
         "neighborhood": {"source": "selector_text", "selector": "p.address", "transform": "neighborhood"},
         "operation": {"source": "selector_text", "selector": "span.operation", "transform": "operation"},
         "address_block": {"source": "selector_text", "selector": "div.title h2", "transform": "strip"},
+        # No type on the card, but its hidden Tokko reference code carries it ("AP..." = apartment;
+        # owner data, 2026-10-10: 639 units were typeless and so never valued).
+        "property_type": {"source": "selector_text", "selector": "p.code", "transform": "tokko_type_code"},
     },
-    "notes": "About 34 pages of ~24; mostly development units. No property type on the card.",
+    "notes": "About 34 pages of ~24; mostly development units. Type from the hidden Tokko code.",
 }
 
 # Beigel: a single /comprar page with 8 cards, no pagination. Card text reads
