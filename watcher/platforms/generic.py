@@ -12,6 +12,7 @@ import re
 from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
+from django.utils import timezone
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from ..normalize import (
@@ -124,6 +125,19 @@ def _t_realhomes_address(text):
     return first  # no number -> street name only (never concatenated/mangled)
 
 
+# Tokko reference codes carry the property type in their two letters ("AP10481501" = apartment).
+# Agencies on Tokko sometimes show only the code on their cards (Achaval Cornejo, 2026-10-10).
+_TOKKO_TYPES = {"AP": "Departamento", "HO": "Casa", "PH": "PH", "LA": "Terreno", "OF": "Oficina",
+                "LO": "Local", "GA": "Cochera"}
+
+
+def _t_tokko_type_code(text):
+    """The property type of the last Tokko reference code in ``text`` ("ABU72027 AP11104100" ->
+    Departamento; a development prefix "A" may be glued on: "ALA10825973" -> Terreno), else ""."""
+    codes = re.findall(r"\bA?([A-Z]{2})\d{5,}\b", text or "")
+    return _TOKKO_TYPES.get(codes[-1], "") if codes else ""
+
+
 def _t_positive_int(text):
     """First integer, but 0 means "not filled in" (some CMSs send rooms: 0), so None."""
     return _t_first_int(text) or None
@@ -131,6 +145,7 @@ def _t_positive_int(text):
 
 _TRANSFORMS = {
     "positive_int": _t_positive_int,
+    "tokko_type_code": _t_tokko_type_code,
     "price_amount": _t_price_amount,
     "price_amount_intl": _t_price_amount_intl,
     "currency": _t_currency,
@@ -463,13 +478,36 @@ class GenericConfigAdapter(Adapter):
         return result
 
     def _enrich(self, listings, detail):
+        """Fetch the detail page of the listings whose card lacks a needed field, **once per
+        listing**: a listing already detail-fetched on an earlier run reuses what that run stored
+        (owner data, 2026-10-10: refetching every page on every crawl is what kept Migliorisi's
+        ~780 listings without a surface). ``max_per_run`` caps the fetches of one run, newest
+        listings first, so a large backlog fills over a few runs inside the site's time budget.
+        ``satisfied_by_any``: one of the ``only_if_missing`` fields is enough (covered OR total m²)."""
         targets = detail.get("only_if_missing", [])
         fields = detail.get("fields", {})
+        any_ok = detail.get("satisfied_by_any", False)
+        cap = detail.get("max_per_run")
+        stored = self._stored_details(listings)
+
+        def satisfied(pl):
+            if not targets:
+                return False
+            have = [self._has_field(pl, t) for t in targets]
+            return any(have) if any_ok else all(have)
+
+        todo = []
         for pl in listings:
-            if targets and all(self._has_field(pl, t) for t in targets):
-                continue  # nothing missing -> don't fetch
-            if not pl.canonical_url:
+            if satisfied(pl) or not pl.canonical_url:
                 continue
+            known = stored.get(pl.publication_id)
+            if known is not None:
+                for fname, value in known["values"].items():
+                    self._apply_detail_field(pl, fname, value)
+                pl.attribute_sources = {**(pl.attribute_sources or {}), "detail_fetched": known["when"]}
+                continue                      # fetched before: never again, found or not
+            todo.append(pl)
+        for pl in todo[:cap] if cap is not None else todo:
             resp = self.client.get(pl.canonical_url)
             if resp.status_code != 200:
                 continue
@@ -480,6 +518,35 @@ class GenericConfigAdapter(Adapter):
                 value = _extract(body, fs, self.site.base_url)
                 if value:
                     self._apply_detail_field(pl, fname, value)
+            pl.attribute_sources = {**(pl.attribute_sources or {}),
+                                    "detail_fetched": timezone.now().date().isoformat()}
+
+    def _stored_details(self, listings):
+        """{publication_id: {"when", "values"}} for this site's listings whose detail page an
+        earlier run fetched (their latest observation is marked ``detail_fetched``)."""
+        if not getattr(self.site, "pk", None):
+            return {}                         # a dry run on an unsaved site: nothing stored
+        from ..models import Observation
+
+        ids = [pl.publication_id for pl in listings if pl.publication_id]
+        out = {}
+        rows = (Observation.objects.filter(listing__site=self.site, listing__publication_id__in=ids)
+                .order_by("listing_id", "-scraped_at")
+                .values("listing__publication_id", "listing__address_block", "covered_m2", "total_m2",
+                        "attribute_sources"))
+        for row in rows:
+            pid = row["listing__publication_id"]
+            if pid in out:
+                continue                      # only the latest observation of each listing
+            when = (row["attribute_sources"] or {}).get("detail_fetched")
+            if not when:
+                out[pid] = None
+                continue
+            values = {k: row[k] for k in ("covered_m2", "total_m2") if row[k] is not None}
+            if row["listing__address_block"]:
+                values["address_block"] = row["listing__address_block"]
+            out[pid] = {"when": when, "values": values}
+        return {pid: v for pid, v in out.items() if v is not None}
 
     @staticmethod
     def _has_field(pl, name):
@@ -495,3 +562,5 @@ class GenericConfigAdapter(Adapter):
                 pl.surface_kind = "covered"
         elif name == "total_m2" and pl.total_m2 is None:
             pl.total_m2 = value
+            if pl.surface_kind in ("", "unknown") and pl.covered_m2 is None:
+                pl.surface_kind = "total"

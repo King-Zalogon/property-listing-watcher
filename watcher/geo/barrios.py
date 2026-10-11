@@ -73,9 +73,18 @@ def canonical_barrio(raw):
     whole = fold(raw)
     if whole in _LOOKUP:
         return _LOOKUP[whole]
-    for part in (fold(p) for p in raw.split(",")):
-        if part and part not in QUALIFIERS and part in _LOOKUP:
+    parts = [part for part in (fold(p) for p in raw.split(",")) if part and part not in QUALIFIERS]
+    for part in parts:
+        if part in _LOOKUP:
             return _LOOKUP[part]
+    # "Belgrano Barrancas", "Almagro Norte": a barrio name followed by a sub-area. Only a leading
+    # match: "Las Flores" (a GBA town) must not read as Flores. Owner data, 2026-10-10.
+    for part in parts:
+        words = part.split()
+        for n in range(len(words) - 1, 0, -1):
+            prefix = " ".join(words[:n])
+            if prefix in _LOOKUP:
+                return _LOOKUP[prefix]
     return None
 
 

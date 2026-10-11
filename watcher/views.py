@@ -23,7 +23,6 @@ from .models import (
     ConfigProposal,
     DuplicateFlag,
     Listing,
-    ListingStatus,
     ManualRunRequest,
     RosterCandidate,
     SearchCriteria,
@@ -32,7 +31,7 @@ from .models import (
     SiteRun,
     WatchRun,
 )
-from .services import all_listings, manual_sync, run_log
+from .services import all_listings, manual_sync, run_log, sites_order
 from .services.config_repair import apply_proposal, dismiss_proposal
 from .services.manual_run import is_running, run_now
 from .services.matching import (
@@ -425,21 +424,19 @@ def sites_view(request):
         site.enabled = not site.enabled
         site.save(update_fields=["enabled"])
         messages.success(request, f"{site.name} {'enabled' if site.enabled else 'disabled'}.")
-        return redirect("watcher:sites")
+        return redirect(sites_order.action_url(request.POST))
 
-    rows = []
-    for site in Site.objects.all().select_related("health"):
-        rows.append({
-            "site": site,
-            "health": getattr(site, "health", None),
-            "active": site.listings.filter(status=ListingStatus.ACTIVE).count(),
-            "reserved": site.listings.filter(status=ListingStatus.RESERVED).count(),
-            "delisted": site.listings.filter(status=ListingStatus.DELISTED).count(),
-        })
+    params = request.GET if request.GET else request.session.get("sites_order", {})
+    sort, direction = sites_order.options(params)
+    request.session["sites_order"] = {"sort": sort, "dir": direction}
+    rows = sites_order.rows(sort, direction)
     run_in_progress = is_running()
     latest_manual_request = ManualRunRequest.objects.select_related("watch_run").first()
     return render(request, "watcher/sites.html", {
         "active": "sites", "rows": rows,
+        "sort": sort, "dir": direction,
+        "sorts": [(key, label) for key, (label, _, _) in sites_order.SORTS.items()],
+        "sort_headers": sites_order.headers(sort, direction),
         "run_in_progress": run_in_progress,
         "manual_run_status": _manual_run_status(latest_manual_request),
         "sync_in_progress": manual_sync.is_running(),
@@ -572,7 +569,7 @@ def run_site_view(request):
         messages.success(request, f"{label} — {result.message}")
     else:
         messages.error(request, f"{label} — {result.message}")
-    return redirect("watcher:sites")
+    return redirect(sites_order.action_url(request.POST))
 
 
 _NOTIFIER_LABELS = {

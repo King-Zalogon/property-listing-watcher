@@ -51,6 +51,12 @@ class Command(BaseCommand):
         if not 1 <= request_limit <= MAX_REQUEST_LIMIT:
             raise CommandError(f"--request-limit must be between 1 and {MAX_REQUEST_LIMIT}.")
         if opts["shared_state"]:
+            if not settings.WATCHER.get("SHARED_STATE_ENABLED"):
+                raise CommandError(
+                    "--shared-state replaces this machine's database with the cloud checkpoint before running, "
+                    "wiping anything done here since the last checkpoint. The laptop is the only runner now "
+                    "(GitHub Actions is retired): run `cycle` without --shared-state. To use it anyway, set "
+                    "PW_SHARED_STATE=1.")
             if opts["no_cloud"]:
                 raise CommandError("--shared-state requires Supabase cloud sync; remove --no-cloud.")
             self._handle_shared_state(opts)

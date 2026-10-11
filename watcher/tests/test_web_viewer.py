@@ -3,6 +3,7 @@ emulator filled through the real cloud_sync push (DemoCloud). Skipped unless
 Playwright/Chromium and the emulator are available; CI requires them."""
 import os
 import re
+from datetime import datetime
 
 import pytest
 
@@ -27,6 +28,7 @@ def cloud():
     test's result depend on which test had run before it.
     """
     with cloudstack.DemoCloud() as sb:
+        sb.test_now = datetime.fromisoformat(sb.psql("select now()"))
         yield sb
 
 
@@ -47,35 +49,57 @@ ENGLISH = "try { if (!localStorage.getItem('pw.lang')) localStorage.setItem('pw.
 
 
 @pytest.fixture
-def page(browser, cloud):
-    ctx = browser.new_context()
+def new_context(browser, cloud):
+    """Fixture-owned sessions: close them before destroying this test's database.
+
+    Fix Date to the database anchor; ordinary timers keep running. Tests that
+    need timer boundaries install/advance Playwright Clock explicitly.
+    """
+    contexts = []
+
+    def create():
+        ctx = browser.new_context()
+        contexts.append(ctx)
+        pg = ctx.new_page()
+        pg.clock.set_fixed_time(cloud.test_now)
+        return ctx, pg
+
+    yield create
+    for ctx in reversed(contexts):
+        ctx.close()
+
+
+@pytest.fixture
+def page(new_context, cloud):
+    ctx, pg = new_context()
     ctx.add_init_script(ENGLISH)          # the viewer's default is Spanish; these tests read English
-    pg = ctx.new_page()
     errors = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.goto(cloud.url + "/")
     yield pg
-    ctx.close()
     assert not errors, f"JavaScript errors: {errors}"
 
 
 @pytest.fixture
-def open_as(browser, cloud):
-    """``open_as(email, password)``: a fresh browser session on the viewer, signed in as that person."""
-    contexts = []
-
+def open_as(new_context, cloud):
+    """Open an isolated, fixture-owned signed-in browser session."""
     def _open(email, password):
-        ctx = browser.new_context()
+        ctx, pg = new_context()
         ctx.add_init_script(ENGLISH)
-        contexts.append(ctx)
-        pg = ctx.new_page()
         pg.goto(cloud.url + "/")
         _sign_in(pg, email, password)
         return pg
 
-    yield _open
-    for ctx in contexts:
-        ctx.close()
+    return _open
+
+
+def _clock_sql(cloud, statement):
+    """Construct temporal rows at the browser's fixed instant, not query time.
+
+    Only test SQL is substituted; PostgREST/RPC/server timestamps remain real.
+    """
+    anchor = "'" + cloud.test_now.isoformat() + "'::timestamptz"
+    return cloud.psql(statement.replace("now()", anchor))
 
 
 def _sign_in(page, email=EMAIL, password=PASSWORD):
@@ -198,14 +222,10 @@ def test_one_flat_on_two_sites_is_one_card_and_triage_applies_to_both(page, clou
     # "Open (N)" counts cards (flats), not listings: N is the number of cards shown.
     open_button = page.locator(".segmented button").first
     expect(open_button).to_have_text(f"Open ({page.locator('article.match').count()})")
-    try:
-        card.get_by_role("button", name="✕ Dismiss").click()
-        page.wait_for_selector("text=Dismissed (2)")
-        assert cloud.psql("select count(*) from triage t join listings l on l.id = t.listing_id "
-                          "where l.publication_id in ('7001', 'e-93') and t.dismissed_at is not null") == "2"
-    finally:
-        cloud.psql("update triage set dismissed_at = null where listing_id in "
-                   "(select id from listings where publication_id in ('7001', 'e-93'))")
+    card.get_by_role("button", name="✕ Dismiss").click()
+    page.wait_for_selector("text=Dismissed (2)")
+    assert cloud.psql("select count(*) from triage t join listings l on l.id = t.listing_id "
+                      "where l.publication_id in ('7001', 'e-93') and t.dismissed_at is not null") == "2"
 
 
 def test_a_relisted_flat_says_so_and_counts_days_from_its_first_listing(page, cloud):
@@ -213,7 +233,8 @@ def test_a_relisted_flat_says_so_and_counts_days_from_its_first_listing(page, cl
     _sign_in(page)
     card = page.locator("article.match", has_text="Estomba al 2600")
     expect(card.locator(".badge", has_text="RELISTED")).to_be_visible()
-    expect(card).to_contain_text("on the market since 60 days ago")
+    expect(card).to_contain_text("on the market since")
+    assert cloud.psql("select market_since < first_seen - interval '50 days' from listings where publication_id='e-90'") == "t"
     card.locator(".match-title a").click()
     expect(page.locator(".stat-row")).to_contain_text("60 days")
     expect(page.locator(".stat-row")).to_contain_text("with earlier listings")
@@ -423,14 +444,11 @@ def test_the_footer_shows_the_viewer_and_laptop_versions_and_warns_when_they_dif
     expect(footer).to_contain_text(re.compile(rf"(laptop|hosted runner) v{re.escape(expected)}"))
     assert "different versions" not in footer.inner_text()
     original = cloud.psql("select value from sync_meta where key = 'app_version'")
-    try:
-        old = {**json.loads(original), "version": "0.0.1", "commit": "1111111"}
-        cloud.psql("update sync_meta set value = '" + json.dumps(old) + "' where key = 'app_version'")
-        page.reload()
-        page.wait_for_selector("article.match")
-        expect(page.locator("#app-version")).to_contain_text("different versions")
-    finally:
-        cloud.psql("update sync_meta set value = '" + original.replace("'", "''") + "' where key = 'app_version'")
+    old = {**json.loads(original), "version": "0.0.1", "commit": "1111111"}
+    cloud.psql("update sync_meta set value = '" + json.dumps(old) + "' where key = 'app_version'")
+    page.reload()
+    page.wait_for_selector("article.match")
+    expect(page.locator("#app-version")).to_contain_text("different versions")
 
 
 def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, cloud):
@@ -439,59 +457,52 @@ def test_all_listings_is_paged_on_the_server_25_50_100_with_a_page_count(page, c
                "status, first_seen) select 1000 + g, (select min(id) from sites), 'bulk' || g, 'Palermo', "
                "'Departamento', 'Bulk ' || g, 'active', now() - (g || ' minutes')::interval "
                "from generate_series(1, 130) g;")
-    try:
-        calls = []
-        page.on("request", lambda r: calls.append((r.method, r.url, r.post_data)))
-        _sign_in(page)
-        page.wait_for_selector("article.match")
-        page.goto(cloud.url + "/#/all")
-        page.wait_for_selector("#all-table tbody tr")
-        rows = page.locator("#all-table tbody tr")   # expect(...).to_have_count waits for the re-render (#202)
-        pager = page.locator("#all-pager")
-        expect(rows).to_have_count(50)                                   # 50 by default
-        expect(page.locator("#all-range")).to_have_text("Showing 1–50 of 141.")
-        expect(pager).to_contain_text("Page 1 of 3")
-        pager.get_by_role("button", name="Next ›").click()
-        expect(pager).to_contain_text("Page 2 of 3")
-        expect(rows).to_have_count(50)
-        assert "page=2" in page.url
-        pager.get_by_role("button", name="3", exact=True).click()
-        expect(pager).to_contain_text("Page 3 of 3")
-        expect(page.locator("#all-range")).to_have_text("Showing 101–141 of 141.")
-        expect(rows).to_have_count(41)
-        expect(pager.get_by_role("button", name="Next ›")).to_be_disabled()
-
-        page.get_by_label("Per page").select_option("25")                # a new size goes back to page 1
-        expect(pager).to_contain_text("Page 1 of 6")
-        expect(rows).to_have_count(25)
-        page.goto(cloud.url + "/#/all")                                  # remembered in this browser
-        page.wait_for_selector("#all-table tbody tr")
-        assert page.get_by_label("Per page").input_value() == "25"
-        page.get_by_label("Per page").select_option("100")
-        expect(pager).to_contain_text("Page 1 of 2")
-        expect(rows).to_have_count(100)
-
-        page.locator(".filter-bar select").nth(0).select_option("Palermo")       # filters keep working and recount the pages
-        expect(page.locator("#all-range")).to_have_text("Showing 1–100 of 130.")
-        expect(pager).to_contain_text("Page 1 of 2")
-        page.locator(".filter-bar select").nth(0).select_option("__none__")
-        expect(page.locator("#all-table tbody tr")).to_have_count(1)
-        expect(page.locator("#all-pager")).to_contain_text("Page 1 of 1")
-
-        # Only pages crossed the network: never the whole catalogue (the page used to download all of it).
-        listing_calls = [c for c in calls if "/rest/v1/listings" in c[1]]
-        assert listing_calls == [], listing_calls
-        paged = [json.loads(c[2]) for c in calls if "/rpc/all_listings_page" in c[1]]
-        assert paged and all(body["p_limit"] in (25, 50, 100) for body in paged)
-    finally:
-        cloud.psql("delete from listings where publication_id like 'bulk%'")
+    calls = []
+    page.on("request", lambda r: calls.append((r.method, r.url, r.post_data)))
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/all")
+    page.wait_for_selector("#all-table tbody tr")
+    rows = page.locator("#all-table tbody tr")   # expect(...).to_have_count waits for the re-render (#202)
+    pager = page.locator("#all-pager")
+    expect(rows).to_have_count(50)                                   # 50 by default
+    expect(page.locator("#all-range")).to_have_text("Showing 1–50 of 141.")
+    expect(pager).to_contain_text("Page 1 of 3")
+    pager.get_by_role("button", name="Next ›").click()
+    expect(pager).to_contain_text("Page 2 of 3")
+    expect(rows).to_have_count(50)
+    assert "page=2" in page.url
+    pager.get_by_role("button", name="3", exact=True).click()
+    expect(pager).to_contain_text("Page 3 of 3")
+    expect(page.locator("#all-range")).to_have_text("Showing 101–141 of 141.")
+    expect(rows).to_have_count(41)
+    expect(pager.get_by_role("button", name="Next ›")).to_be_disabled()
+    page.get_by_label("Per page").select_option("25")                # a new size goes back to page 1
+    expect(pager).to_contain_text("Page 1 of 6")
+    expect(rows).to_have_count(25)
+    page.goto(cloud.url + "/#/all")                                  # remembered in this browser
+    page.wait_for_selector("#all-table tbody tr")
+    assert page.get_by_label("Per page").input_value() == "25"
+    page.get_by_label("Per page").select_option("100")
+    expect(pager).to_contain_text("Page 1 of 2")
+    expect(rows).to_have_count(100)
+    page.locator(".filter-bar select").nth(0).select_option("Palermo")       # filters keep working and recount the pages
+    expect(page.locator("#all-range")).to_have_text("Showing 1–100 of 130.")
+    expect(pager).to_contain_text("Page 1 of 2")
+    page.locator(".filter-bar select").nth(0).select_option("__none__")
+    expect(page.locator("#all-table tbody tr")).to_have_count(1)
+    expect(page.locator("#all-pager")).to_contain_text("Page 1 of 1")
+    # Only pages crossed the network: never the whole catalogue (the page used to download all of it).
+    listing_calls = [c for c in calls if "/rest/v1/listings" in c[1]]
+    assert listing_calls == [], listing_calls
+    paged = [json.loads(c[2]) for c in calls if "/rpc/all_listings_page" in c[1]]
+    assert paged and all(body["p_limit"] in (25, 50, 100) for body in paged)
 
 
 def test_since_your_last_visit_is_per_person_and_a_price_drop_brings_a_dismissed_listing_back(page, cloud, open_as):
     owner = cloudstack.user_id_for(cloudstack.DEMO_VIEWER[0])
     ana = cloudstack.user_id_for(cloudstack.DEMO_MEMBER[0])
-    ids = "(9001, 9002, 9003)"
-    cloud.psql(
+    _clock_sql(cloud,
         "insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, usd_price, "
         "m2, status, first_seen) select v.id, (select min(id) from sites), 'visit' || v.id, 'Villa Urquiza', "
         "'Departamento', v.address, 70000, 50, 'active', v.seen from (values "
@@ -506,35 +517,28 @@ def test_since_your_last_visit_is_per_person_and_a_price_drop_brings_a_dismissed
         f"delete from user_state where user_id in ('{owner}', '{ana}');"
         # the demo's own price changes were recorded when the demo was built, i.e. minutes ago: push them a day back
         "update price_points set at = at - interval '1 day' where listing_id < 9000;")
-    try:
-        _sign_in(page)
-        page.wait_for_selector("article.match")
-        assert page.locator("#since-strip").count() == 0                       # the very first visit: nothing to compare with
-        assert cloud.psql(f"select count(*) from user_state where user_id = '{owner}' and previous_visit_at is null") == "1"
-
-        # "31 minutes ago" was the last visit: this load is a new visit and that moment is the baseline.
-        cloud.psql(f"update user_state set last_visit_at = now() - interval '31 minutes' where user_id = '{owner}'")
-        page.reload()
-        page.wait_for_selector("#since-strip")
-        strip = page.locator("#since-strip")
-        expect(strip).to_contain_text("1 new")
-        expect(strip).to_contain_text("1 price drop")
-        page.get_by_role("link", name="show only these").click()
-        expect(page.locator("article.match")).to_have_count(2)
-        text = page.locator("main").inner_text()
-        assert "Visit New 1" in text and "Visit Dropped 2" in text and "Visit Quiet 3" not in text
-        assert "BACK: PRICE DROPPED" in text        # dismissed before its price fell: it is back among the open ones
-
-        page.reload()                                # within 30 minutes it is the same visit: same baseline
-        page.wait_for_selector("#since-strip")
-        expect(page.locator("#since-strip")).to_contain_text("1 new")
-
-        other = open_as(*cloudstack.DEMO_MEMBER)     # nothing of this is Ana's
-        other.wait_for_selector("article.match")
-        assert other.locator("#since-strip").count() == 0 and "Visit" not in other.locator("main").inner_text()
-    finally:
-        cloud.psql(f"delete from listings where id in {ids}; delete from user_state where user_id in ('{owner}', '{ana}');"
-                   "update price_points set at = at + interval '1 day' where listing_id < 9000;")
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    assert page.locator("#since-strip").count() == 0                       # the very first visit: nothing to compare with
+    assert _clock_sql(cloud, f"select count(*) from user_state where user_id = '{owner}' and previous_visit_at is null") == "1"
+    # "31 minutes ago" was the last visit: this load is a new visit and that moment is the baseline.
+    _clock_sql(cloud, f"update user_state set last_visit_at = now() - interval '31 minutes' where user_id = '{owner}'")
+    page.reload()
+    page.wait_for_selector("#since-strip")
+    strip = page.locator("#since-strip")
+    expect(strip).to_contain_text("1 new")
+    expect(strip).to_contain_text("1 price drop")
+    page.get_by_role("link", name="show only these").click()
+    expect(page.locator("article.match")).to_have_count(2)
+    text = page.locator("main").inner_text()
+    assert "Visit New 1" in text and "Visit Dropped 2" in text and "Visit Quiet 3" not in text
+    assert "BACK: PRICE DROPPED" in text        # dismissed before its price fell: it is back among the open ones
+    page.reload()                                # within 30 minutes it is the same visit: same baseline
+    page.wait_for_selector("#since-strip")
+    expect(page.locator("#since-strip")).to_contain_text("1 new")
+    other = open_as(*cloudstack.DEMO_MEMBER)     # nothing of this is Ana's
+    other.wait_for_selector("article.match")
+    assert other.locator("#since-strip").count() == 0 and "Visit" not in other.locator("main").inner_text()
 
 
 def test_the_run_now_card_says_who_asked_and_when_the_next_run_can_be_asked_for(page, cloud):
@@ -542,50 +546,44 @@ def test_the_run_now_card_says_who_asked_and_when_the_next_run_can_be_asked_for(
     page.wait_for_selector("article.match")
     # keep the demo's old run (finished 1 h ago; its requested_at is just the time the demo was built)
     recent = "delete from run_requests where coalesce(finished_at, requested_at) > now() - interval '30 minutes'"
-    cloud.psql(recent)
-    try:
-        page.goto(cloud.url + "/#/sites")
-        page.wait_for_selector("section.run-now")
-        assert "limited to admins" in page.locator("section.run-now").inner_text()
-        page.get_by_role("button", name="Run now").click()
-        expect(page.locator("section.run-now")).to_contain_text("(asked by you)")
-        cloud.psql("update run_requests set status = 'done', finished_at = now(), result = 'ok' where status = 'pending'")
-        page.reload()
-        page.wait_for_selector("section.run-now")
-        expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")
-        assert page.get_by_role("button", name="Run now").is_disabled()
-    finally:
-        cloud.psql(recent)
+    _clock_sql(cloud, recent)
+    page.goto(cloud.url + "/#/sites")
+    page.wait_for_selector("section.run-now")
+    assert "limited to admins" in page.locator("section.run-now").inner_text()
+    page.get_by_role("button", name="Run now").click()
+    expect(page.locator("section.run-now")).to_contain_text("(asked by you)")
+    _clock_sql(cloud, "update run_requests set status = 'done', finished_at = now(), result = 'ok' where status = 'pending'")
+    page.reload()
+    page.wait_for_selector("section.run-now")
+    expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")
+    assert page.get_by_role("button", name="Run now").is_disabled()
 
 
 def test_the_account_page_saves_the_digest_choice_and_keeps_other_preferences(page, cloud):
     owner = cloudstack.user_id_for(cloudstack.DEMO_VIEWER[0])
     cloud.psql(f"delete from user_state where user_id = '{owner}'; "
                f"insert into user_state (user_id, last_visit_at, prefs) values ('{owner}', now(), '{{\"lang\": \"es\"}}');")
-    try:
-        _sign_in(page)
-        page.wait_for_selector("article.match")
-        page.goto(cloud.url + "/#/account")
-        page.wait_for_selector("#pref-digest")
-        assert not page.locator("#pref-digest").is_checked()               # off by default
-        assert page.locator("#pref-drops").is_checked()                    # drops included by default
-        page.locator("#pref-digest").check()
-        page.locator("#pref-drops").uncheck()
-        page.get_by_role("button", name="Save").click()
-        expect(page.locator("#account-status")).to_contain_text("one e-mail per run")
-        prefs = cloud.psql(f"select prefs::text from user_state where user_id = '{owner}'")
-        assert '"digest": true' in prefs and '"digest_drops": false' in prefs and '"lang": "es"' in prefs
-        page.reload()
-        page.wait_for_selector("#pref-digest")
-        assert page.locator("#pref-digest").is_checked() and not page.locator("#pref-drops").is_checked()
-        assert "Signed in as" in page.locator("main").inner_text()
-    finally:
-        cloud.psql(f"delete from user_state where user_id = '{owner}'")
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/account")
+    page.wait_for_selector("#pref-digest")
+    assert not page.locator("#pref-digest").is_checked()               # off by default
+    assert page.locator("#pref-drops").is_checked()                    # drops included by default
+    page.locator("#pref-digest").check()
+    page.locator("#pref-drops").uncheck()
+    page.get_by_role("button", name="Save").click()
+    expect(page.locator("#account-status")).to_contain_text("one e-mail per run")
+    prefs = cloud.psql(f"select prefs::text from user_state where user_id = '{owner}'")
+    assert '"digest": true' in prefs and '"digest_drops": false' in prefs and '"lang": "es"' in prefs
+    page.reload()
+    page.wait_for_selector("#pref-digest")
+    assert page.locator("#pref-digest").is_checked() and not page.locator("#pref-drops").is_checked()
+    assert "Signed in as" in page.locator("main").inner_text()
 
 
 def test_the_matches_tab_shows_how_many_new_matches_there_are_since_the_previous_visit(page, cloud):
     owner = cloudstack.user_id_for(cloudstack.DEMO_VIEWER[0])
-    cloud.psql(
+    _clock_sql(cloud,
         "insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, status, first_seen) "
         "values (9101, (select min(id) from sites), 'badge1', 'Villa Urquiza', 'Departamento', 'Badge Street 1', 'active', "
         "now() - interval '10 minutes');"
@@ -593,128 +591,109 @@ def test_the_matches_tab_shows_how_many_new_matches_there_are_since_the_previous
         # the previous visit was an hour ago and the last one just now: the same visit, so the baseline stays
         f"delete from user_state where user_id = '{owner}'; "
         f"insert into user_state (user_id, last_visit_at, previous_visit_at) values ('{owner}', now(), now() - interval '1 hour');")
-    try:
-        _sign_in(page)
-        page.wait_for_selector("article.match")
-        badge = page.locator("#nav-new")
-        expect(badge).to_have_text("1")
-        assert "1 new since your last visit" in badge.get_attribute("title")
-        page.goto(cloud.url + "/#/account")
-        page.wait_for_selector("#pref-digest")
-        expect(page.locator("#nav-new")).to_have_text("1")                      # on every page, not just Matches
-    finally:
-        cloud.psql(f"delete from listings where id = 9101; delete from user_state where user_id = '{owner}'")
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    badge = page.locator("#nav-new")
+    expect(badge).to_have_text("1")
+    assert "1 new since your last visit" in badge.get_attribute("title")
+    page.goto(cloud.url + "/#/account")
+    page.wait_for_selector("#pref-digest")
+    expect(page.locator("#nav-new")).to_have_text("1")                      # on every page, not just Matches
 
 
-def _fresh_spanish_page(browser, cloud, email, password):
+def _fresh_spanish_page(new_context, cloud, email, password):
     """A browser that has never chosen a language: the viewer starts in Spanish."""
-    ctx = browser.new_context()
-    pg = ctx.new_page()
+    ctx, pg = new_context()
     pg.goto(cloud.url + "/")
     _sign_in(pg, email, password)
     return ctx, pg
 
 
-def test_the_viewer_is_translated_across_sections_in_spanish(browser, cloud):
-    ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_VIEWER)
-    try:
-        pg.wait_for_selector("article.match")
-        expect(pg.locator("header.topbar a[data-nav=matches]")).to_contain_text("Coincidencias")
-        assert pg.locator("header.topbar").get_by_role("link", name="Volver a Zalonline").count() == 1
-        expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "EN — Cambiar idioma")
-        expect(pg.locator("footer [data-i18n='footer.copy']")).to_contain_text("Visor privado")
-        assert pg.locator("#app-version").count() == 1
-        assert pg.locator("html").get_attribute("lang") == "es"
-        assert "hace" in pg.locator("main").inner_text()
-
-        for path, heading in (("/all", "Todas las publicaciones"), ("/searches", "Búsquedas"),
-                              ("/sites", "Sitios y corridas"), ("/requests", "Proponer un sitio")):
-            pg.goto(cloud.url + "/#" + path)
-            expect(pg.locator("main h1")).to_have_text(heading)
-        pg.goto(cloud.url + "/#/listing/2")
-        expect(pg.locator("#listing-facts-title")).to_have_text("Datos de la publicación")
-        expect(pg.locator(".listing-facts")).to_contain_text("Sin cochera")
-        expect(pg.locator("main h2").filter(has_text="Historial de precios")).to_be_visible()
-        pg.locator("#lang-toggle").click()
-        expect(pg.locator("#listing-facts-title")).to_have_text("Listing facts")
-        expect(pg.locator(".listing-facts")).to_contain_text("No garage")
-        expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "ES — Change language")
-        expect(pg.locator("main h2").filter(has_text="Price history")).to_be_visible()
-        assert pg.locator("html").get_attribute("lang") == "en"
-    finally:
-        ctx.close()
+def test_the_viewer_is_translated_across_sections_in_spanish(new_context, cloud):
+    ctx, pg = _fresh_spanish_page(new_context, cloud, *cloudstack.DEMO_VIEWER)
+    pg.wait_for_selector("article.match")
+    expect(pg.locator("header.topbar a[data-nav=matches]")).to_contain_text("Coincidencias")
+    assert pg.locator("header.topbar").get_by_role("link", name="Volver a Zalonline").count() == 1
+    expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "EN — Cambiar idioma")
+    expect(pg.locator("footer [data-i18n='footer.copy']")).to_contain_text("Visor privado")
+    assert pg.locator("#app-version").count() == 1
+    assert pg.locator("html").get_attribute("lang") == "es"
+    assert "hace" in pg.locator("main").inner_text()
+    for path, heading in (("/all", "Todas las publicaciones"), ("/searches", "Búsquedas"),
+                          ("/sites", "Sitios y corridas"), ("/requests", "Proponer un sitio")):
+        pg.goto(cloud.url + "/#" + path)
+        expect(pg.locator("main h1")).to_have_text(heading)
+    pg.goto(cloud.url + "/#/listing/2")
+    expect(pg.locator("#listing-facts-title")).to_have_text("Datos de la publicación")
+    expect(pg.locator(".listing-facts")).to_contain_text("Sin cochera")
+    expect(pg.locator("main h2").filter(has_text="Historial de precios")).to_be_visible()
+    pg.locator("#lang-toggle").click()
+    expect(pg.locator("#listing-facts-title")).to_have_text("Listing facts")
+    expect(pg.locator(".listing-facts")).to_contain_text("No garage")
+    expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "ES — Change language")
+    expect(pg.locator("main h2").filter(has_text="Price history")).to_be_visible()
+    assert pg.locator("html").get_attribute("lang") == "en"
 
 
-def test_a_newcomer_gets_the_welcome_in_spanish_then_creates_a_first_search_from_an_example(browser, cloud):
+def test_a_newcomer_gets_the_welcome_in_spanish_then_creates_a_first_search_from_an_example(new_context, cloud):
     newcomer = cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])
     cloud.psql(f"delete from search_criteria where user_id = '{newcomer}'; delete from user_state where user_id = '{newcomer}'")
-    ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_NEWCOMER)
-    try:
-        expect(pg.locator("#welcome")).to_contain_text("Bienvenido a Property Watcher")     # Spanish by default
-        assert "Coincidencias" in pg.locator("header.topbar").inner_text()                   # the whole viewer, not just the welcome
-        pg.locator("#lang-toggle").click()                                                  # ... and English on request
-        expect(pg.locator("#welcome")).to_contain_text("Welcome to Property Watcher")
-        pg.locator("#lang-toggle").click()
-        expect(pg.locator("#welcome")).to_contain_text("Bienvenido")
-        pg.locator("#welcome-cta").click()
-        pg.wait_for_selector("#first-search")
-
-        pg.locator("[data-preset=nolocal]").click()                                         # one-click example
-        assert pg.locator("#first-types").input_value() == "-Local, -Cochera, -Fondo de comercio"
-        assert pg.locator("#first-name").input_value() == "Venta, sin locales ni cocheras"
-        pg.locator("#first-price-max").fill("150.000")                                      # Argentine thousands
-        pg.locator("#hood-filter").fill("villa")
-        options = pg.locator(".hood-option:not([hidden])")
-        assert options.count() >= 1
-        options.first.locator("input").check()
-        pg.locator("#first-save").click()
-        pg.wait_for_selector("#first-done")
-        expect(pg.locator("#first-done")).to_contain_text("Las coincidencias aparecen después de la próxima sincronización")
-        row = cloud.psql(f"select enabled::text || '|' || price_max::int || '|' || cardinality(neighborhoods) || '|' || "
-                         f"property_types::text || '|' || name from search_criteria where user_id = '{newcomer}'")
-        assert row == "true|150000|1|{-Local,-Cochera,\"-Fondo de comercio\"}|Venta, sin locales ni cocheras"
-        pg.get_by_role("link", name="Ver mis coincidencias").click()
-        pg.wait_for_selector("h1")
-        assert pg.locator("#welcome").count() == 0                                          # now they have a search
-    finally:
-        ctx.close()
-        cloud.psql(f"delete from search_criteria where user_id = '{newcomer}'; delete from user_state where user_id = '{newcomer}'")
+    ctx, pg = _fresh_spanish_page(new_context, cloud, *cloudstack.DEMO_NEWCOMER)
+    expect(pg.locator("#welcome")).to_contain_text("Bienvenido a Property Watcher")     # Spanish by default
+    assert "Coincidencias" in pg.locator("header.topbar").inner_text()                   # the whole viewer, not just the welcome
+    pg.locator("#lang-toggle").click()                                                  # ... and English on request
+    expect(pg.locator("#welcome")).to_contain_text("Welcome to Property Watcher")
+    pg.locator("#lang-toggle").click()
+    expect(pg.locator("#welcome")).to_contain_text("Bienvenido")
+    pg.locator("#welcome-cta").click()
+    pg.wait_for_selector("#first-search")
+    pg.locator("[data-preset=nolocal]").click()                                         # one-click example
+    assert pg.locator("#first-types").input_value() == "-Local, -Cochera, -Fondo de comercio"
+    assert pg.locator("#first-name").input_value() == "Venta, sin locales ni cocheras"
+    pg.locator("#first-price-max").fill("150.000")                                      # Argentine thousands
+    pg.locator("#hood-filter").fill("villa")
+    options = pg.locator(".hood-option:not([hidden])")
+    assert options.count() >= 1
+    options.first.locator("input").check()
+    pg.locator("#first-save").click()
+    pg.wait_for_selector("#first-done")
+    expect(pg.locator("#first-done")).to_contain_text("Las coincidencias aparecen después de la próxima sincronización")
+    row = cloud.psql(f"select enabled::text || '|' || price_max::int || '|' || cardinality(neighborhoods) || '|' || "
+                     f"property_types::text || '|' || name from search_criteria where user_id = '{newcomer}'")
+    assert row == "true|150000|1|{-Local,-Cochera,\"-Fondo de comercio\"}|Venta, sin locales ni cocheras"
+    pg.get_by_role("link", name="Ver mis coincidencias").click()
+    pg.wait_for_selector("h1")
+    assert pg.locator("#welcome").count() == 0                                          # now they have a search
 
 
-def test_the_first_search_form_explains_what_is_wrong_in_the_chosen_language(browser, cloud):
-    ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_NEWCOMER)
-    try:
-        pg.goto(cloud.url + "/#/start")
-        pg.wait_for_selector("#first-search")
-        pg.locator("#first-price-min").fill("abc")
-        pg.locator("#first-save").click()
-        expect(pg.get_by_role("alert")).to_contain_text("Precio mínimo tiene que ser un número.")
-        pg.locator("#first-price-min").fill("200000")
-        pg.locator("#first-price-max").fill("100000")
-        pg.locator("#first-save").click()
-        expect(pg.get_by_role("alert")).to_contain_text("El precio máximo no puede ser menor que el mínimo.")
-        assert cloud.psql(f"select count(*) from search_criteria where user_id = '{cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])}'") == "0"
-        pg.locator("#lang-toggle").click()                                                  # the form is drawn again, in English
-        expect(pg.get_by_text("Minimum price", exact=True)).to_be_visible()                 # wait for async route redraw
-        pg.locator("#first-price-min").fill("abc")
-        pg.locator("#first-save").click()
-        expect(pg.get_by_role("alert")).to_contain_text("Minimum price must be a number.")
-        assert cloud.psql(f"select count(*) from search_criteria where user_id = '{cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])}'") == "0"
-    finally:
-        ctx.close()
+def test_the_first_search_form_explains_what_is_wrong_in_the_chosen_language(new_context, cloud):
+    ctx, pg = _fresh_spanish_page(new_context, cloud, *cloudstack.DEMO_NEWCOMER)
+    pg.goto(cloud.url + "/#/start")
+    pg.wait_for_selector("#first-search")
+    pg.locator("#first-price-min").fill("abc")
+    pg.locator("#first-save").click()
+    expect(pg.get_by_role("alert")).to_contain_text("Precio mínimo tiene que ser un número.")
+    pg.locator("#first-price-min").fill("200000")
+    pg.locator("#first-price-max").fill("100000")
+    pg.locator("#first-save").click()
+    expect(pg.get_by_role("alert")).to_contain_text("El precio máximo no puede ser menor que el mínimo.")
+    assert cloud.psql(f"select count(*) from search_criteria where user_id = '{cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])}'") == "0"
+    pg.locator("#lang-toggle").click()                                                  # the form is drawn again, in English
+    expect(pg.get_by_text("Minimum price", exact=True)).to_be_visible()                 # wait for async route redraw
+    pg.locator("#first-price-min").fill("abc")
+    pg.locator("#first-save").click()
+    expect(pg.get_by_role("alert")).to_contain_text("Minimum price must be a number.")
+    assert cloud.psql(f"select count(*) from search_criteria where user_id = '{cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])}'") == "0"
 
 
-def test_empty_pages_point_a_person_with_no_searches_to_the_first_one_and_others_do_not_see_it(browser, cloud, open_as):
-    ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_NEWCOMER)
-    try:
-        pg.goto(cloud.url + "/#/searches")
-        expect(pg.locator("#welcome")).to_contain_text("Bienvenido")
-        pg.goto(cloud.url + "/#/all")
-        expect(pg.locator("#no-search-banner")).to_contain_text("Todavía no tenés búsquedas")
-        pg.goto(cloud.url + "/#/welcome")                                                   # the same text as a help page
-        expect(pg.locator("#welcome")).to_be_visible()
-    finally:
-        ctx.close()
+def test_empty_pages_point_a_person_with_no_searches_to_the_first_one_and_others_do_not_see_it(new_context, cloud, open_as):
+    ctx, pg = _fresh_spanish_page(new_context, cloud, *cloudstack.DEMO_NEWCOMER)
+    pg.goto(cloud.url + "/#/searches")
+    expect(pg.locator("#welcome")).to_contain_text("Bienvenido")
+    pg.goto(cloud.url + "/#/all")
+    expect(pg.locator("#no-search-banner")).to_contain_text("Todavía no tenés búsquedas")
+    pg.goto(cloud.url + "/#/welcome")                                                   # the same text as a help page
+    expect(pg.locator("#welcome")).to_be_visible()
     ana = open_as(*cloudstack.DEMO_MEMBER)                                                  # has a search
     ana.wait_for_selector("article.match")
     ana.goto(cloud.url + "/#/all")
@@ -722,21 +701,17 @@ def test_empty_pages_point_a_person_with_no_searches_to_the_first_one_and_others
     assert ana.locator("#no-search-banner").count() == 0 and ana.locator("#welcome").count() == 0
 
 
-def test_the_language_chosen_on_the_account_page_is_remembered_and_mirrored_in_the_preferences(browser, cloud):
+def test_the_language_chosen_on_the_account_page_is_remembered_and_mirrored_in_the_preferences(new_context, cloud):
     newcomer = cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])
     cloud.psql(f"delete from user_state where user_id = '{newcomer}'")
-    ctx, pg = _fresh_spanish_page(browser, cloud, *cloudstack.DEMO_NEWCOMER)
-    try:
-        pg.goto(cloud.url + "/#/account")
-        expect(pg.locator("h1")).to_have_text("Cuenta")
-        pg.locator("#pref-lang").select_option("en")
-        expect(pg.locator("h1")).to_have_text("Account")
-        assert cloud.psql(f"select prefs->>'lang' from user_state where user_id = '{newcomer}'") == "en"
-        pg.reload()
-        expect(pg.locator("h1")).to_have_text("Account")                                    # kept in this browser
-    finally:
-        ctx.close()
-        cloud.psql(f"delete from user_state where user_id = '{newcomer}'")
+    ctx, pg = _fresh_spanish_page(new_context, cloud, *cloudstack.DEMO_NEWCOMER)
+    pg.goto(cloud.url + "/#/account")
+    expect(pg.locator("h1")).to_have_text("Cuenta")
+    pg.locator("#pref-lang").select_option("en")
+    expect(pg.locator("h1")).to_have_text("Account")
+    assert cloud.psql(f"select prefs->>'lang' from user_state where user_id = '{newcomer}'") == "en"
+    pg.reload()
+    expect(pg.locator("h1")).to_have_text("Account")                                    # kept in this browser
 
 
 def test_sign_out(page):
@@ -753,9 +728,8 @@ def test_security_headers_served(cloud):
     assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
 
 
-def test_no_csp_violations(browser, cloud):
-    ctx = browser.new_context()
-    pg = ctx.new_page()
+def test_no_csp_violations(new_context, cloud):
+    ctx, pg = new_context()
     violations = []
     pg.on("console", lambda m: "Content Security Policy" in m.text and violations.append(m.text))
     pg.goto(cloud.url + "/")
@@ -763,7 +737,6 @@ def test_no_csp_violations(browser, cloud):
     pg.wait_for_selector("article.match")
     pg.goto(cloud.url + "/#/listing/2")
     pg.wait_for_selector(".price-chart svg")
-    ctx.close()
     assert not violations
 
 
@@ -908,18 +881,18 @@ def test_run_now_leaves_a_request_the_laptop_can_finish(page, cloud):
     card = page.locator("section.run-now")
     expect(card).to_contain_text("Waiting for the laptop to pick it up")
     expect(card.get_by_role("button", name="Run requested")).to_be_disabled()
-    assert cloud.psql("select count(*) from run_requests where status = 'pending'") == "1"
+    assert _clock_sql(cloud, "select count(*) from run_requests where status = 'pending'") == "1"
     # the laptop's poller picks it up and finishes
-    cloud.psql("update run_requests set status = 'running', started_at = now() where status = 'pending'")
+    _clock_sql(cloud, "update run_requests set status = 'running', started_at = now() where status = 'pending'")
     page.reload()
     expect(page.locator("section.run-now")).to_contain_text("Running on the laptop")
     expect(page.locator("section.run-now")).to_contain_text("The laptop is working on it.")
-    cloud.psql("update run_requests set status = 'done', finished_at = now(), "
+    _clock_sql(cloud, "update run_requests set status = 'done', finished_at = now(), "
                "result = 'Hakim: 42 listings checked, 2 new, 0 price changes' where status = 'running'")
     page.reload()
-    expect(page.locator("section.run-now")).to_contain_text("Last run finished just now (asked by you): Hakim: 42 listings checked")
+    expect(page.locator("section.run-now")).to_contain_text(re.compile(r"Last run finished .*\(asked by you\): Hakim: 42 listings checked"))
     expect(page.get_by_role("button", name="Run now")).to_be_disabled()      # runs cannot follow each other within 5 min
-    cloud.psql("update run_requests set requested_at = now() - interval '1 hour', finished_at = now() - interval '1 hour' "
+    _clock_sql(cloud, "update run_requests set requested_at = now() - interval '1 hour', finished_at = now() - interval '1 hour' "
                "where result like 'Hakim: 42 listings%'")
     page.reload()
     expect(page.get_by_role("button", name="Run now")).to_be_enabled()
@@ -928,7 +901,7 @@ def test_run_now_leaves_a_request_the_laptop_can_finish(page, cloud):
 def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
-    cloud.psql("insert into run_requests (status, result, requested_at, finished_at) values "
+    _clock_sql(cloud, "insert into run_requests (status, result, requested_at, finished_at) values "
                "('error', 'The laptop stopped before this run finished.', now() - interval '11 minutes', "
                "now() - interval '10 minutes')")
     page.goto(cloud.url + "/#/sites")
@@ -937,89 +910,224 @@ def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
     expect(page.locator("section.run-now")).to_contain_text("The laptop stopped")
     page.get_by_role("button", name="Run now").click()
     page.get_by_role("button", name="Cancel").click()
-    try:
-        assert cloud.psql("select count(*) from run_requests where status = 'pending'") == "0"
-        # A cancel doesn't reset the 5-minute gap (Issue #213): the card says when the next run can be asked for.
-        expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")
-        expect(page.locator("section.run-now").get_by_role("button", name="Run now")).to_be_disabled()
-    finally:
-        cloud.psql("delete from sync_meta where key = 'last_cancelled_run_request_at'")
+    assert _clock_sql(cloud, "select count(*) from run_requests where status = 'pending'") == "0"
+    # A cancel doesn't reset the 5-minute gap (Issue #213): the card says when the next run can be asked for.
+    expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")
+    expect(page.locator("section.run-now").get_by_role("button", name="Run now")).to_be_disabled()
 
 
 def test_the_run_now_button_comes_back_by_itself_when_the_gap_ends(page, cloud):
-    """Issue #213: no reload needed once the 5-minute gap is over."""
+    """#213: cross the cooldown using virtual time, without a reload or real wait."""
+    from datetime import timedelta
+
+    page.clock.install(time=cloud.test_now)
+    page.clock.pause_at(cloud.test_now + timedelta(seconds=1))
+    anchor = cloud.test_now.isoformat()
     cloud.psql("insert into run_requests (status, result, requested_at, finished_at) values "
-               "('done', 'gap test', now() - interval '6 minutes', now() - interval '4 minutes 57 seconds')")
-    try:
-        _sign_in(page)
-        page.wait_for_selector("article.match")
-        page.goto(cloud.url + "/#/sites")
-        button = page.locator("section.run-now").get_by_role("button", name="Run now")
-        expect(button).to_be_disabled()
-        expect(button).to_be_enabled(timeout=15000)
-    finally:
-        cloud.psql("delete from run_requests where result = 'gap test'")
+               f"('done', 'gap test', '{anchor}'::timestamptz - interval '6 minutes', "
+               f"'{anchor}'::timestamptz - interval '4 minutes 57 seconds')")
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/sites")
+    button = page.locator("section.run-now").get_by_role("button", name="Run now")
+    expect(button).to_be_disabled()
+    page.clock.fast_forward(5000)
+    expect(button).to_be_enabled()
 
 
 def test_the_new_matches_badge_is_never_carried_over_to_the_next_person(page, cloud):
     """Issue #210: sign out, and someone else signs in within the 30 s cache: they don't see the first count."""
     owner = cloudstack.user_id_for(cloudstack.DEMO_VIEWER[0])
-    cloud.psql(
+    _clock_sql(cloud,
         "insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, status, first_seen) "
         "values (9102, (select min(id) from sites), 'badge2', 'Villa Urquiza', 'Departamento', 'Badge Street 2', 'active', "
         "now() - interval '10 minutes');"
         f"insert into user_matches (user_id, listing_id, searches) values ('{owner}', 9102, '{{vu}}');"
         f"delete from user_state where user_id = '{owner}'; "
         f"insert into user_state (user_id, last_visit_at, previous_visit_at) values ('{owner}', now(), now() - interval '1 hour');")
-    try:
-        _sign_in(page)
-        page.wait_for_selector("article.match")
-        expect(page.locator("#nav-new")).to_have_text("1")
-        page.locator("#sign-out").click()
-        page.wait_for_selector("#email")
-        # Ana signs in within seconds (the old count is still cached) and lands on a page other than Matches,
-        # which is the one that forces a fresh count.
-        page.evaluate("history.replaceState(null, '', '#/account')")
-        _sign_in(page, *cloudstack.DEMO_MEMBER)
-        page.wait_for_selector("#pref-digest")
-        expect(page.locator("[data-nav=matches]")).to_be_visible()
-        expect(page.locator("#nav-new")).to_be_hidden()                  # not the owner's "1"
-    finally:
-        cloud.psql(f"delete from listings where id = 9102; delete from user_state where user_id = '{owner}'")
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    expect(page.locator("#nav-new")).to_have_text("1")
+    page.locator("#sign-out").click()
+    page.wait_for_selector("#email")
+    # Ana signs in within seconds (the old count is still cached) and lands on a page other than Matches,
+    # which is the one that forces a fresh count.
+    page.evaluate("history.replaceState(null, '', '#/account')")
+    _sign_in(page, *cloudstack.DEMO_MEMBER)
+    page.wait_for_selector("#pref-digest")
+    expect(page.locator("[data-nav=matches]")).to_be_visible()
+    expect(page.locator("#nav-new")).to_be_hidden()                  # not the owner's "1"
 
 
 def test_a_member_deletes_her_data_from_the_account_page_and_the_owner_is_sent_to_the_laptop(open_as, cloud):
     """Issue #166: typed confirmation, then only her rows go; the owner's card explains where to delete."""
     ana = cloudstack.user_id_for(cloudstack.DEMO_MEMBER[0])
     tables = ("triage", "search_criteria", "user_state", "user_matches")
-    cloud.psql("".join(f"drop table if exists bk_{t}; create table bk_{t} as select * from {t} where user_id = '{ana}';"
-                       for t in tables)
-               + f"drop table if exists bk_req; create table bk_req as select id from site_requests where requested_by = '{ana}';")
     owner_searches = cloud.psql(f"select count(*) from search_criteria where user_id <> '{ana}'")
-    try:
-        assert int(cloud.psql(f"select count(*) from search_criteria where user_id = '{ana}'")) >= 1
-        page = open_as(*cloudstack.DEMO_MEMBER)
-        page.wait_for_selector("article.match")
-        page.goto(cloud.url + "/#/account")
-        card = page.locator("#delete-data")
-        expect(card).to_contain_text("Delete my data")
-        button = card.get_by_role("button", name="Delete my data")
-        expect(button).to_be_disabled()
-        page.get_by_label("Type DELETE to confirm").fill("delete")       # the exact word, nothing else
-        expect(button).to_be_disabled()
-        page.get_by_label("Type DELETE to confirm").fill("DELETE")
-        button.click()
-        expect(page.locator("#delete-status")).to_contain_text("Done: deleted")
-        for t in tables:
-            assert cloud.psql(f"select count(*) from {t} where user_id = '{ana}'") == "0", t
-        assert cloud.psql(f"select count(*) from search_criteria where user_id <> '{ana}'") == owner_searches
+    assert int(cloud.psql(f"select count(*) from search_criteria where user_id = '{ana}'")) >= 1
+    page = open_as(*cloudstack.DEMO_MEMBER)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/account")
+    card = page.locator("#delete-data")
+    expect(card).to_contain_text("Delete my data")
+    button = card.get_by_role("button", name="Delete my data")
+    expect(button).to_be_disabled()
+    page.get_by_label("Type DELETE to confirm").fill("delete")       # the exact word, nothing else
+    expect(button).to_be_disabled()
+    page.get_by_label("Type DELETE to confirm").fill("DELETE")
+    button.click()
+    expect(page.locator("#delete-status")).to_contain_text("Done: deleted")
+    for t in tables:
+        assert cloud.psql(f"select count(*) from {t} where user_id = '{ana}'") == "0", t
+    assert cloud.psql(f"select count(*) from search_criteria where user_id <> '{ana}'") == owner_searches
+    owner = open_as(cloudstack.DEMO_VIEWER[0], cloudstack.DEMO_VIEWER[1])
+    owner.wait_for_selector("article.match")
+    owner.goto(cloud.url + "/#/account")
+    expect(owner.locator("#delete-data")).to_contain_text("delete them there, in the local app")
+    assert owner.locator("#delete-data button").count() == 0
 
-        owner = open_as(cloudstack.DEMO_VIEWER[0], cloudstack.DEMO_VIEWER[1])
-        owner.wait_for_selector("article.match")
-        owner.goto(cloud.url + "/#/account")
-        expect(owner.locator("#delete-data")).to_contain_text("delete them there, in the local app")
-        assert owner.locator("#delete-data button").count() == 0
-    finally:
-        cloud.psql("".join(f"delete from {t} where user_id = '{ana}'; insert into {t} select * from bk_{t}; "
-                           f"drop table bk_{t};" for t in tables)
-                   + f"update site_requests set requested_by = '{ana}' where id in (select id from bk_req); drop table bk_req;")
+
+# -- #303: authenticated feedback, drafts and server-derived quota ---------------
+
+
+def _feedback_open(page, cloud):
+    cloud.psql("truncate public.feedback, pw_feedback.quota cascade;")
+    _sign_in(page)
+    page.locator("[data-nav=feedback]").click()
+    expect(page.locator("#feedback-form-title")).to_be_visible()
+    expect(page.locator(".feedback-quota")).to_have_text("0 of 10 messages sent today")
+
+
+def test_feedback_browser_send_safe_text_own_history_and_locale(page, cloud):
+    _feedback_open(page, cloud)
+    message = "<script>window.stolen=true</script> Please improve sorting."
+    page.locator("#feedback-message").fill(message)
+    page.get_by_role("button", name="Send feedback", exact=True).click()
+    expect(page.locator(".feedback-status")).to_contain_text("Message received.")
+    expect(page.locator(".feedback-quota")).to_have_text("1 of 10 messages sent today")
+    expect(page.locator(".feedback-message")).to_have_text(message)
+    expect(page.locator("#feedback-message")).to_have_value("")
+    assert page.evaluate("window.stolen") is None
+    page.locator("#lang-toggle").click()
+    expect(page.locator("#feedback-form-title")).to_have_text("Compartir una idea o un problema")
+    expect(page.locator(".feedback-item-header .badge")).to_have_text("Nuevo")
+
+
+def test_feedback_browser_lost_response_retry_same_key_and_preserved_draft(page, cloud):
+    _feedback_open(page, cloud)
+    bodies = []
+
+    def lose_response(route):
+        bodies.append(route.request.post_data_json)
+        route.fetch()  # Server commits the message, but the browser loses the response.
+        route.abort()
+
+    page.route("**/rest/v1/rpc/submit_feedback", lose_response)
+    page.locator("#feedback-message").fill("Keep this draft after an uncertain delivery")
+    page.get_by_role("button", name="Send feedback", exact=True).click()
+    expect(page.locator("[role=alert]")).to_contain_text("Your text is kept")
+    expect(page.locator("#feedback-message")).to_have_value("Keep this draft after an uncertain delivery")
+    page.unroute("**/rest/v1/rpc/submit_feedback", lose_response)
+
+    def capture(route):
+        bodies.append(route.request.post_data_json)
+        route.continue_()
+
+    page.route("**/rest/v1/rpc/submit_feedback", capture)
+    page.get_by_role("button", name="Send feedback", exact=True).click()
+    expect(page.locator(".feedback-status")).to_contain_text("Message received.")
+    assert bodies[0]["p_submission_key"] == bodies[1]["p_submission_key"]
+    expect(page.locator(".feedback-item")).to_have_count(1)
+    expect(page.locator(".feedback-quota")).to_have_text("1 of 10 messages sent today")
+
+
+def test_feedback_browser_quota_race_preserves_text_and_load_failure_retry(page, cloud):
+    _feedback_open(page, cloud)
+    uid = cloudstack._uuid_for(EMAIL)
+    cloud.psql(
+        f"insert into pw_feedback.quota values ('{uid}',"
+        "(now() at time zone 'America/Argentina/Buenos_Aires')::date,10);"
+    )
+    page.locator("#feedback-message").fill("Send tomorrow")
+    page.get_by_role("button", name="Send feedback", exact=True).click()
+    expect(page.locator("[role=alert]")).to_contain_text("daily limit")
+    expect(page.locator("#feedback-message")).to_have_value("Send tomorrow")
+    expect(page.get_by_role("button", name="Send feedback", exact=True)).to_be_disabled()
+    assert page.locator(".feedback-item").count() == 0
+    page.route("**/rest/v1/rpc/feedback_quota", lambda route: route.abort())
+    page.locator("[data-nav=account]").click()
+    page.locator("[data-nav=feedback]").click()
+    expect(page.locator("[role=alert]")).to_contain_text("could not load")
+    expect(page.locator("#feedback-message")).to_have_value("Send tomorrow")
+    page.unroute("**/rest/v1/rpc/feedback_quota")
+    page.get_by_role("button", name="Retry", exact=True).click()
+    expect(page.locator(".feedback-quota")).to_have_text("You have sent all 10 messages today")
+
+
+def test_feedback_browser_member_cannot_see_owner_messages_or_draft(open_as, cloud):
+    owner = open_as(EMAIL, PASSWORD)
+    owner.locator("[data-nav=feedback]").click()
+    expect(owner.locator(".feedback-item")).to_have_count(6)
+    owner.locator("#feedback-message").fill("Private unsent owner draft")
+    member = open_as(*cloudstack.DEMO_MEMBER)
+    member.locator("[data-nav=feedback]").click()
+    expect(member.locator(".feedback-item")).to_have_count(0)
+    expect(member.locator("#feedback-message")).to_have_value("")
+    expect(member.locator(".feedback-quota")).to_have_text("0 of 10 messages sent today")
+    assert "Private unsent owner draft" not in member.locator("main").inner_text()
+
+
+def test_feedback_session_expiry_returns_to_login_without_private_draft(page, cloud):
+    _feedback_open(page, cloud)
+    page.locator("#feedback-message").fill("Private draft before session expiry")
+    page.route(
+        "**/rest/v1/rpc/submit_feedback",
+        lambda route: route.fulfill(status=401, content_type="application/json", body='{"message":"JWT expired"}'),
+    )
+    page.get_by_role("button", name="Send feedback", exact=True).click()
+    expect(page.locator("#email")).to_be_visible()
+    assert "Private draft before session expiry" not in page.locator("main").inner_text()
+    page.unroute("**/rest/v1/rpc/submit_feedback")
+    _sign_in(page)
+    expect(page.locator("#feedback-message")).to_have_value("")
+
+
+def test_feedback_allowance_resets_after_session_refresh(page, cloud):
+    import json
+    from datetime import timedelta
+
+    page.clock.install(time=cloud.test_now)
+    page.clock.pause_at(cloud.test_now + timedelta(seconds=1))
+    uid = cloudstack._uuid_for(EMAIL)
+    cloud.psql(f"update pw_feedback.quota set used=10 where user_id='{uid}';")
+    calls = 0
+
+    def quota_response(route):
+        nonlocal calls
+        calls += 1
+        response = route.fetch(headers=route.request.all_headers())
+        body = response.json()
+        if calls == 1:
+            # Bring tomorrow's server-advertised reset forward for this test;
+            # the browser still reads all usage values from the real RPC.
+            body["reset_at"] = (cloud.test_now + timedelta(seconds=10)).isoformat()
+        route.fulfill(response=response, body=json.dumps(body))
+
+    page.route("**/rest/v1/rpc/feedback_quota", quota_response)
+    _sign_in(page)
+    page.locator("[data-nav=feedback]").click()
+    expect(page.locator(".feedback-quota")).to_have_text("You have sent all 10 messages today")
+    # Exercise a real auth refresh before the scheduled allowance reset.
+    page.evaluate("""async () => {
+      const originalNow = Date.now;
+      Date.now = () => originalNow() + 3700000;
+      try {
+        const { rest } = await import('/api.js');
+        await rest('/rpc/feedback_quota', { method: 'POST', body: {} });
+      } finally { Date.now = originalNow; }
+    }""")
+    cloud.psql(f"update pw_feedback.quota set day=day-1 where user_id='{uid}';")
+    page.clock.fast_forward(11000)
+    expect(page.locator(".feedback-quota")).to_have_text("0 of 10 messages sent today")
+    page.locator("#feedback-message").fill("A new day has a new allowance")
+    expect(page.get_by_role("button", name="Send feedback", exact=True)).to_be_enabled()

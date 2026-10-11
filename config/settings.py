@@ -76,6 +76,10 @@ DATABASES = {
         # PW_DB_PATH lets tooling (e.g. screenshot_ui) point at a throwaway DB
         # so demo data never touches the real one.
         "NAME": os.environ.get("PW_DB_PATH") or BASE_DIR / "db.sqlite3",
+        # SQLite lets one process write at a time. A command run while the scheduled crawl writes
+        # waited only Django's default 5 s, then failed with "database is locked" (owner, 2026-10-10);
+        # 30 s covers a crawl's write bursts. (No WAL: the shared-state checkpoint copies the file.)
+        "OPTIONS": {"timeout": 30},
     }
 }
 
@@ -131,6 +135,10 @@ WATCHER = {
     "SMTP_USER": os.environ.get("PW_SMTP_USER", ""),
     "SMTP_PASSWORD": os.environ.get("PW_SMTP_PASSWORD", ""),
     "ALERT_TO": os.environ.get("PW_ALERT_TO", "zalogonking@gmail.com"),
+    # `cycle --shared-state` restores the cloud SQLite checkpoint over the local DB before running.
+    # Only for alternating laptop + hosted runners; with Actions retired (2026-10-08) it would wipe
+    # the laptop's work since the last checkpoint, so it is refused unless PW_SHARED_STATE=1.
+    "SHARED_STATE_ENABLED": os.environ.get("PW_SHARED_STATE", "0") in ("1", "true", "True"),
     # Addresses geocoded with Georef after each cycle's crawl (Issue #224): a few per cycle keeps new
     # listings located; the first backfill is `manage.py geocode_listings`. 0 = off.
     "GEOCODE_PER_CYCLE": int(os.environ.get("PW_GEOCODE_PER_CYCLE", "30")),

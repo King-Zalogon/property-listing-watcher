@@ -281,19 +281,22 @@ links, confirm parsed fields and inclusion/exclusion look right; the stored
 
 ## Scheduling on Windows (Task Scheduler)
 
-`scheduled_run.bat` runs `cycle --shared-state`, restoring and checkpointing the
-private shared database around each cycle. Seed the checkpoint and configure
-the protected Actions environment first; see `docs/SETUP_CLOUD.md`. On Windows,
-Task Scheduler remains an option. For unattended local alerts, set
+`scheduled_run.bat` runs `cycle`: pull web triage, crawl, push to Supabase. The laptop's
+`db.sqlite3` is the database, so anything you do by hand between runs (duplicate decisions,
+`geocode_listings`, `value_listings`) stays. It used to run `cycle --shared-state`, which restored
+a cloud checkpoint over `db.sqlite3` at every run and wiped that work; with GitHub Actions retired
+the laptop is the only runner, so `--shared-state` is now refused unless `PW_SHARED_STATE=1`.
+A run that finds the previous one still crawling waits up to 15 minutes, then skips (logged in
+`run_watch.log`): pick an interval longer than a full crawl. For unattended local alerts, set
 `PW_NOTIFIER=email` in `.env` — desktop toasts need an active session, self-email
 does not.
 
 1. Use the provided `scheduled_run.bat` in the project root (it finds the project's
-   `.venv`, or the conda env, and runs the shared-state cycle), or create your own:
+   `.venv`, or the conda env, and runs the cycle), or create your own:
    ```bat
    @echo off
    cd /d "%~dp0"
-   .venv\Scripts\python.exe manage.py cycle --shared-state --trigger scheduled >> run_watch.log 2>&1
+   .venv\Scripts\python.exe manage.py cycle --trigger scheduled >> run_watch.log 2>&1
    ```
 2. Open **Task Scheduler → Create Task**.
    - *General*: "Property Watcher"; run whether logged on or not.
@@ -325,12 +328,22 @@ CI fails if a lock no longer matches its `.txt`.
 ```powershell
 .\.venv\Scripts\Activate.ps1
 pytest -q
+# Reproduce a shuffled full-suite run (use a different seed to probe isolation).
+pytest -q --random-order --random-order-bucket=global --random-order-seed=22101
 ruff check .        # lint (pip install -r requirements-dev.txt)
 ```
 
 Parser tests run fully offline against saved raw-HTTP fixtures in
 `watcher/tests/fixtures/` (captured with the same httpx client the scraper uses).
-CI (`.github/workflows/ci.yml`) runs the suite on every PR.
+With GitHub Actions retired, run the full `scripts/check.sh` locally before
+merging; it shuffles the suite globally with a recorded seed
+(`PW_TEST_ORDER_SEED`, default `22101`).
+
+Browser tests own a disposable emulator database and fixture-managed browser contexts.
+Playwright fixes Date to a database timestamp; timer-boundary tests advance virtual
+time explicitly. Keep mutations test-local: do not restore shared rows in test
+finally blocks, sleep to cross a time boundary, or retry failed assertions.
+Record random-order seeds with failures so they can be reproduced.
 
 ## UI screenshots & design review
 

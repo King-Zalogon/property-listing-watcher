@@ -43,6 +43,7 @@
   <div class="form-block-space">
     <form method="post" action="{% url 'watcher:run_site' %}" class="inline-form">
       {% csrf_token %}
+      {% include "watcher/_sites_sort_fields.html" %}
       <button class="btn btn-primary" type="submit" title="Run every enabled site now" {% if run_in_progress %}disabled{% endif %}>▶ Run all</button>
     </form>
     <form method="post" action="{% url 'watcher:sync_agencies' %}" class="inline-form ml-space-2">
@@ -54,14 +55,35 @@
     {% endif %}
   </div>
 
+  <form method="get" class="filter-bar" aria-label="Sort sites">
+    <label for="sites-sort">Sort by
+      <select id="sites-sort" name="sort">
+        {% for key, label in sorts %}<option value="{{ key }}"{% if key == sort %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label for="sites-direction">Direction
+      <select id="sites-direction" name="dir">
+        <option value="asc"{% if dir == 'asc' %} selected{% endif %}>Ascending</option>
+        <option value="desc"{% if dir == 'desc' %} selected{% endif %}>Descending</option>
+      </select>
+    </label>
+    <button class="btn" type="submit">Apply sort</button>
+  </form>
+
   <div class="table-wrap">
     <table class="stack">
       <thead>
         <tr>
-          <th>Site</th><th>Platform</th><th>Enabled</th>
-          <th><span class="help" title="Paused after a parse anomaly: the page loaded but no listings could be read.">Paused</span></th>
-          <th>Last run</th><th>Last success</th>
-          <th class="num">Active</th><th class="num">Reserved</th><th class="num">Delisted</th><th><span class="sr-only">Actions</span></th>
+          {% include "watcher/_sort_th.html" with h=sort_headers.site label="Site" %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.platform label="Platform" %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.enabled label="Enabled" %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.paused label="Paused" help="Paused after a parse anomaly; review the run result before resuming." %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.last_run label="Last run" %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.last_success label="Last success" %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.active label="Active" cls="num" %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.reserved label="Reserved" cls="num" %}
+          {% include "watcher/_sort_th.html" with h=sort_headers.delisted label="Delisted" cls="num" %}
+          <th><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
       <tbody>
@@ -77,6 +99,7 @@
             <td class="actions nowrap" data-label="">
               <form method="post" class="inline-form">
                 {% csrf_token %}
+                {% include "watcher/_sites_sort_fields.html" %}
                 <input type="hidden" name="site_id" value="{{ r.site.pk }}">
                 {% if r.site.enabled %}
                   <button class="btn btn-danger" type="submit" title="Stop crawling this site">Disable</button>
@@ -86,6 +109,7 @@
               </form>
               <form method="post" action="{% url 'watcher:run_site' %}" class="inline-form">
                 {% csrf_token %}
+                {% include "watcher/_sites_sort_fields.html" %}
                 <input type="hidden" name="site_id" value="{{ r.site.pk }}">
                 <button class="btn" type="submit" title="Run this site now" {% if run_in_progress %}disabled{% endif %}>Run now</button>
               </form>

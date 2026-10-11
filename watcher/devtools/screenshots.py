@@ -58,6 +58,7 @@ WEB_PAGES = {
     "welcome": "/?p=welcome#/welcome",
     "start": "/?p=start#/start",
     "account": "/?p=account#/account",
+    "feedback": "/?p=feedback#/feedback",
     "listing": "/?p=listing#/listing/2",
     "sites": "/?p=sites#/sites",
     "requests": "/?p=requests#/requests",

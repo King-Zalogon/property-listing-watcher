@@ -15,6 +15,7 @@ from django.core.management.base import BaseCommand, CommandError
 from watcher.cloud.client import CloudClient, CloudError
 
 TABLES = (
+    "feedback", "feedback_events", "feedback_issues",
     "viewers", "sites", "listings", "price_points", "triage", "runs", "site_requests",
     "sync_meta", "config_proposals", "search_criteria", "run_requests",
     "crawler_state_meta", "crawler_state_snapshots", "crawler_state_chunks",

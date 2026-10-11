@@ -7,3 +7,4 @@ playwright>=1.45        # Apache-2.0
 Pillow>=10              # MIT-CMU, screenshot_ui --compare
 ruff>=0.6               # MIT, lint (config in pyproject.toml)
 hypothesis>=6.100       # MPL-2.0, property-based parser tests
+pytest-random-order>=1.1  # MIT, reproducible global-order isolation checks (#221)

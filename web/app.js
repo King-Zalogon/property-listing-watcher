@@ -7,6 +7,7 @@
 //   #/requests         ask the laptop to start watching a new site
 import { api, ApiError, currentEmail, currentUserId, isConfigured, isSignedIn, signIn, signOut } from "./api.js";
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
+import { renderFeedback } from "./feedback.js";
 import { priceChart } from "./chart.js";
 import { getLang, getLocale, hasChosenLang, setLang, t } from "./i18n.js";
 import { noSearchBanner, renderStart, renderWelcomePage, welcomeCard } from "./onboarding.js";
@@ -72,12 +73,18 @@ async function route() {
   document.querySelectorAll("[data-nav]").forEach((a) => {
     const on = a.dataset.nav === section;
     a.classList.toggle("active", on);
-    if (on) a.setAttribute("aria-current", "page");
+    if (on) {
+      a.setAttribute("aria-current", "page");
+      if (a.parentElement.scrollWidth > a.parentElement.clientWidth) {
+        a.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    }
     else a.removeAttribute("aria-current");
   });
   try {
     if (path.startsWith("/listing/")) await renderListing(path.split("/")[2]);
     else if (path === "/all") await renderAll(params);
+    else if (path === "/feedback") await renderFeedback(main, () => seq === routeSeq);
     else if (path === "/account") await renderAccount();
     else if (path === "/start") await renderStart(main, () => seq === routeSeq);
     else if (path === "/welcome") renderWelcomePage(main);

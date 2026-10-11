@@ -5,9 +5,10 @@ const CONFIG = window.PW_CONFIG || {};
 const SESSION_KEY = "pw-session";
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, code = null) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -29,6 +30,7 @@ function saveSession(session) {
     else localStorage.removeItem(SESSION_KEY);
   } catch { /* storage blocked: session lasts for this page only */ }
   memorySession = session;
+  window.dispatchEvent(new Event("pw-session-change"));
 }
 
 let memorySession = loadSession();
@@ -106,7 +108,7 @@ export function isSignedIn() {
 
 // PostgREST request. `path` like "/listings?select=*"; throws ApiError(401)
 // when the session is gone so the app can show the sign-in form.
-export async function rest(path, { method = "GET", body, prefer } = {}) {
+export async function rest(path, { method = "GET", body, prefer, timeoutMs = 0 } = {}) {
   const token = await accessToken();
   if (!token) throw new ApiError("Signed out", 401);
   const headers = { apikey: CONFIG.anonKey, Authorization: `Bearer ${token}` };
@@ -114,6 +116,7 @@ export async function rest(path, { method = "GET", body, prefer } = {}) {
   if (prefer) headers.Prefer = prefer;
   const resp = await fetch(`${CONFIG.supabaseUrl}/rest/v1${path}`, {
     method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
   });
   if (resp.status === 401) {
     saveSession(null);
@@ -121,7 +124,7 @@ export async function rest(path, { method = "GET", body, prefer } = {}) {
   }
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({}));
-    throw new ApiError(err.message || `Request failed (${resp.status})`, resp.status);
+    throw new ApiError(err.message || `Request failed (${resp.status})`, resp.status, err.code);
   }
   if (resp.status === 204 || method === "DELETE") return null;
   const text = await resp.text();
@@ -153,6 +156,10 @@ async function restAll(path, pageSize = 1000) {
 }
 
 export const api = {
+  feedbackQuota: () => rest("/rpc/feedback_quota", { method: "POST", body: {}, timeoutMs: 30000 }),
+  submitFeedback: (message, key) => rest("/rpc/submit_feedback", { method: "POST",
+    body: { p_message: message, p_submission_key: key }, timeoutMs: 30000 }),
+  feedbackPage: (offset = 0) => rest("/feedback?select=*,feedback_issues(*)&order=created_at.desc,id.desc&limit=21&offset=" + offset, { timeoutMs: 30000 }),
   // The signed-in person's matches (Issue #160): user_matches joined to the shared listings. The listing
   // facts (price, new, price change, area comparison) are the same for everyone; the searches are theirs.
   matches: async () => {
