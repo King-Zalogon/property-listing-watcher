@@ -279,6 +279,10 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         f"HTTP errors={metrics['http_error_rate']:.0%}, retries={metrics['retry_rate']:.0%}, "
         f"duration={metrics['duration_seconds']:.1f}s"
     )
+    if metrics["invalid_count"]:
+        parsed = metrics["parsed_coverage"]
+        metric_note += (f"; all {metrics['listing_count']} parsed: coverage price/area/location/type="
+                        f"{parsed['price']:.0%}/{parsed['area']:.0%}/{parsed['location']:.0%}/{parsed['type']:.0%}")
     report.note = (report.note + " | " if report.note else "") + metric_note
     if quality.failures:
         report.note = (report.note + " | " if report.note else "") + (

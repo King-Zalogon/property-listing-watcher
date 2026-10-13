@@ -452,6 +452,20 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
   You'll also have received a "PAUSED" health alert, and a "RESUMED" one when it
   recovers.
 
+- **A site paused with "N/N listings violate the normalized item contract"**: every
+  card lacks a field the contract requires (Issue #297: Cavallari's cards carry no
+  property type). The note's second coverage line ("all N parsed: coverage
+  price/area/location/type=...") shows which field is missing. The first line only
+  counts accepted listings, so it reads 0% everywhere when none pass. When the fix is a
+  reviewed patch to the site's config (`SPEC_PATCHES` in `watcher/platforms/site_specs.py`),
+  the next run proposes your stored config with the patch merged in (a repair is
+  tried at most every 3 days per site). It dry-runs it and applies it only if the
+  quality checks pass. The site then resumes on probation, and its
+  history is kept. To review it: the run output shows `[<site>] repair: ...`, and
+  `status` shows the site unpaused. To force it sooner:
+  `python manage.py run_watch --site <name>`. Don't use `--force-paused` before the
+  fix is merged: the same contract failure would pause it again.
+
 - **A site is "stale"** (no `last_success` for >24h) — it's been failing or
   disabled. You'll get a health alert on the transition. Check `last_run` vs
   `last_success`: if runs are happening but not succeeding, look at

@@ -648,3 +648,47 @@ def spec_for_host(host):
     """Return a deep copy of the hand-authored spec for a hostname, or None."""
     spec = SITE_SPECS.get((host or "").lower().removeprefix("www."))
     return copy.deepcopy(spec) if spec else None
+
+
+# Reviewed *patches* merged onto a site's stored spec (Issue #297): for a site onboarded by synthesis
+# whose config is right except for one missing piece, so the repair needs no copy of the whole spec
+# (and works for whatever older version the owner's database holds). ``config_repair`` proposes the
+# patched spec for a paused or stale site; the proposal is dry-run crawled and gated like any other.
+SPEC_PATCHES = {
+    # Cavallari: catalog cards show only the address; the detail page publishes the type as a
+    # labelled fact ("Tipo de propiedad: PH", /index.php/property/137/en/segurola_1786). The colon is
+    # required so a search form's "Tipo de propiedad" select on the same page is not read as one.
+    "cavallaripropiedades.com.ar": {
+        "detail_fetch": {
+            "enabled": True,
+            "only_if_missing": ["property_type"],
+            "max_per_run": 60,
+            "fields": {
+                "property_type": {
+                    "source": "card_text",
+                    "regex": r"(?i)(?:tipo\s+de\s+propiedad|property\s+type)\s*:\s*([^:]{1,40})",
+                    "transform": "property_type_label",
+                },
+            },
+        },
+    },
+}
+
+
+def _merge(base, patch):
+    """``base`` with ``patch`` merged in: dicts recursively, lists as a union, anything else replaced."""
+    out = copy.deepcopy(base)
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge(out[key], value)
+        elif isinstance(value, list) and isinstance(out.get(key), list):
+            out[key] = out[key] + [v for v in value if v not in out[key]]
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def patched_spec(host, spec):
+    """``spec`` with the reviewed patch registered for ``host`` merged in, or None (no patch)."""
+    patch = SPEC_PATCHES.get((host or "").lower().removeprefix("www."))
+    return _merge(spec or {}, patch) if patch else None

@@ -15,6 +15,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from django.utils import timezone
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
+from ..geo.barrios import fold
 from ..normalize import (
     normalize_neighborhood,
     normalize_operation,
@@ -138,6 +139,36 @@ def _t_tokko_type_code(text):
     return _TOKKO_TYPES.get(codes[-1], "") if codes else ""
 
 
+# A published type label -> the normalized vocabulary (the names the Tokko adapter and the valuation
+# use). Spanish and English (some CMSs serve an /en/ page). Longest label first; unknown -> "".
+_TYPE_LABELS = (
+    ("departamento", "Departamento"), ("depto", "Departamento"), ("monoambiente", "Departamento"),
+    ("apartment", "Departamento"), ("flat", "Departamento"), ("duplex", "Departamento"),
+    ("triplex", "Departamento"), ("loft", "Departamento"), ("semipiso", "Departamento"),
+    ("piso", "Departamento"), ("ph", "PH"), ("casa", "Casa"), ("chalet", "Casa"), ("house", "Casa"),
+    ("terreno", "Terreno"), ("lote", "Terreno"), ("land", "Terreno"), ("lot", "Terreno"),
+    ("oficina", "Oficina"), ("office", "Oficina"), ("local", "Local"), ("store", "Local"),
+    ("cochera", "Cochera"), ("garage", "Cochera"), ("parking", "Cochera"),
+    ("galpon", "Galpón"), ("deposito", "Galpón"), ("warehouse", "Galpón"),
+    ("quinta", "Quinta"), ("campo", "Campo"), ("consultorio", "Oficina"), ("edificio", "Edificio"),
+)
+_TYPE_LABELS = tuple(sorted(_TYPE_LABELS, key=lambda kv: -len(kv[0])))
+
+
+def _t_property_type_label(text):
+    """The normalized type of a published label at the start of ``text`` ("PH Operación: Venta" ->
+    PH, "Departamento 3 ambientes" -> Departamento), else "": an unknown label is no type (Issue #297:
+    never a default to pass the contract)."""
+    first = re.match(r"[a-z]+", fold(text))
+    if not first:
+        return ""
+    word = first.group(0)
+    for label, name in _TYPE_LABELS:
+        if word == label or (len(label) > 3 and word.startswith(label)):
+            return name
+    return ""
+
+
 def _t_positive_int(text):
     """First integer, but 0 means "not filled in" (some CMSs send rooms: 0), so None."""
     return _t_first_int(text) or None
@@ -146,6 +177,7 @@ def _t_positive_int(text):
 _TRANSFORMS = {
     "positive_int": _t_positive_int,
     "tokko_type_code": _t_tokko_type_code,
+    "property_type_label": _t_property_type_label,
     "price_amount": _t_price_amount,
     "price_amount_intl": _t_price_amount_intl,
     "currency": _t_currency,
@@ -532,8 +564,8 @@ class GenericConfigAdapter(Adapter):
         out = {}
         rows = (Observation.objects.filter(listing__site=self.site, listing__publication_id__in=ids)
                 .order_by("listing_id", "-scraped_at")
-                .values("listing__publication_id", "listing__address_block", "covered_m2", "total_m2",
-                        "attribute_sources"))
+                .values("listing__publication_id", "listing__address_block", "listing__property_type",
+                        "covered_m2", "total_m2", "attribute_sources"))
         for row in rows:
             pid = row["listing__publication_id"]
             if pid in out:
@@ -543,8 +575,9 @@ class GenericConfigAdapter(Adapter):
                 out[pid] = None
                 continue
             values = {k: row[k] for k in ("covered_m2", "total_m2") if row[k] is not None}
-            if row["listing__address_block"]:
-                values["address_block"] = row["listing__address_block"]
+            for field_name in ("address_block", "property_type"):
+                if row[f"listing__{field_name}"]:
+                    values[field_name] = row[f"listing__{field_name}"]
             out[pid] = {"when": when, "values": values}
         return {pid: v for pid, v in out.items() if v is not None}
 
@@ -560,6 +593,8 @@ class GenericConfigAdapter(Adapter):
             pl.covered_m2 = value
             if pl.surface_kind in ("", "unknown", "total"):
                 pl.surface_kind = "covered"
+        elif name == "property_type" and not pl.property_type:
+            pl.property_type = value
         elif name == "total_m2" and pl.total_m2 is None:
             pl.total_m2 = value
             if pl.surface_kind in ("", "unknown") and pl.covered_m2 is None:

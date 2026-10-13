@@ -23,7 +23,7 @@ from ..fetch.fetcher import SiteClient
 from ..models import ConfigProposal, ListingStatus, Platform, SiteConfig, SiteHealth
 from ..onboarding.synth import synthesize_site
 from ..platforms.generic import GenericConfigAdapter
-from ..platforms.site_specs import spec_for_host
+from ..platforms.site_specs import patched_spec, spec_for_host
 from . import site_quality
 from .health_alerts import is_stale
 from .site_config import store_site_config
@@ -58,12 +58,16 @@ def needs_repair(site, now=None):
 
 
 def _reviewed_spec(site):
-    """The hand-reviewed spec registered for this site's host (platforms/site_specs), unless the site
-    already runs exactly that one (then it is not a repair)."""
-    spec = spec_for_host(urlsplit(site.base_url or "").hostname)
+    """The hand-reviewed spec registered for this site's host (platforms/site_specs), or its stored
+    spec with the reviewed patch for the host merged in (``SPEC_PATCHES``, Issue #297), unless the
+    site already runs exactly that (then it is not a repair)."""
+    host = urlsplit(site.base_url or "").hostname
+    config = SiteConfig.objects.filter(site=site).first()
+    spec = spec_for_host(host)
+    if spec is None and config is not None and config.spec:
+        spec = patched_spec(host, config.spec)
     if spec is None:
         return None
-    config = SiteConfig.objects.filter(site=site).first()
     return None if config is not None and config.spec == spec else spec
 
 
