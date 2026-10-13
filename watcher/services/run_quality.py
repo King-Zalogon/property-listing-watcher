@@ -178,6 +178,17 @@ def assess(
         "area_coverage": _coverage(unique, lambda r: _has_area(r.covered_m2) or _has_area(r.total_m2)),
         "location_coverage": _coverage(unique, lambda r: bool(r.neighborhood or r.address_block)),
         "type_coverage": _coverage(unique, lambda r: bool(r.property_type.strip())),
+        # The same over every parsed row, valid or not (Issue #297): when the contract rejects them
+        # all, the coverage above reads 0% for every field and can't say which one is missing.
+        "parsed_coverage": {
+            "price": _coverage(rows, lambda r: getattr(r, "native_price", None) is not None),
+            "area": _coverage(rows, lambda r: _has_area(getattr(r, "covered_m2", None))
+                              or _has_area(getattr(r, "total_m2", None))),
+            "location": _coverage(rows, lambda r: bool(getattr(r, "neighborhood", None)
+                                                      or getattr(r, "address_block", None))),
+            "type": _coverage(rows, lambda r: isinstance(getattr(r, "property_type", None), str)
+                              and bool(r.property_type.strip())),
+        },
     })
     sample_ids = [
         f"{getattr(row, 'publication_id', '') or '<missing id>'} ({', '.join(errors)})"
