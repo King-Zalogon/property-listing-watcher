@@ -159,6 +159,11 @@
     th a.sort-link.on .sort-ind, th a.sort-link:hover .sort-ind, th a.sort-link:focus-visible .sort-ind { opacity:1; }
     th a.sort-link:not(.on):hover .sort-ind, th a.sort-link:not(.on):focus-visible .sort-ind { opacity:.55; }
     .nowrap { white-space:nowrap; }
+    /* Sites (Issue #298): nine sortable columns plus two buttons; headers wrap and the buttons
+       stack before the table scrolls sideways at desktop width. */
+    .sites-wrap th { white-space:normal; }
+    .sites-wrap td.actions .inline-form { display:block; }
+    .sites-wrap td.actions .inline-form + .inline-form { margin-top:var(--space-1); }
     /* Key/value tables (Settings): no min-width, long values wrap instead of
        pushing the page sideways on phones. */
     table.kv { min-width:0; }
