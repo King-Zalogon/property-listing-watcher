@@ -16,6 +16,7 @@ being first on a good listing. Rules:
 * Off unless ``PW_PUSH`` names a channel with its secrets (``notify.push.configured_channels``).
 """
 from datetime import timedelta
+from types import SimpleNamespace
 
 from django.conf import settings
 from django.template.defaultfilters import floatformat
@@ -55,16 +56,24 @@ def _viewer_url(listing):
 
 
 def shown_estimates():
-    """{listing id: ListingValuation} from the latest valuation run, only if it passed its gate."""
+    """{listing id: ListingValuation} from the latest valuation run, only if it passed its gate.
+    Flags only (``run.flags_shown``): the same objects with no estimate or ceiling, so a message can
+    only say "below expected" (option B, 2026-10-14)."""
     run = ValuationRun.objects.order_by("-created_at", "-id").first()
-    if run is None or not run.passed:
+    if run is None or not (run.passed or run.flags_shown):
         return {}
-    return {v.listing_id: v for v in ListingValuation.objects.filter(run=run)}
+    rows = ListingValuation.objects.filter(run=run)
+    if run.passed:
+        return {v.listing_id: v for v in rows}
+    return {v.listing_id: SimpleNamespace(estimate_usd=None, low_usd=v.low_usd, high_usd=None) for v in rows}
 
 
 def deal_line(match, valuation):
     if valuation is None or match.usd_price is None:
         return ""
+    if valuation.estimate_usd is None:                    # flags only: no price to quote
+        return ("⬇ Por debajo de lo esperado para unidades parecidas: revisalo."
+                if match.usd_price < valuation.low_usd else "")
     rng = f"estimado {_usd(valuation.low_usd)}–{_usd(valuation.high_usd)}"
     if match.usd_price < valuation.low_usd:
         return f"⬇ Por debajo del rango ({rng}): inusualmente barato, revisalo."
@@ -143,7 +152,8 @@ def _rank(event, estimates):
     """Best first: furthest below its estimate, then cheapest per m²."""
     _, _, m, _ = event
     v = estimates.get(m.listing.id)
-    gap = float((m.usd_price - v.estimate_usd) / v.estimate_usd) if v and m.usd_price else 0.0
+    ref = (v.estimate_usd or v.low_usd) if v else None      # flags only: how far under the floor
+    gap = float((m.usd_price - ref) / ref) if ref and m.usd_price else 0.0
     return (gap, float(m.cost_per_m2 or 1e12), m.listing.pk)
 
 

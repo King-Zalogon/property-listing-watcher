@@ -696,20 +696,24 @@ class SyncState(models.Model):
 class ValuationRun(models.Model):
     """One offline training of the valuation model (Issue #233), with its temporal backtest.
 
-    Estimates are only shown when ``passed`` (the backtest met ``valuation.model.GATE``)."""
+    Estimates are only shown when ``passed`` (the backtest met ``valuation.model.GATE``). When only
+    ``flags_shown`` (``FLAG_GATE``: a calibrated interval, a less accurate estimate), the viewer shows
+    a "below expected" flag on listings priced under the interval's floor, and no price."""
 
     created_at = models.DateTimeField(default=timezone.now)
     rows = models.PositiveIntegerField(default=0, help_text="Units (Properties) trained on.")
     alpha = models.FloatField(default=0.2, help_text="1 - interval coverage target.")
     metrics = models.JSONField(default=dict, blank=True, help_text="Backtest: mape, coverage, folds...")
     passed = models.BooleanField(default=False)
+    flags_shown = models.BooleanField(default=False, help_text="Only 'below expected' flags are shown.")
     note = models.CharField(max_length=300, blank=True)
 
     class Meta:
         get_latest_by = "created_at"
 
     def __str__(self):
-        return f"valuation {self.created_at:%Y-%m-%d} ({'passed' if self.passed else 'not shown'})"
+        shown = "passed" if self.passed else "flags only" if self.flags_shown else "not shown"
+        return f"valuation {self.created_at:%Y-%m-%d} ({shown})"
 
 
 class ListingValuation(models.Model):
