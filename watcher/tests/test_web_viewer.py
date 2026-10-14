@@ -32,6 +32,8 @@ def cloud():
         yield sb
 
 
+# Module, never session (Issue #312): Playwright's sync API runs an event loop while a browser is
+# open, and Django refuses database calls from any test that runs while that loop exists.
 @pytest.fixture(scope="module")
 def browser():
     with playwright.sync_playwright() as pw:
