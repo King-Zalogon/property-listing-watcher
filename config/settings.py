@@ -146,6 +146,8 @@ WATCHER = {
     "GEOCODE_PER_CYCLE": int(os.environ.get("PW_GEOCODE_PER_CYCLE", "30")),
     # cycle refills the FX history (fx_backfill, 3 requests) when it is older than this; 0 = never (#244).
     "FX_BACKFILL_EVERY_DAYS": int(os.environ.get("PW_FX_BACKFILL_EVERY_DAYS", "7")),
+    # cycle retrains the valuation model (offline, CPU only) when the last run is older than this; 0 = by hand (#233).
+    "VALUATION_EVERY_DAYS": int(os.environ.get("PW_VALUATION_EVERY_DAYS", "1")),
     # Instant push alerts (Issue #239): opt-in, off unless PW_PUSH names a channel.
     # "telegram", "ntfy" or "telegram,ntfy". Secrets stay in .env.
     "PUSH_CHANNELS": [c.strip().lower() for c in os.environ.get("PW_PUSH", "").split(",") if c.strip()],
