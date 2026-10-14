@@ -39,7 +39,9 @@ class Command(BaseCommand):
                                   f"MAPE {_pct(f['mape'])}, coverage {_pct(f['coverage'])}")
         gate = model.GATE
         verdict = (self.style.SUCCESS("PASSED: estimates will be shown") if run.passed
-                   else self.style.WARNING(f"NOT SHOWN: {run.note}"))
+                   else self.style.WARNING(f"FLAGS ONLY: {run.note}; the interval is calibrated, so listings "
+                                           "under its floor are flagged 'below expected', with no price")
+                   if run.flags_shown else self.style.WARNING(f"NOT SHOWN: {run.note}"))
         self.stdout.write(f"gate (>= {gate['min_rows']} units, MAPE <= {gate['max_mape']:.0%}, "
                           f"coverage {gate['coverage'][0]:.0%}-{gate['coverage'][1]:.0%}): {verdict}")
         self.stdout.write(f"{'(dry run) ' if options['dry_run'] else ''}live listings estimated: {len(estimates)}")
