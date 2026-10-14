@@ -36,7 +36,10 @@ grant usage on all sequences in schema public to authenticated, service_role;
 """
 
 
-@pytest.fixture(scope="module")
+# Session, not module (Issue #312): under check.sh's global random order a module fixture is torn
+# down and rebuilt every time the order leaves and re-enters this file. Sharing it is safe:
+# these tests never change the rows seeded here (their write attempts are the ones RLS must refuse).
+@pytest.fixture(scope="session")
 def sb():
     with cloudstack.LocalSupabase(users={ANA: "pw", BETO: "pw", STRANGER: "pw"}, serve_web=False) as stack:
         stack.psql(SCHEMA)

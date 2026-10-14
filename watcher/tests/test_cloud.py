@@ -81,13 +81,19 @@ create policy portal_apps_read on public.applications
 """
 
 
-@pytest.fixture(scope="module")
+# Session, not module (Issue #312): under check.sh's global random order a module fixture is torn
+# down and rebuilt every time the order leaves and re-enters this file. Each test still isolates
+# its own state (see the per-test fixtures below).
+@pytest.fixture(scope="session")
 def stack():
     with cloudstack.LocalSupabase(users={VIEWER: "pw", STRANGER: "pw", ANA: "pw"}, serve_web=False) as sb:
         yield sb
 
 
-@pytest.fixture(scope="module")
+# Session, not module (Issue #312): under check.sh's global random order a module fixture is torn
+# down and rebuilt every time the order leaves and re-enters this file. Each test still isolates
+# its own state (see the per-test fixtures below).
+@pytest.fixture(scope="session")
 def shared_stack():
     users = {
         PORTAL_OWNER: "pw",

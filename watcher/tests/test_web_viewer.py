@@ -32,7 +32,10 @@ def cloud():
         yield sb
 
 
-@pytest.fixture(scope="module")
+# Session, not module (Issue #312): under check.sh's global random order a module fixture is torn
+# down and rebuilt every time the order leaves and re-enters this file. Each test still isolates
+# its own state (see the per-test fixtures below).
+@pytest.fixture(scope="session")
 def browser():
     with playwright.sync_playwright() as pw:
         try:
