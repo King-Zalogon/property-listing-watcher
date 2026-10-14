@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList } from "../../../web/agency-list.js";
 import { niceTicks } from "../../../web/chart.js";
 import { DICT, LANGS, t } from "../../../web/i18n.js";
+import { priceSignals } from "../../../web/negotiation.js";
 import { pageCount, pageWindow } from "../../../web/pager.js";
 import { ago, safeUrl } from "../../../web/ui.js";
 
@@ -85,4 +86,30 @@ test("every literal t('key') in the viewer exists (a missing one shows the raw k
     }
   }
   assert.deepEqual(missing, []);
+});
+
+
+test("negotiation facts: cuts, raises, total move and time since the last cut", () => {
+  const d = (s) => new Date(`${s}T12:00:00Z`);
+  const now = d("2026-10-14");
+  assert.equal(priceSignals([], now), null);
+  const flat = priceSignals([{ at: d("2026-09-01"), price: 100000, currency: "USD" }], now);
+  assert.deepEqual([flat.cuts, flat.raises, flat.totalPct, flat.daysSinceLastCut], [0, 0, 0, null]);
+
+  const two = priceSignals([
+    { at: d("2026-09-01"), price: 100000, currency: "USD" },
+    { at: d("2026-09-21"), price: 95000, currency: "USD" },
+    { at: d("2026-10-04"), price: 97000, currency: "USD" },     // a raise
+    { at: d("2026-10-09"), price: 90000, currency: "USD" },
+  ], now);
+  assert.deepEqual([two.cuts, two.raises, Math.round(two.totalPct), two.daysSinceLastCut, two.daysToFirstCut],
+    [2, 1, -10, 5, 20]);
+
+  // A switch from ARS to USD is no cut: only the current currency's points count.
+  const fx = priceSignals([
+    { at: d("2026-08-01"), price: 150000000, currency: "ARS" },
+    { at: d("2026-09-01"), price: 110000, currency: "USD" },
+    { at: d("2026-10-01"), price: 105000, currency: "USD" },
+  ], now);
+  assert.deepEqual([fx.cuts, fx.firstPrice, fx.currency], [1, 110000, "USD"]);
 });
