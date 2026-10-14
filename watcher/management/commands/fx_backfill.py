@@ -8,7 +8,7 @@ from datetime import date
 from django.core.management.base import BaseCommand, CommandError
 
 from watcher.models import FxDaily
-from watcher.services.currency import fetch_history
+from watcher.services.currency import backfill, mark_backfilled
 
 
 class Command(BaseCommand):
@@ -30,14 +30,9 @@ class Command(BaseCommand):
             start = date.fromisoformat(since) if since else None
         except ValueError as exc:
             raise CommandError(f"--since: {exc}") from exc
-        for kind in wanted:
-            series = [row for row in fetch_history(kind, get_json=get_json) if start is None or row[0] >= start]
-            have = set(FxDaily.objects.filter(kind=kind).values_list("date", flat=True))
-            new = [FxDaily(date=day, kind=kind, buy=buy, sell=sell, source="argentinadatos")
-                   for day, buy, sell in series if day not in have]
-            if not dry_run:
-                FxDaily.objects.bulk_create(new, ignore_conflicts=True)
-            span = f"{series[0][0]}..{series[-1][0]}" if series else "no data"
+        for kind, days, span, added in backfill(wanted, since=start, dry_run=dry_run, get_json=get_json):
+            span = f"{span[0]}..{span[1]}" if span else "no data"
             verb = "would add" if dry_run else "added"
-            self.stdout.write(f"{kind}: {len(series)} day(s) ({span}); {verb} {len(new)}, "
-                              f"kept {len(series) - len(new)} already stored")
+            self.stdout.write(f"{kind}: {days} day(s) ({span}); {verb} {added}, kept {days - added} already stored")
+        if not dry_run:
+            mark_backfilled()

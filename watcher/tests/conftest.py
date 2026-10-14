@@ -73,8 +73,9 @@ def match_world(db):
 
 @pytest.fixture(autouse=True)
 def _no_geocoding_in_cycle(settings):
-    """cycle geocodes new addresses live (Issue #224): never from a test; test_geocode opts in."""
-    settings.WATCHER = {**settings.WATCHER, "GEOCODE_PER_CYCLE": 0}
+    """cycle geocodes new addresses and refills the FX history live (Issues #224, #244): never from a
+    test; test_geocode and test_currency opt in with fake clients."""
+    settings.WATCHER = {**settings.WATCHER, "GEOCODE_PER_CYCLE": 0, "FX_BACKFILL_EVERY_DAYS": 0}
 
 
 @pytest.fixture(autouse=True)

@@ -485,9 +485,10 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
   unaffected). It self-clears with a "restored" alert when the source returns.
   The stale rate is the newest stored day in the daily FX table (`FxDaily`).
   Each run stores that day's official, MEP and blue quotes there in one request.
-  To fill in the history once (live, a few requests; days already stored are
-  kept): `python manage.py fx_backfill` (`--kinds blue`, `--since 2025-01-01`,
-  `--dry-run`).
+  The scheduled `cycle` fills in the history by itself: the first time, then once a
+  week for the days the laptop was off. That is 3 requests to a public API, and days
+  already stored are kept. To fill it now: `python manage.py fx_backfill`
+  (`--kinds blue`, `--since 2025-01-01`, `--dry-run`).
 
 - **No matches ever** — usually correct: the cheapest Villa Urquiza sale stock is
   currently above the 80k cap. Confirm with
