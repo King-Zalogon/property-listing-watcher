@@ -25,6 +25,7 @@ from watcher.cloud.sync import SyncReport, pull, push
 from watcher.models import WatchRun
 from watcher.services import crawl_lock, preflight
 from watcher.services.currency import backfill, backfill_due, mark_backfilled
+from watcher.valuation.service import valuation_due
 
 
 class Command(BaseCommand):
@@ -76,6 +77,9 @@ class Command(BaseCommand):
             if cloud:
                 self._step("pull", failures, lambda: pull(client, SyncReport()).line())
             self._crawl_steps(opts, cloud, client, failures)
+            if not opts["no_crawl"] and valuation_due():
+                # Offline (CPU only), before the push so the viewer gets this run's estimates or flags.
+                self._step("valuation", failures, self._valuation)
             if cloud:
                 self._step("push", failures, lambda: push(client).line())
         finally:
@@ -167,6 +171,17 @@ class Command(BaseCommand):
                 self._step("fx history", failures, self._fx_history)
         except crawl_lock.CrawlBusy as exc:
             self.stdout.write(self.style.WARNING(f"{exc} Skipping site requests and crawl this cycle."))
+
+    def _valuation(self):
+        """Retrain and re-estimate (Issue #233): new listings get an estimate or a "below expected"
+        flag without the owner running value_listings. Once a day at most (VALUATION_EVERY_DAYS)."""
+        from watcher.valuation.service import run_valuation
+
+        run, estimates = run_valuation()
+        shown = "estimates shown" if run.passed else "flags only" if run.flags_shown else "not shown"
+        mape = run.metrics.get("mape")
+        return f"{run.rows} units, MAPE {mape:.1%}: {shown}; {len(estimates)} listings estimated" if mape is not None \
+            else f"{run.rows} units: {run.note or shown}"
 
     def _fx_history(self):
         """Fill the dated FX table (Issue #244): the first time, then weekly for the days the laptop

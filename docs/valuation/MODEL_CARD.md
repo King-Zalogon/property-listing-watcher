@@ -13,8 +13,10 @@ reach the cloud only when the latest run passed the gate (`cloud.sync.shown_valu
 that passed only the flags gate sends a "below expected" flag and no price (see below).
 
 **Code.** `watcher/valuation/` (`features.py`, `model.py`, `service.py`), run by
-`python manage.py value_listings [--folds N] [--dry-run]`. Offline only: it never runs during a
-scheduled crawl, and no LLM is involved.
+`python manage.py value_listings [--folds N] [--dry-run]`. Offline: it fetches nothing and calls
+no LLM. The scheduled `cycle` also retrains once a day, after the crawl and before the push
+(`VALUATION_EVERY_DAYS`, `PW_VALUATION_EVERY_DAYS`, default 1; 0 = only by hand). New listings get
+their estimate or flag the same day.
 
 ## Data
 
