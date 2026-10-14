@@ -748,3 +748,33 @@ class Geocode(models.Model):
 
     def __str__(self):
         return f"{self.query}: {self.status}"
+
+
+class FxDaily(models.Model):
+    """One day's ARS/USD quote of one kind (Issue #244): the dated rate table every USD figure can be
+    reproduced from. Filled by each run (DolarApi, today's quotes) and by ``fx_backfill``
+    (ArgentinaDatos, history). A stored day is never overwritten by the backfill."""
+
+    class Kind(models.TextChoices):
+        OFICIAL = "oficial", "Official"
+        MEP = "mep", "MEP (bolsa)"
+        BLUE = "blue", "Blue"
+
+    date = models.DateField()
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    buy = models.DecimalField(max_digits=12, decimal_places=4)
+    sell = models.DecimalField(max_digits=12, decimal_places=4)
+    source = models.CharField(max_length=80)
+    fetched_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-date", "kind"]
+        constraints = [models.UniqueConstraint(fields=["date", "kind"], name="fxdaily_one_per_day_kind")]
+
+    @property
+    def mid(self):
+        """ARS per USD: the middle of the spread, as the run's conversion has always used."""
+        return (self.buy + self.sell) / 2
+
+    def __str__(self):
+        return f"{self.date} {self.kind}: {self.mid}"

@@ -125,9 +125,11 @@ WATCHER = {
     "QUALITY_DURATION_MAX_MEDIAN_MULTIPLE": 3.0,
     "QUALITY_DURATION_MIN_BASELINE": 5,
     # Free FX source for ARS->USD (blue / MEP, NOT official).
-    "FX_URL_BLUE": "https://dolarapi.com/v1/dolares/blue",
-    "FX_URL_MEP": "https://dolarapi.com/v1/dolares/bolsa",
-    "FX_RATE_KIND": "blue",  # "blue" or "mep"
+    # Today's quotes, every kind in one response (DolarApi); history for fx_backfill (ArgentinaDatos,
+    # "{casa}" = oficial / bolsa / blue). Both are public, keyless APIs (Issue #244).
+    "FX_URL_ALL": "https://dolarapi.com/v1/dolares",
+    "FX_HISTORY_URL": "https://api.argentinadatos.com/v1/cotizaciones/dolares/{casa}",
+    "FX_RATE_KIND": "blue",  # the kind ARS prices are converted at: "blue" or "mep"
     # Private alerting (self-notification only; never public).
     "NOTIFIER": os.environ.get("PW_NOTIFIER", "toast"),  # toast | email | none
     "SMTP_HOST": os.environ.get("PW_SMTP_HOST", "smtp.gmail.com"),
