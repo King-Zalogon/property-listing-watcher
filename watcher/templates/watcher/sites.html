@@ -89,7 +89,7 @@
       <tbody>
         {% for r in rows %}
           <tr>
-            <td class="stack-head" data-label="">{{ r.site.name }}</td>
+            <td class="stack-head" data-label=""><a href="{% url 'watcher:site_health' r.site.pk %}">{{ r.site.name }}</a>{% if r.degraded %} <span class="badge badge-up" title="{{ r.degraded }}">degraded</span>{% endif %}</td>
             <td data-label="Platform">{{ r.site.platform }}</td>
             <td data-label="Enabled">{% if r.site.enabled %}<span class="badge badge-new">on</span>{% else %}<span class="muted">off</span>{% endif %}</td>
             <td data-label="Paused">{% if r.health.paused %}<span class="badge badge-up">paused</span>{% else %}—{% endif %}</td>

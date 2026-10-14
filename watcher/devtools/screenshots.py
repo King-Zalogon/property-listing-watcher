@@ -29,6 +29,7 @@ PAGES = {
     "duplicates": "/duplicates/",
     "all": "/all/",
     "sites": "/sites/",
+    "site_health": "/sites/1/health/",  # demo site 1 (Hakim): surface coverage below its usual
     "runs": "/runs/",
     "listing": "/listing/2/",  # demo listing 7002: three prices over 12 days
     "candidates": "/candidates/",
@@ -46,7 +47,7 @@ THEMES = ("dark", "light")
 # Django's, so automated findings there are noise rather than actionable.
 UNAUDITED_PAGES = {"login", "admin"}
 # Pages that need demo rows to exist (they would 404 in the empty scenario).
-DEMO_ONLY_PAGES = {"listing"}
+DEMO_ONLY_PAGES = {"listing", "site_health"}
 
 # The web viewer (web/, served by the local Supabase emulator). Hash routes;
 # the ?p= query forces a real page load per capture.
