@@ -18,13 +18,14 @@ python manage.py run_watch --site X    # live crawl (hits real sites; avoid in d
 python manage.py cycle                 # scheduled job: pull triage, site requests, crawl, push
 python manage.py cloud_check           # diagnose the Supabase config
 python manage.py geocode_listings      # coordinates from Georef (live, laptop only; cached, resumable)
+python manage.py fx_backfill           # official/MEP/blue history into FxDaily (live, laptop only; idempotent)
 python manage.py value_listings        # train + backtest the valuation model, store estimates (offline)
 python manage.py synth_eval            # unknown-site config synthesizer vs known adapters (offline)
 scripts/check.sh                       # the merge gate: lint, tests, strict screenshots (--fast skips screenshots)
 scripts\check.ps1                      # same on native Windows (one-time: scripts\setup-local-stack.ps1, docs/DEV_SETUP.md)
 ```
 
-Never run `run_watch`, `sync_agencies`, `add_site`, `geocode_listings` or `seed_demo --force`
+Never run `run_watch`, `sync_agencies`, `add_site`, `geocode_listings`, `fx_backfill` or `seed_demo --force`
 against real sites or the real `db.sqlite3` just to test something. Use the
 fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
 (`PW_DB_PATH=... python manage.py seed_demo`).
