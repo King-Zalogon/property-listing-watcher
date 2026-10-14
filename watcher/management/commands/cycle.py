@@ -24,6 +24,7 @@ from watcher.cloud.state import StateLease, publish_snapshot, restore_snapshot
 from watcher.cloud.sync import SyncReport, pull, push
 from watcher.models import WatchRun
 from watcher.services import crawl_lock, preflight
+from watcher.services.currency import backfill, backfill_due, mark_backfilled
 
 
 class Command(BaseCommand):
@@ -162,8 +163,17 @@ class Command(BaseCommand):
                     if settings.WATCHER.get("GEOCODE_PER_CYCLE", 0) > 0:
                         time.sleep(settings.WATCHER["REQUEST_DELAY_SECONDS"])   # the shared >=5s gap
                         self._step("geocode", failures, self._geocode)
+            if not opts["no_crawl"] and backfill_due():
+                self._step("fx history", failures, self._fx_history)
         except crawl_lock.CrawlBusy as exc:
             self.stdout.write(self.style.WARNING(f"{exc} Skipping site requests and crawl this cycle."))
+
+    def _fx_history(self):
+        """Fill the dated FX table (Issue #244): the first time, then weekly for the days the laptop
+        was off. Three requests to a public API, never to an agency site."""
+        added = sum(n for *_, n in backfill())
+        mark_backfilled()
+        return f"{added} day(s) of official/MEP/blue quotes added"
 
     def _geocode(self):
         """A few new addresses per cycle (Issue #224); the backfill is geocode_listings."""

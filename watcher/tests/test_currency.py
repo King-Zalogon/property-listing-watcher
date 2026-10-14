@@ -116,3 +116,48 @@ def test_backfill_since_and_dry_run(db):
 def test_backfill_rejects_an_unknown_kind(db):
     with pytest.raises(CommandError, match="unknown kind"):
         call_command("fx_backfill", "--kinds", "dolar", get_json=_fake("argentinadatos_blue.json"))
+
+
+# -- cycle keeps the history filled (Issue #244) -------------------------------------------------------
+
+def test_backfill_is_due_first_then_weekly_and_can_be_disabled(db, settings):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from watcher.models import SyncState
+
+    settings.WATCHER = {**settings.WATCHER, "FX_BACKFILL_EVERY_DAYS": 7}
+    assert currency.backfill_due()
+    currency.mark_backfilled()
+    assert not currency.backfill_due()
+    SyncState.objects.filter(key=currency.BACKFILL_KEY).update(updated_at=timezone.now() - timedelta(days=8))
+    assert currency.backfill_due()
+    settings.WATCHER = {**settings.WATCHER, "FX_BACKFILL_EVERY_DAYS": 0}
+    assert not currency.backfill_due()
+
+
+def test_the_command_marks_the_history_as_filled(db, settings):
+    settings.WATCHER = {**settings.WATCHER, "FX_BACKFILL_EVERY_DAYS": 7}
+    call_command("fx_backfill", "--kinds", "blue", "--dry-run", get_json=_fake("argentinadatos_blue.json"),
+                 stdout=StringIO())
+    assert currency.backfill_due()                       # a dry run fills nothing
+    call_command("fx_backfill", "--kinds", "blue", get_json=_fake("argentinadatos_blue.json"), stdout=StringIO())
+    assert not currency.backfill_due()
+
+
+def test_cycle_fills_the_fx_history_when_due_and_not_again(db, settings, monkeypatch):
+    settings.WATCHER = {**settings.WATCHER, "FX_BACKFILL_EVERY_DAYS": 7, "REQUEST_DELAY_SECONDS": 0}
+    calls = []
+
+    def fake_backfill(kinds=("oficial", "mep", "blue"), **kw):
+        calls.append(kinds)
+        return [(k, 10, None, 4) for k in kinds]
+
+    monkeypatch.setattr("watcher.management.commands.cycle.backfill", fake_backfill)
+    monkeypatch.setattr("watcher.management.commands.cycle.call_command", lambda *a, **k: None)
+    out = StringIO()
+    call_command("cycle", "--no-cloud", stdout=out)
+    assert "== fx history" in out.getvalue() and "12 day(s) of official/MEP/blue quotes added" in out.getvalue()
+    call_command("cycle", "--no-cloud", stdout=StringIO())
+    assert len(calls) == 1                               # filled this week: not asked again

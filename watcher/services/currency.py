@@ -158,3 +158,45 @@ def fetch_history(kind, get_json=None):
         if sell:
             out.append((day, _decimal(item.get("compra")) or sell, sell))
     return out
+
+
+def backfill(kinds=("oficial", "mep", "blue"), since=None, dry_run=False, get_json=None):
+    """Add the ArgentinaDatos history of ``kinds`` to ``FxDaily`` (one GET per kind). A stored day is
+    never overwritten. Returns [(kind, days in the series, (first, last) or None, added)]."""
+    from ..models import FxDaily
+
+    out = []
+    for kind in kinds:
+        series = [row for row in fetch_history(kind, get_json=get_json) if since is None or row[0] >= since]
+        have = set(FxDaily.objects.filter(kind=kind).values_list("date", flat=True))
+        new = [FxDaily(date=day, kind=kind, buy=buy, sell=sell, source="argentinadatos")
+               for day, buy, sell in series if day not in have]
+        if not dry_run:
+            FxDaily.objects.bulk_create(new, ignore_conflicts=True)
+        out.append((kind, len(series), (series[0][0], series[-1][0]) if series else None, len(new)))
+    return out
+
+
+BACKFILL_KEY = "fx_backfill_at"
+
+
+def backfill_due(now=None):
+    """True when the history was never filled, or not for ``FX_BACKFILL_EVERY_DAYS`` (it fills the days
+    a turned-off laptop didn't record). 0 disables it."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from ..models import SyncState
+
+    every = settings.WATCHER.get("FX_BACKFILL_EVERY_DAYS", 7)
+    if every <= 0:
+        return False
+    row = SyncState.objects.filter(key=BACKFILL_KEY).first()
+    return row is None or row.updated_at < (now or timezone.now()) - timedelta(days=every)
+
+
+def mark_backfilled():
+    from ..models import SyncState
+
+    SyncState.objects.update_or_create(key=BACKFILL_KEY, defaults={"value": date.today().isoformat()})
