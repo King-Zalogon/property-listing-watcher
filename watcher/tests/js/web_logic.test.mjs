@@ -1,0 +1,88 @@
+// Unit tests for the viewer's pure logic (Issue #226): `node --test watcher/tests/js/`. No npm, no DOM.
+// watcher/tests/test_web_logic.py runs this file as part of pytest, and also checks these rules
+// against their Python twins.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList } from "../../../web/agency-list.js";
+import { niceTicks } from "../../../web/chart.js";
+import { DICT, LANGS, t } from "../../../web/i18n.js";
+import { pageCount, pageWindow } from "../../../web/pager.js";
+import { ago, safeUrl } from "../../../web/ui.js";
+
+const WEB = fileURLToPath(new URL("../../../web/", import.meta.url));
+
+test("page count: at least one page, rounded up", () => {
+  assert.equal(pageCount(0, 50), 1);
+  assert.equal(pageCount(50, 50), 1);
+  assert.equal(pageCount(51, 50), 2);
+  assert.equal(pageCount(-3, 25), 1);
+});
+
+test("page window: first, last and a few around the current page, gaps marked", () => {
+  assert.deepEqual(pageWindow(6, 120), [1, "…", 4, 5, 6, 7, 8, "…", 120]);
+  assert.deepEqual(pageWindow(1, 1), [1]);
+  assert.deepEqual(pageWindow(1, 4), [1, 2, 3, 4]);
+  assert.deepEqual(pageWindow(4, 5), [1, 2, 3, 4, 5]);
+  assert.deepEqual(pageWindow(1, 10), [1, 2, 3, "…", 10]);
+});
+
+test("nice ticks cover the range with round steps", () => {
+  assert.deepEqual(niceTicks(60000, 80000), [60000, 65000, 70000, 75000, 80000]);
+  const flat = niceTicks(100000, 100000);              // one price: padded, never a zero range
+  assert.ok(flat[0] < 100000 && flat.at(-1) > 100000);
+  for (const [lo, hi] of [[1, 7], [92000, 135500], [0.5, 0.9], [123456, 987654]]) {
+    const ticks = niceTicks(lo, hi);
+    assert.ok(ticks[0] <= lo && ticks.at(-1) >= hi, `${lo}..${hi}`);
+  }
+});
+
+test("agency URLs normalize to one https form and refuse anything else", () => {
+  assert.equal(normalizeAgencyUrl("http://www.Hakimprop.com.ar/"), "https://hakimprop.com.ar");
+  assert.equal(normalizeAgencyUrl("hakimprop.com.ar/venta/"), "https://hakimprop.com.ar/venta");
+  for (const bad of ["", "  ", "javascript:alert(1)", "ftp://x.com", "has space.com", "https://u:p@x.com", 42]) {
+    assert.equal(normalizeAgencyUrl(bad), "", String(bad));
+  }
+  const parsed = parseAgencyList("﻿# list\nhakim.com.ar\nwww.hakim.com.ar/\n\nbad url\nmandia.com.ar\n");
+  assert.deepEqual(parsed, { urls: ["https://hakim.com.ar", "https://mandia.com.ar"], invalid: 1, duplicates: 1 });
+  assert.deepEqual(missingAgencyUrls(parsed.urls, ["http://www.hakim.com.ar"], []), ["https://mandia.com.ar"]);
+});
+
+test("only http(s) links from listing data", () => {
+  assert.equal(safeUrl("https://a.example/p?id=1"), "https://a.example/p?id=1");
+  for (const bad of ["javascript:alert(1)", "data:text/html,x", "vbscript:x", "/relative", "", null]) {
+    assert.equal(safeUrl(bad), null, String(bad));
+  }
+});
+
+test("relative times step from now to minutes, hours and days", () => {
+  const now = new Date("2026-10-14T12:00:00Z");
+  const before = (secs) => new Date(now.getTime() - secs * 1000);
+  assert.equal(ago(null, now), t("time.never"));
+  assert.equal(ago(before(30), now), t("time.now"));
+  assert.equal(ago(before(5 * 60), now), t("time.minutes", { count: "5" }));
+  assert.equal(ago(before(3 * 3600), now), t("time.hours", { count: "3" }));
+  assert.equal(ago(before(86400), now), t("time.days_one", { count: "1" }));
+  assert.equal(ago(before(3 * 86400), now), t("time.days_many", { count: "3" }));
+});
+
+test("every language has every key, with the same placeholders", () => {
+  const holes = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
+  const keys = Object.keys(DICT[LANGS[0]]).sort();
+  for (const lang of LANGS) {
+    assert.deepEqual(Object.keys(DICT[lang]).sort(), keys, `${lang} keys`);
+    for (const key of keys) assert.equal(holes(DICT[lang][key]), holes(DICT[LANGS[0]][key]), `${lang} ${key}`);
+  }
+});
+
+test("every literal t('key') in the viewer exists (a missing one shows the raw key)", () => {
+  const missing = [];
+  for (const file of readdirSync(WEB).filter((f) => f.endsWith(".js"))) {
+    for (const m of readFileSync(WEB + file, "utf8").matchAll(/\bt\(\s*"([a-z0-9_.]+)"/gi)) {
+      if (!m[1].endsWith(".") && !(m[1] in DICT.en)) missing.push(`${file}: ${m[1]}`);
+    }
+  }
+  assert.deepEqual(missing, []);
+});
