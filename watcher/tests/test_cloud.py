@@ -2167,3 +2167,21 @@ def test_feedback_uses_existing_portal_app_grants(shared_stack):
         assert member.post("/rpc/feedback_quota", json={}).status_code == 403
         assert member.get("/feedback").json() == []
     sb.psql(f"insert into public.user_app_access values('{app_id}','{uid}');")
+
+
+def test_flags_only_push_just_the_floor_and_only_under_it(sb, cloud, match_world):
+    """Option B (2026-10-14): a calibrated but imprecise model never puts a price in the cloud; the floor
+    goes up only for a listing asking less (it asks USD 60,000)."""
+    flags = ValuationRun.objects.create(rows=500, passed=False, flags_shown=True, note="MAPE 23%")
+    ListingValuation.objects.create(listing=match_world, run=flags, estimate_usd=70000, low_usd=62000,
+                                    high_usd=80000)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert (row["estimate_low_usd"], row["estimate_usd"], row["estimate_high_usd"]) == (62000, None, None)
+
+    ListingValuation.objects.filter(listing=match_world).update(low_usd=55000)     # now inside: nothing
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert (row["estimate_low_usd"], row["estimate_usd"], row["estimate_high_usd"]) == (None, None, None)

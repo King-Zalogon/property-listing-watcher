@@ -256,6 +256,23 @@ def test_the_estimate_and_where_the_asking_price_falls(page, cloud):
     expect(stat).to_contain_text("not closing prices")
 
 
+def test_flags_only_say_below_expected_and_never_a_price(page, cloud):
+    """Option B (2026-10-14): a calibrated but imprecise model pushes only the floor, for listings under it."""
+    cloud.psql("update listings set estimate_usd = null, estimate_high_usd = null where estimate_usd is not null;"
+               "update listings set estimate_low_usd = null where address_block <> 'Olazábal al 4900';")
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Olazábal al 4900")
+    expect(card.locator(".deal.below")).to_have_text("below expected")
+    expect(card).not_to_contain_text("below estimate")
+    listing_id = cloud.psql("select id from listings where address_block = 'Olazábal al 4900'")
+    page.goto(cloud.url + f"/#/listing/{listing_id}")
+    stat = page.locator(".stat", has_text="Price vs. similar units")
+    expect(stat).to_contain_text("Below expected")
+    expect(stat).to_contain_text("not yet accurate enough to show an estimated price")
+    expect(page.locator(".stat-row")).not_to_contain_text("Estimated price")
+    expect(page.locator(".stat-row")).not_to_contain_text("k–")
+
+
 def test_an_inferred_barrio_is_marked(page, cloud):
     """Issue #224: Mandia published no barrio for m-312; the one inferred from the block says so."""
     _sign_in(page)

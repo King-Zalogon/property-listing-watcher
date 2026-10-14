@@ -244,8 +244,14 @@ function vsArea(listing) {
 const kAmount = (v) => v >= 1e6 ? `${dec(Math.round(v / 1e5) / 10)}M` : `${num(Math.round(v / 1000))}k`;
 const usdRange = (listing) => `USD ${kAmount(listing.estimate_low_usd)}–${kAmount(listing.estimate_high_usd)}`;
 
+// Flags only (option B, 2026-10-14): the model's interval is calibrated but its estimate is not
+// accurate enough to quote, so the laptop pushes just the floor, and only for listings priced under it.
+const flagOnly = (listing) => listing.estimate_usd == null && listing.estimate_low_usd != null;
+
 function dealPosition(listing) {
-  if (listing.estimate_usd == null || !listing.usd_price) return null;
+  if (!listing.usd_price) return null;
+  if (flagOnly(listing)) return listing.usd_price < listing.estimate_low_usd ? "flag" : null;
+  if (listing.estimate_usd == null) return null;
   if (listing.usd_price < listing.estimate_low_usd) return "below";
   if (listing.usd_price > listing.estimate_high_usd) return "above";
   return "inside";
@@ -254,6 +260,7 @@ function dealPosition(listing) {
 function dealTag(listing) {
   const where = dealPosition(listing);
   if (!where || where === "inside") return null;
+  if (where === "flag") return el("span", { class: "vs-area deal below", title: t("deal.flag_title") }, t("deal.flag_short"));
   return el("span", { class: `vs-area deal ${where}`,
     title: t("deal.range", { range: usdRange(listing) }) },
     t(`deal.${where}_short`));
@@ -262,6 +269,11 @@ function dealTag(listing) {
 function dealStat(listing) {
   const where = dealPosition(listing);
   if (!where) return null;
+  if (where === "flag") {
+    return stat(t("deal.flag_label"), t("deal.flag_value"),
+      el("span", { class: "vs-area deal below" }, t("deal.flag", { price: money("USD", Math.round(listing.usd_price)) })),
+      el("div", { class: "kind" }, t("deal.flag_caveat")));
+  }
   return stat(t("deal.estimate"), usdRange(listing),
     el("span", { class: `vs-area deal ${where === "inside" ? "" : where}` },
       t(`deal.${where}`, { price: money("USD", Math.round(listing.usd_price)) })),

@@ -23,6 +23,11 @@ from .features import CATEGORICAL, FEATURES
 ALPHA = 0.2                 # 80% intervals
 CALIBRATION_SHARE = 0.25
 GATE = {"min_rows": 300, "max_mape": 0.20, "coverage": (0.75, 0.85)}
+# The weaker bar for showing only "below expected" flags, never a price (owner decision, 2026-10-14,
+# option B): the interval must still be calibrated, but the point estimate may miss by more than
+# GATE's MAPE. A price under a calibrated 80% interval's floor happens to ~10% of units by chance,
+# so the flag says "cheaper than nearly all similar units", never "worth more".
+FLAG_GATE = {"min_rows": 300, "coverage": (0.75, 0.85)}
 MIN_CATEGORY = 10          # a category seen fewer times in training is treated as unknown
 MIN_LOCATION = 15          # a unit is only estimated (and tested) where training has this many units
 # Absolute error on log price = a median regression: a few listings priced far off (typos, a
@@ -126,8 +131,11 @@ class Metrics:
 
     def passes(self, gate=GATE, rows=None):
         lo, hi = gate["coverage"]
-        return ((rows is None or rows >= gate["min_rows"]) and self.mape <= gate["max_mape"]
+        return ((rows is None or rows >= gate["min_rows"]) and self.mape <= gate.get("max_mape", math.inf)
                 and lo <= self.coverage <= hi)
+
+    def passes_flags(self, rows=None):
+        return self.passes(FLAG_GATE, rows=rows)
 
 
 def score(rows, predictions):
