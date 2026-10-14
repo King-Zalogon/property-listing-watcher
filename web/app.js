@@ -9,6 +9,7 @@ import { api, ApiError, currentEmail, currentUserId, isConfigured, isSignedIn, s
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
 import { renderFeedback } from "./feedback.js";
 import { priceChart } from "./chart.js";
+import { priceSignals } from "./negotiation.js";
 import { getLang, getLocale, hasChosenLang, setLang, t } from "./i18n.js";
 import { noSearchBanner, renderStart, renderWelcomePage, welcomeCard } from "./onboarding.js";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZES, pageCount, pageWindow } from "./pager.js";
@@ -819,6 +820,7 @@ async function renderListing(id) {
           : m.first_seen ? t("listing.first_seen", { date: fmtDate(m.first_seen) }) : null),
       dealStat(m)),
     listingFactsSection(m),
+    negotiationCard(m, pts),
     card,
     el("form", { class: "card", onsubmit: async (e) => {
       e.preventDefault();
@@ -843,6 +845,25 @@ async function renderListing(id) {
   } else {
     add(chartBox, el("p", { class: "empty" }, t("listing.no_history")));
   }
+}
+
+// What the price history says for a negotiation (Issues #235, #244): facts only, with the caveat.
+function negotiationCard(m, pts) {
+  const s = priceSignals(pts);
+  if (!s) return null;
+  const lines = [s.cuts === 0 ? t("negotiation.cuts_none")
+    : t(s.cuts === 1 ? "negotiation.cuts_one" : "negotiation.cuts_many", { count: num(s.cuts), pct: pct(s.totalPct) })];
+  if (s.daysSinceLastCut !== null) {
+    lines.push(s.daysSinceLastCut === 0 ? t("negotiation.last_cut_today")
+      : t(s.daysSinceLastCut === 1 ? "negotiation.last_cut_one" : "negotiation.last_cut_many", { count: num(s.daysSinceLastCut) }));
+  }
+  if (s.daysToFirstCut) lines.push(t("negotiation.first_cut", { count: num(s.daysToFirstCut) }));
+  if (s.raises) lines.push(t(s.raises === 1 ? "negotiation.raises_one" : "negotiation.raises_many", { count: num(s.raises) }));
+  if (m.relisted) lines.push(t("negotiation.relisted"));
+  return el("section", { class: "card negotiation", "aria-labelledby": "negotiation-title" },
+    el("h2", { id: "negotiation-title" }, t("negotiation.title")),
+    el("ul", {}, lines.map((line) => el("li", {}, line))),
+    el("p", { class: "kind" }, t("negotiation.caveat")));
 }
 
 function stat(label, value, detail, extra) {

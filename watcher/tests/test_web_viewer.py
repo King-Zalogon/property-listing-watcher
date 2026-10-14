@@ -277,6 +277,19 @@ def test_listing_page_chart_and_note(page, cloud):
     assert cloud.psql("select note from triage where listing_id = 2") == "Call Monday"
 
 
+def test_the_listing_page_states_the_negotiation_facts(page, cloud):
+    """Issues #235/#244: demo 7002 went 84,000 -> 82,000 -> 78,500 over 12 days; facts, with the caveat."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/2")
+    card = page.locator("section.negotiation")
+    expect(card.locator("h2")).to_have_text("Negotiation")
+    expect(card).to_contain_text("Cut 2 times: -6.5% since the first price we saw.")
+    expect(card).to_contain_text("The last cut was today.")
+    expect(card).to_contain_text("not a prediction")
+    expect(card).not_to_contain_text("Raised")
+
+
 def test_listing_facts_on_cards_and_detail_are_normalized_and_provenanced(page, cloud):
     from urllib.parse import urlsplit
 
