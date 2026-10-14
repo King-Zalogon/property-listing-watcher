@@ -466,6 +466,15 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
   `python manage.py run_watch --site <name>`. Don't use `--force-paused` before the
   fix is merged: the same contract failure would pause it again.
 
+- **A site is "degraded"** (a badge on Sites, a `DEGRADED` health alert, a line in
+  `status`): its latest complete run read far fewer listings, or far fewer prices,
+  surfaces, locations or types, than its own recent runs. Every per-run check still
+  passed, so nothing was paused. Usually a selector stopped matching part of the
+  cards, or the catalog lost a section. Open the site's health page (click its name
+  on Sites) to see which number dropped and since when. Then compare a card on the
+  site with the same listing in the app. It clears by itself (a `RECOVERED` alert)
+  once a run is back to the site's usual numbers.
+
 - **A site is "stale"** (no `last_success` for >24h) — it's been failing or
   disabled. You'll get a health alert on the transition. Check `last_run` vs
   `last_success`: if runs are happening but not succeeding, look at
