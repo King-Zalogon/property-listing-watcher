@@ -32,10 +32,9 @@ def cloud():
         yield sb
 
 
-# Session, not module (Issue #312): under check.sh's global random order a module fixture is torn
-# down and rebuilt every time the order leaves and re-enters this file. Each test still isolates
-# its own state (see the per-test fixtures below).
-@pytest.fixture(scope="session")
+# Module, never session (Issue #312): Playwright's sync API runs an event loop while a browser is
+# open, and Django refuses database calls from any test that runs while that loop exists.
+@pytest.fixture(scope="module")
 def browser():
     with playwright.sync_playwright() as pw:
         try:
