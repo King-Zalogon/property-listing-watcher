@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from ..models import Listing, Notification, Site, SiteHealth
 from ..notify import AlertItem, build_notifier
+from .site_trends import degraded_sites
 
 
 @dataclass
@@ -55,7 +56,9 @@ def _checks(reports, fx, now):
         ))
 
     # Per enabled site: paused (parse anomaly) + staleness, from current DB state.
-    for s in Site.objects.filter(enabled=True).select_related("health"):
+    enabled = list(Site.objects.filter(enabled=True).select_related("health"))
+    degraded = degraded_sites(enabled)
+    for s in enabled:
         health = getattr(s, "health", None)
         paused = bool(health and health.paused)
         checks.append(_Check(
@@ -71,6 +74,14 @@ def _checks(reports, fx, now):
             AlertItem("stale", f"STALE: {s.name} no success in >{cfg['STALE_HOURS']}h",
                       f"last success: {last}", s.base_url),
             AlertItem("stale", f"RECOVERED: {s.name} ran successfully", "", s.base_url),
+        ))
+
+        # Quietly getting worse (Issue #225): below its own usual listings or field coverage.
+        issues = [] if paused else degraded.get(s.id, [])
+        checks.append(_Check(
+            Notification.Kind.DEGRADED, str(s.id), bool(issues),
+            AlertItem("degraded", f"DEGRADED: {s.name}", "; ".join(i.text() for i in issues), s.base_url),
+            AlertItem("degraded", f"RECOVERED: {s.name} back to its usual numbers", "", s.base_url),
         ))
 
     # FX availability (global). Unavailable = no rate, or a cached rate too old.

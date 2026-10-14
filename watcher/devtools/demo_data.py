@@ -228,6 +228,16 @@ def build_demo_data():
         reason="Onboarded as Xintel site.", decided_at=now - timedelta(days=4))
 
 
+def _demo_quality(key, seen, started, now):
+    """Per-run quality metrics as ingest records them; Hakim's surface coverage falls in its last day."""
+    if seen == 0:
+        return {}
+    recent = now - started < timedelta(days=1)
+    area = 0.45 if key == "hakim" and recent else 0.9
+    return {"listing_count": seen, "valid_count": seen, "price_coverage": 1.0, "area_coverage": area,
+            "location_coverage": 1.0, "type_coverage": 1.0}
+
+
 def _demo_runs(sites, now):
     """Recent finished runs plus an active manual run with partial progress."""
     specs = [
@@ -240,6 +250,11 @@ def _demo_runs(sites, now):
             ("hakim", SiteRun.Outcome.OK, 71, 1, 1), ("mandia", SiteRun.Outcome.OK, 49, 1, 0),
             ("elite", SiteRun.Outcome.ANOMALY, 0, 0, 0)]),
     ]
+    # Hakim's daily history (Issue #225): steady numbers, then its recent runs read the surface on
+    # far fewer cards, so the Sites page flags it "degraded" and its health page explains why.
+    for day in range(10, 2, -1):
+        specs.insert(0, (now - timedelta(days=day), WatchRun.Trigger.SCHEDULED, "Hakim", [
+            ("hakim", SiteRun.Outcome.OK, 70 + day % 3, 0, 0)]))
     for started, trigger, site_filter, rows in specs:
         run = WatchRun.objects.create(
             started_at=started, finished_at=started + timedelta(seconds=41 * len(rows)),
@@ -251,7 +266,7 @@ def _demo_runs(sites, now):
             SiteRun.objects.create(
                 run=run, site=sites[key], site_name=sites[key].name, outcome=outcome,
                 pages_fetched=0 if outcome == SiteRun.Outcome.ANOMALY else 3, seen=seen,
-                new_count=new, price_changes=changes,
+                new_count=new, price_changes=changes, quality_metrics=_demo_quality(key, seen, started, now),
                 note=("0 of 24 cards had a price — selector drift?"
                       if outcome == SiteRun.Outcome.ANOMALY else ""))
 
@@ -268,6 +283,7 @@ def _demo_runs(sites, now):
             run=active_run, site=sites[key], site_name=sites[key].name,
             outcome=SiteRun.Outcome.OK, pages_fetched=3, seen=seen,
             new_count=new_count, price_changes=price_changes,
+            quality_metrics=_demo_quality(key, seen, started, now),
         )
     ManualRunRequest.objects.create(
         status=ManualRunRequest.Status.RUNNING,

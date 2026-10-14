@@ -1,0 +1,56 @@
+{% extends "watcher/base.html" %}
+{% load watcher_extras %}
+{% block title %}{{ site.name }} · health · Property Watcher{% endblock %}
+{% block content %}
+  <p><a href="{% url 'watcher:sites' %}">← Sites</a></p>
+  <h1>{{ site.name }}</h1>
+  <p class="sub">Recent runs of this site, and whether its latest complete run is below its usual
+  listings or field coverage. A slow decay passes every per-run check; this compares the site with itself.</p>
+  {% include "watcher/_freshness.html" %}
+
+  <div class="card">
+    <h2>Trend</h2>
+    {% if health.paused %}
+      <p><span class="badge badge-up">paused</span> {{ health.note|default:"Paused by a parse anomaly." }}</p>
+    {% endif %}
+    {% if issues %}
+      <p><span class="badge badge-up">degraded</span> The latest complete run is below this site's usual numbers:</p>
+      <ul>{% for i in issues %}<li>{{ i.text }}</li>{% endfor %}</ul>
+      <p class="muted">A selector may have stopped reading a field, or the catalog lost a section. Compare a card on the site with the listing in the app.</p>
+    {% elif baseline_runs < min_baseline %}
+      <p class="muted">Not enough history yet: {{ baseline_runs }} earlier complete run{{ baseline_runs|pluralize }}, {{ min_baseline }} needed.</p>
+    {% else %}
+      <p><span class="badge badge-new">normal</span> The latest complete run is in line with the previous {{ baseline_runs }}.</p>
+    {% endif %}
+  </div>
+
+  {% if recent %}
+    <div class="table-wrap">
+      <table class="stack">
+        <thead>
+          <tr>
+            <th>Run</th><th>Outcome</th><th>Quality</th><th class="num">Valid listings</th>
+            <th>Coverage price / surface / location / type</th><th class="num">Duration</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in recent %}
+            <tr>
+              <td class="stack-head" data-label="">
+                <span title="{{ r.sr.run.started_at|date:'Y-m-d H:i:s' }}">{{ r.sr.run.started_at|date:"d/m H:i" }}</span>
+                <span class="kind">{{ r.sr.run.started_at|ago }}</span>
+              </td>
+              <td data-label="Outcome">{{ r.sr.get_outcome_display }}</td>
+              <td data-label="Quality">{{ r.sr.quality_verdict }}</td>
+              <td class="num" data-label="Valid listings">{{ r.valid|default_if_none:"—" }}</td>
+              <td data-label="Coverage">{{ r.coverage|default:"—" }}</td>
+              <td class="num" data-label="Duration">{{ r.sr.duration_seconds|floatformat:1 }} s</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">This site has not run yet.</p>
+  {% endif %}
+{% endblock %}

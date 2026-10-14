@@ -9,7 +9,7 @@ Windows in the project's own `.venv` (README "Setup"; `_env_locate.bat` falls ba
 ## Commands
 
 ```bash
-python -m pytest -q                    # full suite (~20s, offline fixtures)
+python -m pytest -q                    # full suite (~9 min with the emulator + browser tests; offline)
 ruff check .                           # lint (config in pyproject.toml); --fix for autofixes
 python manage.py screenshot_ui         # UI screenshots + audit -> screenshots/report.md
 python manage.py screenshot_ui --target web   # same for the web viewer (needs the emulator)
@@ -180,6 +180,9 @@ Things only the user can do (accounts, secrets, deploy settings) go in
   `screenshot_ui --strict` runs in `scripts/check.sh`.
 - Demo data (`watcher/devtools/demo_data.py`) should show every UI state; extend
   it when adding one.
+- Viewer logic (Issue #226): pure functions in `web/*.js` have Node unit tests in `watcher/tests/js/`
+  (`node --test watcher/tests/js/`; pytest runs them through `test_web_logic.py`). A rule that exists
+  in both JS and Python (page window, axis ticks, agency URL form) gets a parity test there.
 - New migrations: `python manage.py makemigrations watcher` and commit them.
 - Dependencies: edit `requirements*.txt`, then re-lock with the `uv pip compile` commands in
   the README (keep the `.lock` files in sync). Install from the `.lock` files.

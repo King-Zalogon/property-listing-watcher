@@ -534,6 +534,7 @@ class Notification(models.Model):
         RUN_FAILURE = "run_failure", "Run/crawl failed"
         SITE_PAUSED = "site_paused", "Site paused (anomaly)"
         STALE = "stale", "Site stale (no recent success)"
+        DEGRADED = "degraded", "Site degraded (below its usual listings or coverage)"
         FX_UNAVAILABLE = "fx_unavailable", "FX rate unavailable"
         # Instant push (Issue #239), keyed per unit (Property), not per listing.
         PUSH_NEW = "push_new", "Pushed: new unit"
