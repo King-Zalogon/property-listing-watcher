@@ -5,6 +5,7 @@ from django.urls import reverse
 from django.utils.http import urlencode
 
 from ..models import ListingStatus, Site
+from .site_trends import degraded_sites
 
 # Only these keys may reach order_by; dates/counts sort as their native types.
 SORTS = {
@@ -62,8 +63,11 @@ def rows(sort, direction):
     })
     expression = SORTS[sort][1]
     ordering = expression.asc(nulls_last=True) if direction == "asc" else expression.desc(nulls_last=True)
+    sites = list(sites.order_by(ordering, Lower("name").asc(), "pk"))
+    degraded = degraded_sites([s for s in sites if s.enabled])
     return [{
         "site": site, "health": getattr(site, "health", None),
         "active": site.active_count, "reserved": site.reserved_count,
         "delisted": site.delisted_count,
-    } for site in sites.order_by(ordering, Lower("name").asc(), "pk")]
+        "degraded": "; ".join(i.text() for i in degraded.get(site.id, [])),
+    } for site in sites]

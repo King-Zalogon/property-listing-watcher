@@ -15,6 +15,7 @@ urlpatterns = [
     path("criteria/delete/", views.criteria_delete_view, name="criteria_delete"),
     path("duplicates/", views.duplicates_view, name="duplicates"),
     path("sites/", views.sites_view, name="sites"),
+    path("sites/<int:pk>/health/", views.site_health_view, name="site_health"),
     path("sites/run/", views.run_site_view, name="run_site"),
     path("sites/run/status/", views.manual_run_status_view, name="manual_run_status"),
     path("sites/repair/", views.repair_view, name="repair"),

@@ -9,7 +9,7 @@ Windows in the project's own `.venv` (README "Setup"; `_env_locate.bat` falls ba
 ## Commands
 
 ```bash
-python -m pytest -q                    # full suite (~20s, offline fixtures)
+python -m pytest -q                    # full suite (~9 min with the emulator + browser tests; offline)
 ruff check .                           # lint (config in pyproject.toml); --fix for autofixes
 python manage.py screenshot_ui         # UI screenshots + audit -> screenshots/report.md
 python manage.py screenshot_ui --target web   # same for the web viewer (needs the emulator)

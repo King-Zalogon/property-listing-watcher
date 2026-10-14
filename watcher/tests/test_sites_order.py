@@ -130,7 +130,8 @@ def test_run_preserves_order_and_correct_target(admin_client, sites, all_sites):
 
 
 def test_sorted_counts_use_one_query_even_with_many_sites(django_assert_num_queries, sites):
-    with django_assert_num_queries(1):
+    # The listing counts plus one query for every site's run history (Issue #225): constant, not per site.
+    with django_assert_num_queries(2):
         rows = sites_order.rows("active", "desc")
         assert [r["active"] for r in rows] == [100, 10, 2]
         assert [r["reserved"] for r in rows] == [100, 10, 2]

@@ -31,7 +31,7 @@ from .models import (
     SiteRun,
     WatchRun,
 )
-from .services import all_listings, manual_sync, run_log, sites_order
+from .services import all_listings, manual_sync, run_log, site_trends, sites_order
 from .services.config_repair import apply_proposal, dismiss_proposal
 from .services.manual_run import is_running, run_now
 from .services.matching import (
@@ -443,6 +443,26 @@ def sites_view(request):
         "pending_candidates": RosterCandidate.objects.filter(
             status=RosterCandidate.Status.NEEDS_REVIEW).count(),
         **_freshness_context(),
+    })
+
+
+@login_required
+def site_health_view(request, pk):
+    """One site's recent runs and whether it is below its usual numbers (Issue #225)."""
+    site = get_object_or_404(Site.objects.select_related("health"), pk=pk)
+    runs = site_trends.complete_runs(site)
+    recent = []
+    for sr in (SiteRun.objects.filter(site=site).select_related("run")
+               .order_by("-run__started_at", "-id")[:30]):
+        q = sr.quality_metrics or {}
+        cover = [q.get(k) for k in ("price_coverage", "area_coverage", "location_coverage", "type_coverage")]
+        recent.append({"sr": sr, "valid": q.get("valid_count", sr.seen if sr.outcome == SiteRun.Outcome.OK else None),
+                       "coverage": " / ".join("—" if v is None else f"{v:.0%}" for v in cover)
+                       if any(v is not None for v in cover) else ""})
+    return render(request, "watcher/site_health.html", {
+        "active": "sites", "site": site, "health": getattr(site, "health", None),
+        "issues": site_trends.degradations(runs), "baseline_runs": max(len(runs) - 1, 0),
+        "min_baseline": site_trends.MIN_BASELINE, "recent": recent, **_freshness_context(),
     })
 
 
