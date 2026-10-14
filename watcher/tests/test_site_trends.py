@@ -134,3 +134,20 @@ def test_health_page_without_history(client, django_user_model, site):
     page = client.get(f"/sites/{site.pk}/health/").content.decode()
     assert "This site has not run yet." in page and "Not enough history yet: 0 earlier complete runs" in page
     assert client.get("/sites/999/health/").status_code == 404
+
+
+def test_status_command_names_a_degraded_site(site):
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    _store(site, _history(area=0.45))
+    out = StringIO()
+    call_command("status", stdout=out)
+    assert "DEGRADED: surface coverage 45% (usually 89%)" in out.getvalue()
+    run = WatchRun.objects.create(started_at=timezone.now() + timedelta(hours=1))   # back to normal
+    SiteRun.objects.create(run=run, site=site, site_name=site.name, outcome=SiteRun.Outcome.OK, seen=71,
+                           quality_metrics=_run(valid=71, area=0.9).quality_metrics)
+    out = StringIO()
+    call_command("status", stdout=out)
+    assert "DEGRADED" not in out.getvalue()
