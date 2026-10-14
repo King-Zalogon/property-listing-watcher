@@ -32,6 +32,7 @@ def run_valuation(*, folds=4, alpha=model.ALPHA, dry_run=False):
     else:
         metrics = model.backtest(training, folds=folds, alpha=alpha)
         run.passed = metrics.passes(rows=len(training))
+        run.flags_shown = not run.passed and metrics.passes_flags(rows=len(training))
         if not run.passed:
             run.note = (f"backtest MAPE {metrics.mape:.1%}, coverage {metrics.coverage:.1%}: outside the gate "
                         f"(MAPE <= {model.GATE['max_mape']:.0%}, coverage {model.GATE['coverage']})")

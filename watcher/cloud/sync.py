@@ -119,13 +119,29 @@ NO_VALUATION = {"estimate_usd": None, "estimate_low_usd": None, "estimate_high_u
 
 def shown_valuations():
     """{listing id: estimate columns} from the latest valuation run, only if it passed its gate
-    (Issue #233): a model that failed its backtest shows nothing rather than wrong numbers."""
+    (Issue #233): a model that failed its backtest shows nothing rather than wrong numbers.
+
+    Flags only (``run.flags_shown``, option B, 2026-10-14): just the interval's floor, and
+    ``listing_rows`` keeps it only on listings priced under it. The viewer then says "below expected"
+    with no estimate or range, and the cloud never holds a price the model can't stand behind."""
     run = ValuationRun.objects.order_by("-created_at", "-id").first()
-    if run is None or not run.passed:
+    if run is None or not (run.passed or run.flags_shown):
         return {}
+    if not run.passed:
+        return {v.listing_id: {**NO_VALUATION, "estimate_low_usd": v.low_usd}
+                for v in ListingValuation.objects.filter(run=run)}
     return {v.listing_id: {"estimate_usd": v.estimate_usd, "estimate_low_usd": v.low_usd,
                            "estimate_high_usd": v.high_usd}
             for v in ListingValuation.objects.filter(run=run)}
+
+
+def _valuation_for(listing_id, valuations, usd_price):
+    """The estimate columns for one row; a flags-only floor only where the price is under it."""
+    v = valuations.get(listing_id, NO_VALUATION)
+    if v["estimate_usd"] is None and v["estimate_low_usd"] is not None:
+        if usd_price is None or not usd_price < v["estimate_low_usd"]:
+            return NO_VALUATION
+    return v
 
 
 def listing_rows():
@@ -154,7 +170,7 @@ def listing_rows():
             canonical_url=listing.canonical_url, operation_type=listing.operation_type,
             property_type=listing.property_type, neighborhood=listing.neighborhood,
             neighborhood_source=listing.neighborhood_source,
-            **valuations.get(listing.id, NO_VALUATION),
+            **_valuation_for(listing.id, valuations, obs.usd_price if obs else None),
             address_block=listing.address_block, source_agency=listing.source_agency,
             property_id=listing.property_id,
             market_since=market.get(listing.id, (listing.first_seen, False))[0],

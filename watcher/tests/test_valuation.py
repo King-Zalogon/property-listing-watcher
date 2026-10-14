@@ -52,6 +52,14 @@ def test_gate_rejects_a_bad_model():
     assert not model.Metrics(n=500, mape=0.1, coverage=0.8).passes(rows=50)
 
 
+def test_flags_need_a_calibrated_interval_but_not_the_estimate_accuracy():
+    """Option B (2026-10-14): MAPE 23% with 80% coverage shows flags only; a miscalibrated interval never."""
+    m = model.Metrics(n=500, mape=0.23, coverage=0.79)
+    assert not m.passes(rows=1000) and m.passes_flags(rows=1000)
+    assert not model.Metrics(n=500, mape=0.23, coverage=0.65).passes_flags(rows=1000)
+    assert not m.passes_flags(rows=100)
+
+
 def test_out_of_fold_never_estimates_a_unit_with_its_own_price():
     rows = synthetic.rows(n=400)
     target = rows[0]
