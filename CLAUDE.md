@@ -72,6 +72,8 @@ Read-only means:
 - `watcher/valuation/`: hedonic gradient-boosting price estimate with split-conformal intervals,
   temporal backtest and a quality gate (`value_listings`, offline only; model card in
   `docs/valuation/MODEL_CARD.md`; Issue #233).
+- `watcher/services/lifecycle.py`: the append-only `ListingEvent` log (first seen, price cuts/raises, status, relists, m2/rooms/barrio
+  changes) written by ingest; `lifecycle_facts` reads it; `rebuild_listing_events` backfills it from observations (Issue #244).
 - `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
   crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
   (price change, delisting), `matching`, `dedup`, `alerts`, `push_alerts` (Telegram/ntfy, Issue #239), `health_alerts`,

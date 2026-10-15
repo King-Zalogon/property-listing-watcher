@@ -22,7 +22,7 @@ from ..models import (
 from ..normalize import address_block_key, compute_cost_per_m2
 from ..platforms.attributes import attribute_coverage
 from ..platforms.registry import resolve_adapter
-from . import drift, site_quality
+from . import drift, lifecycle, site_quality
 from .changes import apply_delisting, detect_price_change
 from .run_quality import assess as assess_run_quality
 
@@ -103,6 +103,7 @@ def _upsert_listing(site, pl):
         return listing, True, None
 
     prev_status = listing.status
+    listing._before = {name: getattr(listing, name) for name in lifecycle.LISTING_FIELDS}   # for the event log
     listing.canonical_url = pl.canonical_url or listing.canonical_url
     listing.operation_type = pl.operation_type or listing.operation_type
     listing.property_type = pl.property_type or listing.property_type
@@ -339,7 +340,10 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         for pl in quality.accepted:
             seen_ids.add(pl.publication_id)
             listing, created, prev_status = _upsert_listing(site, pl)
-            _create_observation(listing, pl, fx)
+            old_obs = None if created else listing.observations.first()
+            new_obs = _create_observation(listing, pl, fx)
+            lifecycle.record_scrape(listing, created=created, previous_status=prev_status,
+                                    before=getattr(listing, "_before", {}), new_obs=new_obs, old_obs=old_obs)
             if created:
                 report.new_listings.append(listing)
                 continue
@@ -368,6 +372,7 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         # Delisting only on a fully successful enumeration (M1 Change #5).
         if result.complete and quality.verdict == "ok":
             report.delisted = apply_delisting(site, seen_ids, threshold)
+            lifecycle.record_delisting(report.delisted)
         elif quality.verdict != "suspect":
             reason = "incomplete enumeration: delisting skipped"
             report.note = (report.note + " | " if report.note else "") + reason
