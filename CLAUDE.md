@@ -20,6 +20,7 @@ python manage.py cloud_check           # diagnose the Supabase config
 python manage.py geocode_listings      # coordinates from Georef (live, laptop only; cached, resumable)
 python manage.py fx_backfill           # official/MEP/blue history into FxDaily (live, laptop only; idempotent)
 python manage.py value_listings        # train + backtest the valuation model, store estimates (offline)
+python manage.py market_index          # weekly market index per barrio from stored listings (offline)
 python manage.py synth_eval            # unknown-site config synthesizer vs known adapters (offline)
 scripts/check.sh                       # the merge gate: lint, tests, strict screenshots (--fast skips screenshots)
 scripts\check.ps1                      # same on native Windows (one-time: scripts\setup-local-stack.ps1, docs/DEV_SETUP.md)
@@ -70,6 +71,9 @@ Read-only means:
 - `watcher/valuation/`: hedonic gradient-boosting price estimate with split-conformal intervals,
   temporal backtest and a quality gate (`value_listings`, offline only; model card in
   `docs/valuation/MODEL_CARD.md`; Issue #233).
+- `watcher/market/`: the private market index per barrio (`index.py`: weekly USD/m² median and
+  quartiles, inventory, new, removed, price-cut share, Kaplan–Meier days on market; per Property,
+  sale homes in CABA, medians only from `MIN_N` units; `market_index`; Issue #234).
 - `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
   crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
   (price change, delisting), `matching`, `dedup`, `alerts`, `push_alerts` (Telegram/ntfy, Issue #239), `health_alerts`,

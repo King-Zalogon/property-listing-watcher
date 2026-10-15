@@ -783,3 +783,30 @@ class FxDaily(models.Model):
 
     def __str__(self):
         return f"{self.date} {self.kind}: {self.mid}"
+
+
+class MarketIndex(models.Model):
+    """One week of the private market index for a barrio, or a barrio × kind (Issue #234).
+
+    Built by ``manage.py market_index`` from stored listings (watcher/market/index.py); the
+    medians are None under ``MIN_N`` units."""
+
+    week_end = models.DateTimeField()
+    barrio = models.CharField(max_length=60)
+    kind = models.CharField(max_length=20, blank=True, help_text='"" = every home in the barrio.')
+    active = models.PositiveIntegerField()
+    usd_m2_median = models.FloatField(null=True, blank=True)
+    usd_m2_p25 = models.FloatField(null=True, blank=True)
+    usd_m2_p75 = models.FloatField(null=True, blank=True)
+    new = models.PositiveIntegerField(default=0)
+    removed = models.PositiveIntegerField(default=0)
+    cut_share = models.FloatField(null=True, blank=True)
+    dom_median_days = models.FloatField(null=True, blank=True)
+    computed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-week_end", "barrio", "kind"]
+        constraints = [models.UniqueConstraint(fields=["week_end", "barrio", "kind"], name="market_index_one_row")]
+
+    def __str__(self):
+        return f"{self.week_end:%Y-%m-%d} {self.barrio} {self.kind or 'all'}: {self.usd_m2_median}"
