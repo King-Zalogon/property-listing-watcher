@@ -1,5 +1,5 @@
 // Property Watcher web viewer: hash-routed single page over the cloud copy.
-//   #/                 matches (filters in the hash query: show, sort, search, hide_seen)
+//   #/                 matches (filters in the hash query: show, sort, search, hide_seen, deal=below)
 //   #/listing/<id>     one listing: price history, triage, note
 //   #/all              every active listing, matching or not (filter: no neighborhood)
 //   #/searches         the search criteria (filters): edit, add, delete; the laptop applies them
@@ -435,6 +435,11 @@ async function renderMatches(params) {
     && drops.get(r.id) && new Date(drops.get(r.id)) > baseline) : [];
   const changedOnly = params.get("changed") === "1";
   if (changedOnly) visible = visible.filter((r) => sinceNew.includes(r) || sinceDrops.includes(r));
+  // Below what the valuation expects (#233): an estimate's range or, with option B, just the flag.
+  const isBelow = (r) => ["below", "flag"].includes(dealPosition(r));
+  const belowCards = groupByProperty(visible.filter(isBelow)).length;
+  const belowOnly = params.get("deal") === "below";
+  if (belowOnly) visible = visible.filter(isBelow);
   const dir = params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") : SORTS[sort][2];
   // What the toggle would hide: cards whose lead is seen (ticking a card marks all its listings).
   const seenCount = groupByProperty(visible).filter((g) => triageOf(g.lead).seen).length;
@@ -478,7 +483,10 @@ async function renderMatches(params) {
         el("option", { value: "" }, t("matches.all_searches")),
         searches.map((s) => el("option", { value: s, selected: s === search }, s)))) : null,
     el("label", { class: "inline-field" }, t("matches.sort"), sortSelect), dirButton,
-    el("div", { class: "segmented", role: "group", "aria-label": t("matches.seen_group") }, hideSeenBtn));
+    el("div", { class: "segmented", role: "group", "aria-label": t("matches.seen_group") }, hideSeenBtn,
+      belowCards || belowOnly ? el("button", { type: "button", id: "below-only", class: belowOnly ? "on" : "",
+        "aria-pressed": String(belowOnly), title: t("matches.below_only_title"),
+        onclick: () => update("deal", belowOnly ? null : "below") }, t("matches.below_only", { count: num(belowCards) })) : null));
 
   renderNewBadge(true);
   const strip = baseline && (sinceNew.length || sinceDrops.length)
