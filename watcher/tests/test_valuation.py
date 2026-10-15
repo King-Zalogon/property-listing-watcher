@@ -292,3 +292,15 @@ def test_cycle_retrains_before_the_push_when_due(db, settings, monkeypatch):
     assert len(calls) == 1                          # ran today: not again
     call_command("cycle", "--no-cloud", "--no-crawl", stdout=StringIO())
     assert len(calls) == 1
+
+
+def test_status_reports_the_valuation_state(db):
+    from io import StringIO
+
+    out = StringIO()
+    call_command("status", stdout=out)
+    assert "Valuation: never run" in out.getvalue()
+    ValuationRun.objects.create(rows=3800, passed=False, flags_shown=True, metrics={"mape": 0.232, "coverage": 0.794})
+    out = StringIO()
+    call_command("status", stdout=out)
+    assert "3800 units, MAPE 23.2%, coverage 79.4%; viewer shows 'below expected' flags only" in out.getvalue()
