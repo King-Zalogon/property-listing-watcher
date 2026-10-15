@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("watcher", "0037_site_compliance"),
+        ("watcher", "0038_site_drift"),
     ]
 
     operations = [
