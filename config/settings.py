@@ -152,6 +152,8 @@ WATCHER = {
     "FX_BACKFILL_EVERY_DAYS": int(os.environ.get("PW_FX_BACKFILL_EVERY_DAYS", "7")),
     # cycle retrains the valuation model (offline, CPU only) when the last run is older than this; 0 = by hand (#233).
     "VALUATION_EVERY_DAYS": int(os.environ.get("PW_VALUATION_EVERY_DAYS", "1")),
+    # cycle rebuilds the weekly market index per barrio (offline) when older than this; 0 = by hand (#234).
+    "MARKET_INDEX_EVERY_DAYS": int(os.environ.get("PW_MARKET_INDEX_EVERY_DAYS", "1")),
     # Instant push alerts (Issue #239): opt-in, off unless PW_PUSH names a channel.
     # "telegram", "ntfy" or "telegram,ntfy". Secrets stay in .env.
     "PUSH_CHANNELS": [c.strip().lower() for c in os.environ.get("PW_PUSH", "").split(",") if c.strip()],
