@@ -27,6 +27,14 @@ class RobotsPolicy:
         """Represent an unreachable robots.txt separately from an empty file."""
         return cls("", user_agent, deny_all=True)
 
+    @property
+    def crawl_delay(self):
+        """Seconds the site asks between requests (``Crawl-delay``), or None."""
+        if self._deny_all or self._allow_all:
+            return None
+        delay = self._parser.crawl_delay(self.user_agent)
+        return float(delay) if delay else None
+
     def allowed(self, url):
         if self._deny_all:
             return False

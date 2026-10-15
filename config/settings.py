@@ -101,7 +101,9 @@ LOGIN_URL = "/admin/login/"
 # ---------------------------------------------------------------------------
 WATCHER = {
     # Honest, contactable User-Agent (kickstart §3.2).
-    "USER_AGENT": "PropertyWatcher/0.1 (personal use; zalogonking@gmail.com)",
+    # With PW_BOT_URL (the "about this bot" page, web/bot.html on the viewer's domain) the UA links to it.
+    "USER_AGENT": "PropertyWatcher/0.1 (personal use; zalogonking@gmail.com"
+                  + (f"; +{os.environ['PW_BOT_URL'].strip()}" if os.environ.get("PW_BOT_URL", "").strip() else "") + ")",
     # Politeness: minimum seconds between requests to the same site.
     "REQUEST_DELAY_SECONDS": 5.0,
     "REQUEST_TIMEOUT_SECONDS": 30.0,
