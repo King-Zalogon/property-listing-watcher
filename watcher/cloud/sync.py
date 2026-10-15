@@ -209,6 +209,33 @@ def listing_rows():
     return full, gone
 
 
+def market_index_rows(weeks=12):
+    """The latest ``weeks`` weeks of the market index (Issue #234), as cloud rows."""
+    from ..models import MarketIndex
+
+    ends = sorted(set(MarketIndex.objects.values_list("week_end", flat=True)), reverse=True)[:weeks]
+    now = timezone.now()
+    return [_row(week_end=m.week_end, barrio=m.barrio, kind=m.kind, active=m.active,
+                 usd_m2_median=m.usd_m2_median, usd_m2_p25=m.usd_m2_p25, usd_m2_p75=m.usd_m2_p75,
+                 new_units=m.new, removed=m.removed, cut_share=m.cut_share,
+                 dom_median_days=m.dom_median_days, synced_at=now)
+            for m in MarketIndex.objects.filter(week_end__in=ends)]
+
+
+def _push_market_index(client, report):
+    """Upsert the index; a project without the table yet (migration 20261015000000 not applied)
+    gets a note, not a failed push: everything else still syncs."""
+    rows = market_index_rows()
+    if not rows:
+        return 0
+    try:
+        return client.upsert("market_index", rows, on_conflict="week_end,barrio,kind")
+    except CloudError as exc:
+        report.warnings.append("market index not pushed: apply supabase/migrations/20261015000000_market_index.sql "
+                            f"in the SQL Editor ({str(exc)[:120]})")
+        return 0
+
+
 def price_point_rows(since):
     """Change points for listings observed since ``since`` (all when None)."""
     obs = Observation.objects.all()
@@ -363,6 +390,7 @@ def push(client, report=None):
     report.pushed["price_points"] = client.upsert(
         "price_points", price_point_rows(_get("prices_pushed_at")), on_conflict="listing_id,at")
     report.pushed["runs"] = client.upsert("runs", list(run_rows()))
+    report.pushed["market_index"] = _push_market_index(client, report)
     owner = owner_id(client, report)
     if owner:
         # The database needs to know who runs the laptop: that person is an admin (Issue #162).

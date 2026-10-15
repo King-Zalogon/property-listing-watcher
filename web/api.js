@@ -189,6 +189,8 @@ export const api = {
     return rows[0] || null;
   },
   pricePoints: (id) => rest(`/price_points?listing_id=eq.${encodeURIComponent(id)}&order=at.asc`),
+  // The weekly market index per barrio, every home ("" kind), newest weeks first (Issue #234).
+  marketIndex: () => restAll("/market_index?kind=eq.&order=week_end.desc,barrio.asc"),
   sites: () => rest("/sites?order=name.asc"),
   runs: () => rest("/runs?order=started_at.desc&limit=30"),
   // Which version the laptop (or the hosted runner) last pushed with, as recorded in sync_meta (Issue #180).

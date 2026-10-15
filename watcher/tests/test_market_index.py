@@ -97,3 +97,19 @@ def test_the_command_stores_the_weeks_idempotently(site):
     assert count >= 2
     call_command("market_index", "--weeks", "2", stdout=StringIO())
     assert MarketIndex.objects.count() == count
+
+
+def test_cycle_rebuilds_the_index_daily_before_the_push(site, settings, monkeypatch):
+    settings.WATCHER = {**settings.WATCHER, "MARKET_INDEX_EVERY_DAYS": 1, "REQUEST_DELAY_SECONDS": 0}
+    monkeypatch.setattr("watcher.management.commands.cycle.call_command", lambda *a, **k: None)
+    for i in range(10):
+        _unit(site, f"a{i}", 2000 + 100 * i, days_ago=60)
+    out = StringIO()
+    call_command("cycle", "--no-cloud", stdout=out)
+    assert "== market index" in out.getvalue() and MarketIndex.objects.exists()
+    out = StringIO()
+    call_command("cycle", "--no-cloud", stdout=out)
+    assert "== market index" not in out.getvalue()          # rebuilt today: not again
+    settings.WATCHER = {**settings.WATCHER, "MARKET_INDEX_EVERY_DAYS": 0}
+    MarketIndex.objects.all().delete()
+    assert not index.due()

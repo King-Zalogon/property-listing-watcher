@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList } from "../../../web/agency-list.js";
 import { niceTicks } from "../../../web/chart.js";
 import { DICT, LANGS, t } from "../../../web/i18n.js";
+import { marketTable } from "../../../web/market.js";
 import { priceSignals } from "../../../web/negotiation.js";
 import { pageCount, pageWindow } from "../../../web/pager.js";
 import { ago, safeUrl } from "../../../web/ui.js";
@@ -112,4 +113,23 @@ test("negotiation facts: cuts, raises, total move and time since the last cut", 
     { at: d("2026-10-01"), price: 105000, currency: "USD" },
   ], now);
   assert.deepEqual([fx.cuts, fx.firstPrice, fx.currency], [1, 110000, "USD"]);
+});
+
+test("market table: each barrio's latest week and its change against four weeks earlier", () => {
+  const w = (d, barrio, median, extra = {}) => ({ week_end: `2026-${d}T03:00:00Z`, barrio, kind: "", active: 20,
+    usd_m2_median: median, usd_m2_p25: null, usd_m2_p75: null, new_units: 1, removed: 0, cut_share: "0.25",
+    dom_median_days: null, ...extra });
+  const rows = [
+    w("09-14", "Villa Urquiza", "2500"), w("09-21", "Villa Urquiza", "2550"),
+    w("10-12", "Villa Urquiza", "2600", { active: 40 }),
+    { ...w("10-12", "Villa Urquiza", "2000"), kind: "ph" },              // a kind row: not in the barrio table
+    w("10-12", "Coghlan", null, { active: 6 }),                          // under 10 units: no median, no change
+  ];
+  const [vu, cog] = marketTable(rows);
+  assert.equal(vu.barrio, "Villa Urquiza");
+  assert.equal(vu.median, 2600);
+  assert.equal(vu.active, 40);
+  assert.ok(Math.abs(vu.changePct - ((2600 - 2500) / 2500) * 100) < 1e-9);   // vs 09-14, the newest week >= 4 weeks back
+  assert.equal(vu.cutShare, 0.25);
+  assert.deepEqual([cog.barrio, cog.median, cog.changePct], ["Coghlan", null, null]);
 });

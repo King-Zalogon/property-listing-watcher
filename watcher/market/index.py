@@ -199,3 +199,16 @@ def rebuild(weeks=12, now=None):
             new=r.new, removed=r.removed, cut_share=r.cut_share, dom_median_days=r.dom_median_days)
             for r in rows], batch_size=500)
     return rows
+
+
+def due(now=None):
+    """True when the index was not rebuilt within ``MARKET_INDEX_EVERY_DAYS`` (0 = only by hand)."""
+    from django.conf import settings
+
+    from ..models import MarketIndex
+
+    every = settings.WATCHER.get("MARKET_INDEX_EVERY_DAYS", 1)
+    if every <= 0:
+        return False
+    latest = MarketIndex.objects.order_by("-computed_at").values_list("computed_at", flat=True).first()
+    return latest is None or latest < (now or timezone.now()) - timedelta(days=every) + timedelta(hours=1)

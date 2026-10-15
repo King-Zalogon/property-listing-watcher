@@ -117,6 +117,8 @@ def build_demo_data():
         listings=23, with_price=23, known=24, found_again=22, complete=True,
         page_url="https://elitepropiedades.com.ar/venta/")
 
+    _demo_market(now)
+
     SearchCriteria.objects.create(
         name="Villa Urquiza — venta USD 45–80k", neighborhoods=["Villa Urquiza"],
         operation_type=Operation.SALE, price_currency=Currency.USD,
@@ -236,6 +238,24 @@ def _demo_quality(key, seen, started, now):
     area = 0.45 if key == "hakim" and recent else 0.9
     return {"listing_count": seen, "valid_count": seen, "price_coverage": 1.0, "area_coverage": area,
             "location_coverage": 1.0, "type_coverage": 1.0}
+
+
+def _demo_market(now):
+    """Five weeks of the market index (Issue #234) for three barrios: a falling median, a rising one,
+    and one under the 10-unit minimum (no median, no change). Demo numbers, not the real market."""
+    from ..market.index import week_ends
+    from ..models import MarketIndex
+
+    series = {"Villa Urquiza": (42, [2710, 2690, 2680, 2650, 2620], 0.31, 74),
+              "Coghlan": (18, [2950, 2960, 2990, 3010, 3040], 0.17, 58),
+              "Saavedra": (7, [None] * 5, None, None)}
+    for i, end in enumerate(week_ends(5, now)):
+        for barrio, (active, medians, cuts, dom) in series.items():
+            med = medians[i]
+            MarketIndex.objects.create(
+                week_end=end, barrio=barrio, kind="", active=active + i if med else active, usd_m2_median=med,
+                usd_m2_p25=med * 0.88 if med else None, usd_m2_p75=med * 1.12 if med else None,
+                new=2 + i % 3, removed=1 + i % 2, cut_share=cuts, dom_median_days=dom)
 
 
 def _demo_runs(sites, now):
