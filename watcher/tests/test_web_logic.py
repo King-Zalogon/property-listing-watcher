@@ -62,3 +62,30 @@ def test_agency_urls_normalize_the_same_way_in_js_and_python():
     js = _js("import { normalizeAgencyUrl } from './web/agency-list.js';"
              f"console.log(JSON.stringify({json.dumps(cases)}.map(normalizeAgencyUrl)));")
     assert js == [normalize_url(u) for u in cases]
+
+
+def test_negotiation_facts_are_the_same_rule_in_js_and_python():
+    """web/negotiation.js (listing page) and price_history.price_signals (push alerts), Issue #235."""
+    from datetime import UTC, datetime, timedelta
+    from decimal import Decimal
+
+    from watcher.services.price_history import PricePoint, price_signals
+
+    now = datetime(2026, 10, 14, 12, tzinfo=UTC)
+    histories = [
+        [(30, 100000, "USD")],
+        [(40, 100000, "USD"), (20, 95000, "USD"), (10, 97000, "USD"), (5, 90000, "USD")],
+        [(70, 150000000, "ARS"), (40, 110000, "USD"), (13, 105000, "USD")],
+        [(9, 80000, "USD"), (8, 85000, "USD"), (0, 79000, "USD")],
+    ]
+    js_in = [[{"at": (now - timedelta(days=d)).isoformat(), "price": p, "currency": c} for d, p, c in h]
+             for h in histories]
+    js = _js("import { priceSignals } from './web/negotiation.js';"
+             f"const now = new Date({json.dumps(now.isoformat())});"
+             f"console.log(JSON.stringify({json.dumps(js_in)}.map((h) => priceSignals("
+             "h.map((p) => ({ at: new Date(p.at), price: p.price, currency: p.currency })), now))));")
+    for h, got in zip(histories, js, strict=True):
+        py = price_signals([PricePoint(now - timedelta(days=d), Decimal(p), c) for d, p, c in h], now)
+        assert (got["cuts"], got["raises"], got["daysSinceLastCut"], got["daysToFirstCut"], got["currency"]) == \
+            (py.cuts, py.raises, py.days_since_last_cut, py.days_to_first_cut, py.currency), h
+        assert got["totalPct"] == pytest.approx(py.total_pct), h

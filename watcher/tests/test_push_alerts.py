@@ -132,6 +132,21 @@ def test_flags_only_say_below_expected_without_a_price(world, transport, ntfy):
     assert not any("rango" in m or "72.000" in m for m in bodies.values())
 
 
+def test_the_message_states_the_price_cuts_like_the_listing_page(world, transport, ntfy):
+    """Issue #235: the same facts as the viewer's Negociación card, in one line."""
+    from datetime import timedelta
+
+    li = _listing(world["Hakim"], "1", 84000)
+    first = li.observations.get()
+    Observation.objects.filter(pk=first.pk).update(scraped_at=NOON - timedelta(days=12))
+    for days, price in ((8, 82000), (0, 78500)):
+        Observation.objects.create(listing=li, native_price=Decimal(price), native_currency="USD",
+                                   covered_m2=Decimal("50"), surface_kind="covered",
+                                   scraped_at=NOON - timedelta(days=days))
+    run_push_alerts([], channels=[ntfy], now=NOON)
+    assert "Bajó 2 veces (-6,5% desde el primer precio) · última baja hoy" in _bodies(transport)[0]["message"]
+
+
 def test_price_cut_pushes_once_per_unit_and_price(world, transport, ntfy):
     li = _listing(world["Hakim"], "1", 70000)
     run_push_alerts([], channels=[ntfy], now=NOON)
