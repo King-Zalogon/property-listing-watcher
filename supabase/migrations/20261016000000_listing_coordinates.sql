@@ -14,7 +14,8 @@ alter table public.listings
   add column if not exists lat double precision check (lat is null or lat between -90 and 90),
   add column if not exists lon double precision check (lon is null or lon between -180 and 180);
 
--- squawk-ignore require-concurrent-index-creation  (a few thousand rows; migrations run in a transaction)
+-- A few thousand rows, and migrations run in a transaction, so no CONCURRENTLY.
+-- squawk-ignore require-concurrent-index-creation
 create index if not exists listings_geo_idx on public.listings (lat, lon) where lat is not null;
 
 create or replace function public.listings_near(p_lat double precision, p_lon double precision,
