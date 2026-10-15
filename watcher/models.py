@@ -428,6 +428,28 @@ class SiteCompliance(models.Model):
         return f"compliance[{self.site_id}]"
 
 
+class SiteDrift(models.Model):
+    """Has the site's catalog page changed shape? (Issue #250.)
+
+    ``baseline_shape`` is the structural fingerprint (``fetch/shape.py``) of the first catalog page of the last
+    healthy run. A run whose page is too different raises ``flagged`` *before* a parser fails; the flag clears when
+    the structure comes back, or once the new structure has produced ``ADOPT_AFTER`` clean runs in a row (then it
+    becomes the baseline)."""
+
+    site = models.OneToOneField(Site, on_delete=models.CASCADE, related_name="drift")
+    baseline_shape = models.JSONField(default=list, blank=True)
+    baseline_at = models.DateTimeField(null=True, blank=True)
+    candidate_shape = models.JSONField(default=list, blank=True)
+    candidate_runs = models.PositiveSmallIntegerField(default=0)
+    similarity = models.FloatField(null=True, blank=True)
+    flagged = models.BooleanField(default=False)
+    flagged_at = models.DateTimeField(null=True, blank=True)
+    reason = models.TextField(blank=True)
+
+    def __str__(self):
+        return f"drift[{self.site_id}] {'FLAGGED' if self.flagged else 'ok'}"
+
+
 class SiteConfig(models.Model):
     """How to read a non-platform (or preset) site, for GenericConfigAdapter.
 
@@ -553,6 +575,7 @@ class Notification(models.Model):
         SITE_PAUSED = "site_paused", "Site paused (anomaly)"
         STALE = "stale", "Site stale (no recent success)"
         DEGRADED = "degraded", "Site degraded (below its usual listings or coverage)"
+        DRIFT = "drift", "Site page structure changed"
         FX_UNAVAILABLE = "fx_unavailable", "FX rate unavailable"
         # Instant push (Issue #239), keyed per unit (Property), not per listing.
         PUSH_NEW = "push_new", "Pushed: new unit"

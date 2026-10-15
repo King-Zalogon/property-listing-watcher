@@ -18,6 +18,7 @@ from .exceptions import CrawlBudgetExceeded
 from .netguard import check_url
 from .politeness import HostPacer, parse_retry_after
 from .robots import load_robots
+from .shape import page_shape
 
 # Transient statuses worth a backoff+retry.
 _RETRY_STATUSES = {429, 500, 502, 503, 504}
@@ -37,6 +38,8 @@ class CrawlTelemetry:
     retry_count: int = 0
     http_error_count: int = 0
     last_progress: str = ""
+    # Structural fingerprint of the first catalog page read in this crawl (Issue #250); None until then.
+    entry_shape: list = None
 
     @property
     def elapsed_seconds(self):
@@ -122,7 +125,11 @@ class Fetcher:
             time.sleep(wait)
 
     def _note_answer(self, url, resp, started):
-        """Feed the host pacer: status, how long the answer took and any Retry-After."""
+        """Feed the host pacer (status, how long it took, Retry-After) and keep the crawl's first page shape."""
+        telemetry = self._crawl_telemetry
+        if (telemetry is not None and telemetry.entry_shape is None and resp.status_code == 200
+                and not urlsplit(str(url)).path.endswith("/robots.txt")):
+            telemetry.entry_shape = page_shape(resp.text, resp.headers.get("content-type", ""))
         self.pacer.record(_site_host(url), resp.status_code, time.monotonic() - started,
                           parse_retry_after(resp.headers.get("retry-after")))
 
