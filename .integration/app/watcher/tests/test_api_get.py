@@ -112,7 +112,7 @@ class _Fetcher:
     def __init__(self, pages):
         self.pages, self.calls = pages, []
 
-    def get(self, url, headers=None, check_robots=True):
+    def get(self, url, headers=None, check_robots=True, redirect_guard=None):
         self.calls.append(url)
         body = self.pages.get(url)
         return FakeResponse(body) if body is not None else FakeResponse("", status_code=404)

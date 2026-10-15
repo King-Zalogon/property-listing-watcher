@@ -22,7 +22,7 @@ ADOPT_AFTER = 3          # clean runs on the new structure before it becomes the
 REFRESH_ABOVE = 0.9      # a page this similar to the baseline refreshes it (tracks small, benign evolution)
 
 
-def min_similarity():  # noqa: D103
+def min_similarity():
     return settings.WATCHER.get("DRIFT_MIN_SIMILARITY", 0.7)
 
 
