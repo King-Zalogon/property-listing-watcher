@@ -9,6 +9,7 @@ import { api, ApiError, currentEmail, currentUserId, isConfigured, isSignedIn, s
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
 import { renderFeedback } from "./feedback.js";
 import { priceChart } from "./chart.js";
+import { marketTable } from "./market.js";
 import { priceSignals } from "./negotiation.js";
 import { getLang, getLocale, hasChosenLang, setLang, t } from "./i18n.js";
 import { noSearchBanner, renderStart, renderWelcomePage, welcomeCard } from "./onboarding.js";
@@ -85,6 +86,7 @@ async function route() {
   try {
     if (path.startsWith("/listing/")) await renderListing(path.split("/")[2]);
     else if (path === "/all") await renderAll(params);
+    else if (path === "/market") await renderMarket();
     else if (path === "/feedback") await renderFeedback(main, () => seq === routeSeq);
     else if (path === "/account") await renderAccount();
     else if (path === "/start") await renderStart(main, () => seq === routeSeq);
@@ -988,6 +990,39 @@ function siteLinks(site) {
   const sameAsName = host.replace(/^www\./, "") === (site.name || "").replace(/^www\./, "");
   return el("div", {}, link(site.name),
     host && !sameAsName ? el("div", { class: "kind" }, link(host)) : null);
+}
+
+// ---- market (Issue #234) ------------------------------------------------------------
+
+async function renderMarket() {
+  const seq = routeSeq;
+  const [rows, fresh] = await Promise.all([api.marketIndex(), freshnessLine()]);
+  const table = marketTable(rows);
+  const dash = (v, fmt) => (v === null || v === undefined ? el("span", { class: "muted" }, "—") : fmt(v));
+  const body = table.map((r) => el("tr", {},
+    el("td", { class: "stack-head", "data-label": "" }, r.barrio),
+    el("td", { class: "num", "data-label": t("market.active") }, num(r.active)),
+    el("td", { class: "num", "data-label": t("market.median") }, dash(r.median, (v) => `USD ${num(v)}`)),
+    el("td", { class: "num", "data-label": t("market.range") }, dash(r.p25, () => `${num(r.p25)}–${num(r.p75)}`)),
+    el("td", { class: "num", "data-label": t("market.change") }, dash(r.changePct, (v) =>
+      el("span", { class: `badge ${v < 0 ? "badge-down" : "badge-up"}` }, pct(v)))),
+    el("td", { class: "num", "data-label": t("market.new") }, num(r.newUnits)),
+    el("td", { class: "num", "data-label": t("market.removed") }, num(r.removed)),
+    el("td", { class: "num", "data-label": t("market.cuts") }, dash(r.cutShare, (v) => `${num(Math.round(v * 100))}%`)),
+    el("td", { class: "num", "data-label": t("market.dom") }, dash(r.domDays, (v) => t("market.days", { count: num(v) })))));
+  paintRoute(seq,
+    el("h1", {}, t("market.title")),
+    el("p", { class: "sub" }, t("market.sub")),
+    fresh,
+    table.length
+      ? [el("p", { class: "muted kind" }, t("market.week", { date: fmtDate(table[0].weekEnd) })),
+        el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "market-table" },
+          el("thead", {}, el("tr", {}, ["market.barrio", "market.active", "market.median", "market.range", "market.change",
+            "market.new", "market.removed", "market.cuts", "market.dom"].map((key, i) =>
+            el("th", { class: i ? "num" : "", scope: "col" }, t(key))))),
+          el("tbody", {}, body))),
+        el("p", { class: "kind" }, t("market.legend"))]
+      : el("p", { class: "empty" }, t("market.empty")));
 }
 
 async function renderSites() {

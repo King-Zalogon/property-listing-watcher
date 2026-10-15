@@ -38,7 +38,7 @@ VIEWER = "viewer@example.com"
 STRANGER = "stranger@example.com"
 ANA = "ana@example.com"
 TABLES = ("viewers, sites, listings, price_points, triage, runs, site_requests, sync_meta, "
-          "search_criteria, run_requests, user_state")
+          "search_criteria, run_requests, user_state, market_index")
 PORTAL_OWNER = "portal-owner@example.com"
 PORTAL_DIRECT = "portal-direct@example.com"
 PORTAL_GROUP = "portal-group@example.com"
@@ -2185,3 +2185,39 @@ def test_flags_only_push_just_the_floor_and_only_under_it(sb, cloud, match_world
     with _as(sb, VIEWER) as viewer:
         [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
     assert (row["estimate_low_usd"], row["estimate_usd"], row["estimate_high_usd"]) == (None, None, None)
+
+
+def test_the_market_index_reaches_viewers_only(sb, cloud):
+    """Issue #234: the weekly index per barrio is pushed for the Mercado page; RLS keeps it to viewers."""
+    from watcher.models import MarketIndex
+
+    end = timezone.now().replace(microsecond=0)
+    MarketIndex.objects.create(week_end=end, barrio="Villa Urquiza", kind="", active=42, usd_m2_median=2620.5,
+                               usd_m2_p25=2300, usd_m2_p75=2900, new=3, removed=2, cut_share=0.31,
+                               dom_median_days=74)
+    MarketIndex.objects.create(week_end=end, barrio="Saavedra", kind="", active=7)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        rows = viewer.get("/market_index", params={"order": "barrio.asc"}).json()
+    assert [(r["barrio"], r["active"], r["new_units"]) for r in rows] == [("Saavedra", 7, 0), ("Villa Urquiza", 42, 3)]
+    assert float(rows[1]["usd_m2_median"]) == 2620.5 and rows[0]["usd_m2_median"] is None
+    with _as(sb, STRANGER) as stranger:
+        assert stranger.get("/market_index").json() == []
+    push(cloud)                                             # idempotent: same weeks, same rows
+    assert sb.psql("select count(*) from market_index") == "2"
+
+
+def test_a_project_without_the_market_table_still_syncs_the_rest(sb, cloud, match_world):
+    """Before the owner applies the migration the push says so and everything else still goes up."""
+    from watcher.cloud.sync import SyncReport, _push_market_index
+    from watcher.models import MarketIndex
+
+    MarketIndex.objects.create(week_end=timezone.now(), barrio="Villa Urquiza", kind="", active=42)
+    sb.psql("alter table public.market_index rename to market_index_later;")
+    try:
+        report = SyncReport()
+        assert _push_market_index(cloud, report) == 0
+        assert "apply supabase/migrations/20261015000000_market_index.sql" in report.warnings[0]
+        assert push(cloud).pushed["listings"] >= 1          # the rest of the push is untouched
+    finally:
+        sb.psql("alter table public.market_index_later rename to market_index;")

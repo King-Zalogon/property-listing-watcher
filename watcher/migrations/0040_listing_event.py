@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('watcher', '0038_site_drift'),
+        ('watcher', '0039_market_index'),
     ]
 
     operations = [

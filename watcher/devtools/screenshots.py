@@ -55,6 +55,7 @@ WEB_PAGES = {
     "login": "/?p=login#/",
     "matches": "/?p=matches#/",
     "all": "/?p=all#/all",
+    "market": "/?p=market#/market",
     "searches": "/?p=searches#/searches",
     "welcome": "/?p=welcome#/welcome",
     "start": "/?p=start#/start",

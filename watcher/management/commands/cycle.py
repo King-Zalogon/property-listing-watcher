@@ -22,6 +22,7 @@ from watcher.cloud.client import CloudClient, CloudError, is_configured
 from watcher.cloud.site_requests import MAX_PER_CYCLE, MAX_REQUEST_LIMIT, process_site_requests
 from watcher.cloud.state import StateLease, publish_snapshot, restore_snapshot
 from watcher.cloud.sync import SyncReport, pull, push
+from watcher.market import index as market
 from watcher.models import WatchRun
 from watcher.services import crawl_lock, preflight
 from watcher.services.currency import backfill, backfill_due, mark_backfilled
@@ -80,6 +81,8 @@ class Command(BaseCommand):
             if not opts["no_crawl"] and valuation_due():
                 # Offline (CPU only), before the push so the viewer gets this run's estimates or flags.
                 self._step("valuation", failures, self._valuation)
+            if not opts["no_crawl"] and market.due():
+                self._step("market index", failures, self._market_index)   # offline, before the push
             if cloud:
                 self._step("push", failures, lambda: push(client).line())
         finally:
@@ -171,6 +174,11 @@ class Command(BaseCommand):
                 self._step("fx history", failures, self._fx_history)
         except crawl_lock.CrawlBusy as exc:
             self.stdout.write(self.style.WARNING(f"{exc} Skipping site requests and crawl this cycle."))
+
+    def _market_index(self):
+        """The weekly market index per barrio (Issue #234), rebuilt daily for the viewer's Mercado page."""
+        rows = market.rebuild()
+        return f"{len(rows)} row(s) over {len({r.week_end for r in rows})} week(s)"
 
     def _valuation(self):
         """Retrain and re-estimate (Issue #233): new listings get an estimate or a "below expected"

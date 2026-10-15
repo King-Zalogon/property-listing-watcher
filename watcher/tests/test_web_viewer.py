@@ -256,6 +256,21 @@ def test_the_estimate_and_where_the_asking_price_falls(page, cloud):
     expect(stat).to_contain_text("not closing prices")
 
 
+def test_the_market_page_shows_each_barrio_and_says_when_there_are_too_few(page, cloud):
+    """Issue #234: the demo index has Villa Urquiza falling, Coghlan rising, Saavedra under 10 units."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.locator("[data-nav=market]").click()
+    table = page.locator("#market-table")
+    expect(table.locator("tbody tr")).to_have_count(3)
+    vu = table.locator("tr", has_text="Villa Urquiza")
+    expect(vu).to_contain_text("USD 2,620")
+    expect(vu.locator(".badge-down")).to_contain_text("-3.3%")
+    expect(table.locator("tr", has_text="Coghlan").locator(".badge-up")).to_contain_text("+3.1%")
+    expect(table.locator("tr", has_text="Saavedra")).to_contain_text("—")
+    expect(page.locator("main")).to_contain_text("fewer than 10 units")
+
+
 def test_matches_can_show_only_the_units_below_expected(page, cloud):
     """#233: a toggle keeps only the cards under the valuation (range or flag), and remembers it in the URL."""
     _sign_in(page)
