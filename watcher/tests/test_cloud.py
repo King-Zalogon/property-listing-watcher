@@ -309,6 +309,40 @@ def test_push_carries_where_the_barrio_comes_from(sb, cloud, match_world):
     assert row["neighborhood_source"] == "inferred"
 
 
+def test_push_carries_the_coordinates_and_listings_near_finds_by_distance(sb, cloud, match_world):
+    """Issue #224: lat/lon reach the cloud; listings_near measures real distance, nearest first."""
+    # Plaza Italia, Palermo (-34.5809, -58.4204); the listing is ~220 m away, a second one ~2 km away.
+    Listing.objects.filter(pk=match_world.pk).update(lat=-34.5829, lon=-58.4204)
+    push(cloud)
+    far = match_world.id + 1000
+    sb.psql(f"insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, status, "
+            f"first_seen, lat, lon) values ({far}, (select min(id) from sites), 'far', 'Belgrano', 'Departamento', "
+            f"'Lejos 1', 'active', now(), -34.5629, -58.4604), "
+            f"({far + 1}, (select min(id) from sites), 'nocoords', 'X', 'Departamento', 'Sin 1', 'active', now(), null, null), "
+            f"({far + 2}, (select min(id) from sites), 'gone', 'X', 'Departamento', 'Gone 1', 'delisted', now(), -34.5810, -58.4204)")
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+        assert (row["lat"], row["lon"]) == (-34.5829, -58.4204)
+        near = viewer.post("/rpc/listings_near", json={"p_lat": -34.5809, "p_lon": -58.4204, "p_meters": 500}).json()
+        assert [r["id"] for r in near] == [match_world.id]                      # the far one, the unlocated and the delisted are out
+        assert 200 < near[0]["distance_m"] < 240
+        wide = viewer.post("/rpc/listings_near", json={"p_lat": -34.5809, "p_lon": -58.4204, "p_meters": 5000}).json()
+        assert [r["id"] for r in wide] == [match_world.id, far]                 # nearest first
+        assert 4000 < wide[1]["distance_m"] < 4500
+        assert len(viewer.post("/rpc/listings_near", json={"p_lat": -34.5809, "p_lon": -58.4204,
+                                                           "p_meters": 5000, "p_limit": 1}).json()) == 1
+    anon = httpx.post(f"{sb.url}/rest/v1/rpc/listings_near", json={"p_lat": 0, "p_lon": 0},
+                      headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403)
+
+
+def test_a_person_who_is_not_a_viewer_finds_nothing_near(sb, cloud, match_world):
+    Listing.objects.filter(pk=match_world.pk).update(lat=-34.5829, lon=-58.4204)
+    push(cloud)
+    with _as(sb, STRANGER) as s:
+        assert s.post("/rpc/listings_near", json={"p_lat": -34.5809, "p_lon": -58.4204, "p_meters": 500}).json() == []
+
+
 def test_price_points_are_incremental(sb, cloud, match_world):
     push(cloud)
     Observation.objects.create(listing=match_world, native_price=Decimal("55000"),
