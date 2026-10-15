@@ -169,7 +169,7 @@ def listing_rows():
             id=listing.id, site_id=listing.site_id, publication_id=listing.publication_id,
             canonical_url=listing.canonical_url, operation_type=listing.operation_type,
             property_type=listing.property_type, neighborhood=listing.neighborhood,
-            neighborhood_source=listing.neighborhood_source,
+            neighborhood_source=listing.neighborhood_source, lat=listing.lat, lon=listing.lon,
             **_valuation_for(listing.id, valuations, obs.usd_price if obs else None),
             address_block=listing.address_block, source_agency=listing.source_agency,
             property_id=listing.property_id,

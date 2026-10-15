@@ -69,7 +69,8 @@ Read-only means:
   gazetteer that infers a missing barrio from other listings (`gazetteer`, `infer_barrios [--eval]`),
   and coordinates from Georef, the public national address API (`geocode`: cached per address in
   `Geocode`, only unambiguous matches in the published barrio's comuna; `geocode_listings` on the
-  laptop, a few per `cycle`; Issue #224).
+  laptop, a few per `cycle`; the coordinates are pushed to the cloud and `listings_near(lat, lon, meters)` answers by
+  distance, no PostGIS; Issue #224).
 - `watcher/valuation/`: hedonic gradient-boosting price estimate with split-conformal intervals,
   temporal backtest and a quality gate (`value_listings`, offline only; model card in
   `docs/valuation/MODEL_CARD.md`; Issue #233).
