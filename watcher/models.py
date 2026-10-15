@@ -410,6 +410,24 @@ class SiteHealth(models.Model):
         return f"health[{self.site_id}] {state}"
 
 
+class SiteCompliance(models.Model):
+    """What we decided and know about crawling one site (Issue #251): the compliance register row.
+
+    The robots.txt decision and date live on ``Site`` (``robots_body`` / ``robots_checked_at``); this adds what a
+    person writes down: the terms-of-use reading, who to contact, when it was last reviewed, and a takedown."""
+
+    site = models.OneToOneField(Site, on_delete=models.CASCADE, related_name="compliance")
+    terms_notes = models.TextField(blank=True, help_text="What the site's terms of use say about automated access.")
+    takedown_contact = models.CharField(max_length=200, blank=True, help_text="Who at the agency to contact.")
+    last_reviewed_at = models.DateTimeField(null=True, blank=True)
+    takedown_at = models.DateTimeField(
+        null=True, blank=True, help_text="Set when everything from this site was purged.")
+    takedown_reason = models.TextField(blank=True)
+
+    def __str__(self):
+        return f"compliance[{self.site_id}]"
+
+
 class SiteConfig(models.Model):
     """How to read a non-platform (or preset) site, for GenericConfigAdapter.
 
