@@ -286,6 +286,39 @@ class Observation(models.Model):
         return self.covered_m2 if self.covered_m2 is not None else self.total_m2
 
 
+class ListingEvent(models.Model):
+    """One fact in a listing's life, appended once and never edited (Issue #244).
+
+    ``Observation`` keeps every scrape; this log keeps what *changed* between them so "how long has it been up, how
+    many cuts, was it relisted" is a read, not a recomputation. Written by ``services/lifecycle`` during ingest and
+    backfilled from observations by ``rebuild_listing_events`` (status history cannot be rebuilt: it starts when the
+    log does). ``old``/``new`` are text so one table fits every kind."""
+
+    class Kind(models.TextChoices):
+        FIRST_SEEN = "first_seen", "First seen"
+        PRICE_CUT = "price_cut", "Price cut"
+        PRICE_RAISE = "price_raise", "Price raise"
+        STATUS = "status", "Status change"
+        RELISTED = "relisted", "Back on the market"
+        ATTRIBUTE = "attribute", "Attribute changed"
+
+    listing = models.ForeignKey(Listing, on_delete=models.CASCADE, related_name="events")
+    at = models.DateTimeField(default=timezone.now)
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    field = models.CharField(max_length=24, blank=True, help_text="Which attribute, for status/attribute events.")
+    old = models.CharField(max_length=60, blank=True)
+    new = models.CharField(max_length=60, blank=True)
+    currency = models.CharField(max_length=3, blank=True, help_text="For price events.")
+    pct = models.FloatField(null=True, blank=True, help_text="Price events: the move as a percentage.")
+
+    class Meta:
+        ordering = ["at", "id"]
+        indexes = [models.Index(fields=["listing", "at"])]
+
+    def __str__(self):
+        return f"{self.listing_id} {self.kind} {self.field} {self.old}->{self.new}"
+
+
 class DuplicateFlag(models.Model):
     """A scored pair of listings that may publish the same unit (Issue #232).
 
