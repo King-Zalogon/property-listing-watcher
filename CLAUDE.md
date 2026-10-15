@@ -73,7 +73,8 @@ Read-only means:
   `docs/valuation/MODEL_CARD.md`; Issue #233).
 - `watcher/market/`: the private market index per barrio (`index.py`: weekly USD/m² median and
   quartiles, inventory, new, removed, price-cut share, Kaplan–Meier days on market; per Property,
-  sale homes in CABA, medians only from `MIN_N` units; `market_index`; Issue #234).
+  sale homes in CABA, medians only from `MIN_N` units; `market_index`, and daily in `cycle`;
+  pushed to the cloud `market_index` table for the viewer's Mercado page; Issue #234).
 - `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
   crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
   (price change, delisting), `matching`, `dedup`, `alerts`, `push_alerts` (Telegram/ntfy, Issue #239), `health_alerts`,
