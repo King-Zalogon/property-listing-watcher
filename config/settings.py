@@ -110,6 +110,8 @@ WATCHER = {
     "MAX_RETRIES": 3,
     # Per-site wall-clock budget. Requests already in flight finish normally;
     # crawls stop before starting another request after this deadline.
+    # A catalog page whose structure is less similar than this to its usual one raises an alert (Issue #250).
+    "DRIFT_MIN_SIMILARITY": 0.7,
     "SITE_CRAWL_BUDGET_SECONDS": float(os.environ.get("PW_SITE_CRAWL_BUDGET_SECONDS", "900")),
     # Consecutive fully-successful runs a listing must be missing before
     # it is marked delisted (kickstart §5; never on a single miss).

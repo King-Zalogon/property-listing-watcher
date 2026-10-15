@@ -1,6 +1,7 @@
 """Run one site end to end: crawl -> upsert Listing -> append Observation ->
 detect price changes -> apply delisting (if enumeration complete) -> breakage.
 """
+import logging
 from dataclasses import dataclass, field
 from statistics import median
 
@@ -21,7 +22,7 @@ from ..models import (
 from ..normalize import address_block_key, compute_cost_per_m2
 from ..platforms.attributes import attribute_coverage
 from ..platforms.registry import resolve_adapter
-from . import site_quality
+from . import drift, site_quality
 from .changes import apply_delisting, detect_price_change
 from .run_quality import assess as assess_run_quality
 
@@ -170,6 +171,16 @@ def _create_observation(listing, pl, fx):
     return obs
 
 
+def _observe_drift(site, telemetry, *, clean):
+    """Early warning for a changed page structure (Issue #250); it must never break a run."""
+    shape = getattr(telemetry, "entry_shape", None)
+    try:
+        return drift.observe(site, shape, clean=clean)
+    except Exception:  # noqa: BLE001 - bookkeeping only
+        logging.getLogger(__name__).exception("drift check failed for %s", site.name)
+        return None
+
+
 def ingest_site(site, fetcher=None, fx=None, client=None):
     """Ingest one site. Pass ``client`` (anything with ``.get(url)``) to bypass
     the real robots-aware fetcher — used by offline tests."""
@@ -235,6 +246,7 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
 
     # Breakage: pause + alert, write nothing (kickstart §6).
     if result.anomaly:
+        _observe_drift(site, telemetry, clean=False)
         report.anomaly = True
         health.parse_anomaly = True
         health.expected_fields_present = False
@@ -270,6 +282,7 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     )
     report.quality_verdict = quality.verdict
     report.quality_metrics = quality.metrics
+    drift_row = _observe_drift(site, telemetry, clean=quality.verdict == "ok")
     metrics = quality.metrics
     metric_note = (
         f"quality metrics: {metrics['valid_count']}/{metrics['listing_count']} valid, "
@@ -284,6 +297,8 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         metric_note += (f"; all {metrics['listing_count']} parsed: coverage price/area/location/type="
                         f"{parsed['price']:.0%}/{parsed['area']:.0%}/{parsed['location']:.0%}/{parsed['type']:.0%}")
     report.note = (report.note + " | " if report.note else "") + metric_note
+    if drift_row is not None and drift_row.flagged:
+        report.note = (report.note + " | " if report.note else "") + f"structure drift: {drift_row.reason}"
     if quality.failures:
         report.note = (report.note + " | " if report.note else "") + (
             f"quality {quality.verdict}: " + "; ".join(quality.failures)

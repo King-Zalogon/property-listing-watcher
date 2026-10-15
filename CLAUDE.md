@@ -59,7 +59,8 @@ Read-only means:
 ## Layout
 
 - `watcher/fetch/`: robots-aware, rate-limited httpx client (`Fetcher`, `SiteClient`); `politeness.py` adds per-host
-  Crawl-delay and adaptive backoff; compliance register + `takedown_site`: `docs/CRAWL_ETIQUETTE.md` (Issue #251).
+  Crawl-delay and adaptive backoff; compliance register + `takedown_site`: `docs/CRAWL_ETIQUETTE.md` (Issue #251); `shape.py` fingerprints the catalog page
+  for drift detection (`services/drift.py`, `docs/DRIFT.md`, Issue #250).
 - `watcher/platforms/`: one adapter per platform (`tokko`, `pixel`, `xintel`,
   `generic` config-driven), all yielding `ParsedListing`.
 - `watcher/identity/`: which listings publish the same unit (Fellegi-Sunter scoring,
