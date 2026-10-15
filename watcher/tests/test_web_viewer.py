@@ -256,6 +256,21 @@ def test_the_estimate_and_where_the_asking_price_falls(page, cloud):
     expect(stat).to_contain_text("not closing prices")
 
 
+def test_matches_can_show_only_the_units_below_expected(page, cloud):
+    """#233: a toggle keeps only the cards under the valuation (range or flag), and remembers it in the URL."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    total = page.locator("article.match").count()
+    toggle = page.locator("#below-only")
+    expect(toggle).to_have_text("Below expected (1)")
+    toggle.click()
+    expect(page.locator("article.match")).to_have_count(1)
+    expect(page.locator("article.match")).to_contain_text("Olazábal al 4900")
+    assert "deal=below" in page.url
+    page.locator("#below-only").click()
+    expect(page.locator("article.match")).to_have_count(total)
+
+
 def test_flags_only_say_below_expected_and_never_a_price(page, cloud):
     """Option B (2026-10-14): a calibrated but imprecise model pushes only the floor, for listings under it."""
     cloud.psql("update listings set estimate_usd = null, estimate_high_usd = null where estimate_usd is not null;"
