@@ -254,7 +254,9 @@ class SiteClient:
         self.fetcher = fetcher
         self.site = site
         self.robots = load_robots(fetcher, site)
-        fetcher.pacer.set_crawl_delay(_site_host(site.base_url), self.robots.crawl_delay)   # never below the floor
+        pacer = getattr(fetcher, "pacer", None)     # test doubles may not have one
+        if pacer is not None:
+            pacer.set_crawl_delay(_site_host(site.base_url), self.robots.crawl_delay)   # never below the floor
 
     def get(self, url):
         if not self.robots.allowed(url):

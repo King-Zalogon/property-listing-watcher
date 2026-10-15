@@ -6,6 +6,7 @@ tests run the JS through Node (already needed by ``check.sh``) and compare it wi
 over a grid of inputs, so the two cannot drift apart unnoticed."""
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -35,7 +36,7 @@ def test_the_js_unit_tests_pass():
     out = subprocess.run([NODE or "node", "--test", "watcher/tests/js/web_logic.test.mjs"], cwd=REPO,
                          capture_output=True, text=True, encoding="utf-8")
     assert out.returncode == 0, out.stdout[-4000:] + out.stderr[-2000:]
-    assert "# fail 0" in out.stdout
+    assert re.search(r"(?m)^(# |ℹ )fail 0$", out.stdout)      # TAP on Linux, the spec reporter on Windows
 
 
 def test_page_window_is_the_same_rule_in_js_and_python():
