@@ -186,7 +186,7 @@ Things only the user can do (accounts, secrets, deploy settings) go in
   it when adding one.
 - Viewer logic (Issue #226): pure functions in `web/*.js` have Node unit tests in `watcher/tests/js/`
   (`node --test watcher/tests/js/`; pytest runs them through `test_web_logic.py`). A rule that exists
-  in both JS and Python (page window, axis ticks, agency URL form) gets a parity test there.
+  in both JS and Python (page window, axis ticks, agency URL form, negotiation facts) gets a parity test there.
 - New migrations: `python manage.py makemigrations watcher` and commit them.
 - Dependencies: edit `requirements*.txt`, then re-lock with the `uv pip compile` commands in
   the README (keep the `.lock` files in sync). Install from the `.lock` files.

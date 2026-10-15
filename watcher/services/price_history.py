@@ -113,3 +113,45 @@ def build_chart(points, until, *, width=720, height=240, left=72, x_tick_count=3
         plot={"left": left, "right": width - right, "top": top, "bottom": base},
         end={"x": end_x, "y": end_y, "point": points[-1]},
     )
+
+
+@dataclass
+class PriceSignals:
+    """Negotiation facts from a listing's price history (Issues #235, #244). Same rule as
+    web/negotiation.js (test_web_logic.py keeps the two in step)."""
+    currency: str
+    cuts: int
+    raises: int
+    first_price: Decimal
+    current_price: Decimal
+    total_pct: float
+    days_since_last_cut: int | None
+    days_to_first_cut: int | None
+
+
+def price_signals(points, now):
+    """``points`` oldest-first (``price_points``). Only the current currency's points count: an ARS->USD
+    switch is no cut. None without a usable point."""
+    valid = [p for p in points if p.price is not None and p.price > 0]
+    if not valid:
+        return None
+    currency = valid[-1].currency
+    same = [p for p in valid if p.currency == currency]
+    cuts = raises = 0
+    first_cut = last_cut = None
+    for prev, cur in zip(same, same[1:], strict=False):
+        if cur.price < prev.price:
+            cuts += 1
+            last_cut = cur.at
+            first_cut = first_cut or cur.at
+        elif cur.price > prev.price:
+            raises += 1
+    first, last = same[0], same[-1]
+    total = float((last.price - first.price) / first.price * 100) if len(same) > 1 else 0.0
+
+    def days(delta):
+        return max(0, int(delta.total_seconds() // 86400))
+
+    return PriceSignals(currency, cuts, raises, first.price, last.price, total,
+                        days(now - last_cut) if last_cut else None,
+                        days(first_cut - first.at) if first_cut else None)
