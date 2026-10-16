@@ -5,11 +5,11 @@ set lock_timeout = '5s';
 set statement_timeout = '60s';
 
 alter table public.listings
-  add column if not exists subte_m integer check (subte_m is null or subte_m >= 0),
+  add column if not exists subte_m bigint check (subte_m is null or subte_m >= 0),
   add column if not exists subte_name text not null default '',
-  add column if not exists tren_m integer check (tren_m is null or tren_m >= 0),
+  add column if not exists tren_m bigint check (tren_m is null or tren_m >= 0),
   add column if not exists tren_name text not null default '',
-  add column if not exists metrobus_m integer check (metrobus_m is null or metrobus_m >= 0),
-  add column if not exists park_m integer check (park_m is null or park_m >= 0),
+  add column if not exists metrobus_m bigint check (metrobus_m is null or metrobus_m >= 0),
+  add column if not exists park_m bigint check (park_m is null or park_m >= 0),
   add column if not exists park_name text not null default '',
   add column if not exists park_ha numeric;
