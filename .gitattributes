@@ -1,0 +1,2 @@
+# Vendored libraries are byte-for-byte what upstream publishes (their hashes are checked): no line-ending conversion.
+web/vendor/** -text
