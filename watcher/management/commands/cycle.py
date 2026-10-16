@@ -81,6 +81,8 @@ class Command(BaseCommand):
             if not opts["no_crawl"] and valuation_due():
                 # Offline (CPU only), before the push so the viewer gets this run's estimates or flags.
                 self._step("valuation", failures, self._valuation)
+            if not opts["no_crawl"]:
+                self._step("places", failures, self._places)       # offline and cheap: nearest subte/parks
             if not opts["no_crawl"] and market.due():
                 self._step("market index", failures, self._market_index)   # offline, before the push
             if cloud:
@@ -174,6 +176,12 @@ class Command(BaseCommand):
                 self._step("fx history", failures, self._fx_history)
         except crawl_lock.CrawlBusy as exc:
             self.stdout.write(self.style.WARNING(f"{exc} Skipping site requests and crawl this cycle."))
+
+    def _places(self):
+        """Nearest subte/train/metrobús/park per located listing (Issue #236); only changed points are redone."""
+        from watcher.geo.places import update_all
+
+        return f"{update_all()} listing(s) updated"
 
     def _market_index(self):
         """The weekly market index per barrio (Issue #234), rebuilt daily for the viewer's Mercado page."""

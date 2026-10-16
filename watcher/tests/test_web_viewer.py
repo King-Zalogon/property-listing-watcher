@@ -337,6 +337,21 @@ def test_the_listing_page_states_the_negotiation_facts(page, cloud):
     expect(card).not_to_contain_text("Raised")
 
 
+def test_the_listing_page_says_what_is_near_and_a_listing_without_a_location_has_no_card(page, cloud):
+    """Issue #236: demo 7002 sits by Plaza Italia (line D); the card is straight-line facts with the licence."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/2")
+    card = page.locator("section.places")
+    expect(card.locator("h2")).to_have_text("Nearby")
+    expect(card).to_contain_text("Subte Plaza Italia (D):")
+    expect(card).to_contain_text("away")
+    expect(card).to_contain_text("Straight-line distance")
+    expect(card).to_contain_text("CC BY 2.5 AR")
+    page.goto(cloud.url + "/#/listing/6")
+    expect(page.locator("section.places")).to_have_count(0)           # retries until the page has re-rendered
+
+
 def test_listing_facts_on_cards_and_detail_are_normalized_and_provenanced(page, cloud):
     from urllib.parse import urlsplit
 

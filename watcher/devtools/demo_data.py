@@ -11,6 +11,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
+from ..geo.places import update_all as update_places
 from ..identity.resolve import resolve as resolve_identities
 from ..models import (
     ConfigProposal,
@@ -204,6 +205,11 @@ def build_demo_data():
                                           "e-91": (76000, 67000, 86000)}.items():
         ListingValuation.objects.create(listing=listings[pub_id], run=run, estimate_usd=estimate,
                                         low_usd=low, high_usd=high)
+
+    # Two located listings with their nearest places (Issue #236): Plaza Italia and Villa Urquiza.
+    Listing.objects.filter(pk=listings["7002"].pk).update(lat=-34.5829, lon=-58.4204)
+    Listing.objects.filter(pk=listings["7001"].pk).update(lat=-34.5731, lon=-58.4887)
+    update_places()
 
     Listing.objects.filter(pk=listings["e-80"].pk).update(last_seen=now - timedelta(days=5))
     # The identity model scores every cross-site pair (Issue #232): Monroe al 5100 on Hakim and

@@ -319,6 +319,29 @@ class ListingEvent(models.Model):
         return f"{self.listing_id} {self.kind} {self.field} {self.old}->{self.new}"
 
 
+class ListingPlaces(models.Model):
+    """The nearest subte / train / metrobús and park of a located listing (Issue #236), in straight-line meters.
+
+    Computed offline from the open data in ``watcher/geo/data`` (``geo.places``); ``lat``/``lon`` record the point
+    used, so a re-geocoded listing is recomputed and an unchanged one is not. A mode with nothing within 5 km is
+    null."""
+
+    listing = models.OneToOneField(Listing, on_delete=models.CASCADE, related_name="places")
+    lat = models.FloatField()
+    lon = models.FloatField()
+    subte_m = models.PositiveIntegerField(null=True, blank=True)
+    subte_name = models.CharField(max_length=120, blank=True)
+    tren_m = models.PositiveIntegerField(null=True, blank=True)
+    tren_name = models.CharField(max_length=120, blank=True)
+    metrobus_m = models.PositiveIntegerField(null=True, blank=True)
+    park_m = models.PositiveIntegerField(null=True, blank=True)
+    park_name = models.CharField(max_length=160, blank=True)
+    park_ha = models.FloatField(null=True, blank=True)
+
+    def __str__(self):
+        return f"places[{self.listing_id}]"
+
+
 class DuplicateFlag(models.Model):
     """A scored pair of listings that may publish the same unit (Issue #232).
 
