@@ -9,7 +9,7 @@ import { api, ApiError, currentEmail, currentUserId, isConfigured, isSignedIn, s
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
 import { renderFeedback } from "./feedback.js";
 import { priceChart } from "./chart.js";
-import { marketTable } from "./market.js";
+import { comparableStats, marketTable } from "./market.js";
 import { agencyFacts, marketPosition, priceSignals } from "./negotiation.js";
 import { distanceText, nearbyPlaces } from "./places.js";
 import { getLang, getLocale, hasChosenLang, setLang, t } from "./i18n.js";
@@ -87,7 +87,7 @@ async function route() {
   try {
     if (path.startsWith("/listing/")) await renderListing(path.split("/")[2]);
     else if (path === "/all") await renderAll(params);
-    else if (path === "/market") await renderMarket();
+    else if (path === "/market") await renderMarket(params);
     else if (path === "/feedback") await renderFeedback(main, () => seq === routeSeq);
     else if (path === "/account") await renderAccount();
     else if (path === "/start") await renderStart(main, () => seq === routeSeq);
@@ -790,9 +790,10 @@ async function renderAll(params) {
 async function renderListing(id) {
   const seq = routeSeq;
   const [m, points] = await Promise.all([api.listing(id), api.pricePoints(id)]);
-  const [agency, marketRow] = m ? await Promise.all([
+  const [agency, marketRow, comparables] = m ? await Promise.all([
     m.source_agency ? api.agencyBehavior(m.source_agency) : null,
-    m.neighborhood && m.cost_per_m2 ? api.marketBarrio(m.neighborhood) : null]) : [null, null];
+    m.neighborhood && m.cost_per_m2 ? api.marketBarrio(m.neighborhood) : null,
+    m.neighborhood && m.rooms && m.m2 && m.cost_per_m2 ? api.comparables(m) : null]) : [null, null, null];
   if (!m) {
     paintRoute(seq, el("p", { class: "crumbs" }, el("a", { href: "#/" }, t("listing.back_matches"))),
       el("h1", {}, t("listing.not_found")), el("p", { class: "muted" }, t("listing.not_synced")));
@@ -847,6 +848,7 @@ async function renderListing(id) {
       dealStat(m)),
     listingFactsSection(m),
     negotiationCard(m, pts, agency, marketRow),
+    comparablesCard(m, comparables),
     placesCard(m),
     card,
     el("form", { class: "card", onsubmit: async (e) => {
@@ -872,6 +874,24 @@ async function renderListing(id) {
   } else {
     add(chartBox, el("p", { class: "empty" }, t("listing.no_history")));
   }
+}
+
+// Flats like this one (Issue #234): same barrio, same rooms, surface within 20%, each unit once.
+function comparablesCard(m, rows) {
+  const stats = rows ? comparableStats(m, rows) : null;
+  if (!stats) return null;
+  const head = t("comparables.scope", {
+    barrio: m.neighborhood, rooms: num(m.rooms), lo: num(Math.round(m.m2 * 0.8)), hi: num(Math.round(m.m2 * 1.2)) });
+  const lines = stats.enough
+    ? [t("comparables.median", { count: num(stats.count), median: num(Math.round(stats.median)) }),
+      t(stats.cheaperThan === stats.count ? "comparables.cheapest" : "comparables.cheaper",
+        { n: num(stats.cheaperThan), count: num(stats.count) })]
+    : [t(stats.count === 1 ? "comparables.few_one" : "comparables.few", { count: num(stats.count) })];
+  return el("section", { class: "card comparables", "aria-labelledby": "comparables-title" },
+    el("h2", { id: "comparables-title" }, t("comparables.title")),
+    el("p", { class: "muted" }, head),
+    el("ul", {}, lines.map((line) => el("li", {}, line))),
+    el("p", { class: "kind" }, t("comparables.caveat")));
 }
 
 // What is near (Issue #236): the nearest subte, train, metrobús and park, in straight-line distance.
@@ -1031,10 +1051,19 @@ function siteLinks(site) {
 
 // ---- market (Issue #234) ------------------------------------------------------------
 
-async function renderMarket() {
+const ROOM_BANDS = ["", "rooms:1", "rooms:2", "rooms:3", "rooms:4+"];
+
+async function renderMarket(params = new URLSearchParams()) {
   const seq = routeSeq;
-  const [rows, fresh] = await Promise.all([api.marketIndex(), freshnessLine()]);
-  const table = marketTable(rows);
+  const kind = ROOM_BANDS.includes(`rooms:${params.get("rooms")}`) ? `rooms:${params.get("rooms")}` : "";
+  const [rows, fresh] = await Promise.all([api.marketIndex(kind), freshnessLine()]);
+  const table = marketTable(rows, 4, kind);
+  const rooms = el("select", { id: "market-rooms", "aria-label": t("market.rooms") }, ROOM_BANDS.map((band) =>
+    el("option", { value: band.replace("rooms:", ""), selected: band === kind },
+      band ? t("market.rooms_n", { n: band.replace("rooms:", "") }) : t("market.rooms_all"))));
+  rooms.addEventListener("change", () => {
+    location.hash = rooms.value ? `#/market?rooms=${encodeURIComponent(rooms.value)}` : "#/market";
+  });
   const dash = (v, fmt) => (v === null || v === undefined ? el("span", { class: "muted" }, "—") : fmt(v));
   const body = table.map((r) => el("tr", {},
     el("td", { class: "stack-head", "data-label": "" }, r.barrio),
@@ -1045,12 +1074,15 @@ async function renderMarket() {
       el("span", { class: `badge ${v < 0 ? "badge-down" : "badge-up"}` }, pct(v)))),
     el("td", { class: "num", "data-label": t("market.new") }, num(r.newUnits)),
     el("td", { class: "num", "data-label": t("market.removed") }, num(r.removed)),
-    el("td", { class: "num", "data-label": t("market.cuts") }, dash(r.cutShare, (v) => `${num(Math.round(v * 100))}%`)),
+    el("td", { class: "num", "data-label": t("market.cuts") }, dash(r.cutShare, (v) => r.cutMedianPct === null
+      ? `${num(Math.round(v * 100))}%`
+      : t("market.cuts_with_size", { share: `${num(Math.round(v * 100))}%`, size: pct(r.cutMedianPct) }))),
     el("td", { class: "num", "data-label": t("market.dom") }, dash(r.domDays, (v) => t("market.days", { count: num(v) })))));
   paintRoute(seq,
     el("h1", {}, t("market.title")),
     el("p", { class: "sub" }, t("market.sub")),
     fresh,
+    el("label", { class: "field inline", for: "market-rooms" }, el("span", {}, t("market.rooms")), rooms),
     table.length
       ? [el("p", { class: "muted kind" }, t("market.week", { date: fmtDate(table[0].weekEnd) })),
         el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "market-table" },

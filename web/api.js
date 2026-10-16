@@ -190,7 +190,14 @@ export const api = {
   },
   pricePoints: (id) => rest(`/price_points?listing_id=eq.${encodeURIComponent(id)}&order=at.asc`),
   // The weekly market index per barrio, every home ("" kind), newest weeks first (Issue #234).
-  marketIndex: () => restAll("/market_index?kind=eq.&order=week_end.desc,barrio.asc"),
+  marketIndex: (kind = "") => restAll(`/market_index?kind=eq.${encodeURIComponent(kind)}&order=week_end.desc,barrio.asc`),
+  // Live listings like this one (Issue #234): same barrio and rooms, surface within 20%. [] when it fails.
+  comparables: async (m) => {
+    const q = [`neighborhood=eq.${encodeURIComponent(m.neighborhood)}`, `rooms=eq.${Number(m.rooms)}`,
+      `m2=gte.${(Number(m.m2) * 0.8).toFixed(2)}`, `m2=lte.${(Number(m.m2) * 1.2).toFixed(2)}`,
+      "status=in.(active,reserved)", "operation_type=eq.sale", "select=id,property_id,cost_per_m2", "limit=300"];
+    return rest(`/listings?${q.join("&")}`).catch(() => []);
+  },
   // How an agency usually behaves on price (Issue #235) and where a barrio's USD/m2 sits this week. Both are
   // optional: null when the laptop has not pushed them (or the migration is not applied yet).
   agencyBehavior: async (agency) => {

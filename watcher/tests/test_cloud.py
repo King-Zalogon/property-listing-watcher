@@ -2281,6 +2281,21 @@ def test_the_market_index_reaches_viewers_only(sb, cloud):
     assert sb.psql("select count(*) from market_index") == "2"
 
 
+def test_the_market_index_carries_room_bands_and_the_median_cut(sb, cloud):
+    """Issue #234: a room band is its own segment ("rooms:2") and the cut size reaches the cloud."""
+    from watcher.models import MarketIndex
+
+    end = timezone.now().replace(microsecond=0)
+    MarketIndex.objects.create(week_end=end, barrio="Villa Urquiza", kind="", active=42, cut_share=0.4,
+                               cut_median_pct=-6.5)
+    MarketIndex.objects.create(week_end=end, barrio="Villa Urquiza", kind="rooms:2", active=17)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        rows = {r["kind"]: r for r in viewer.get("/market_index", params={"barrio": "eq.Villa Urquiza"}).json()}
+    assert set(rows) == {"", "rooms:2"}
+    assert float(rows[""]["cut_median_pct"]) == -6.5 and rows["rooms:2"]["cut_median_pct"] is None
+
+
 def test_a_project_without_the_market_table_still_syncs_the_rest(sb, cloud, match_world):
     """Before the owner applies the migration the push says so and everything else still goes up."""
     from watcher.cloud.sync import SyncReport, _push_market_index

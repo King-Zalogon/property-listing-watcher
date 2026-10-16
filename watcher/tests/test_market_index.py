@@ -47,6 +47,39 @@ def _unit(site, pid, usd_m2, days_ago, *, hood="Villa Urquiza", kind="Departamen
     return li
 
 
+def test_room_bands_are_their_own_segments_and_units_without_rooms_are_left_out(site):
+    def with_rooms(pid, rooms, usd_m2):
+        li = _unit(site, pid, usd_m2, days_ago=30)
+        Observation.objects.filter(listing=li).update(rooms=rooms)
+
+    for i in range(10):
+        with_rooms(f"two{i}", 2, 2000 + 100 * i)                # ten 2-room units: enough for a median
+    for i in range(3):
+        with_rooms(f"big{i}", 5 + i, 4000)                      # 5, 6 and 7 rooms all land in "4+"
+    with_rooms("one", 1, 1500)
+    _unit(site, "unknown", 2500, days_ago=30)                    # no room count anywhere
+    rows = index.weekly(index.units(), [END])
+    assert _row(rows).active == 15                               # the barrio row counts every unit
+    two = _row(rows, kind="rooms:2")
+    assert two.active == 10 and two.usd_m2_median == pytest.approx(2450)
+    assert _row(rows, kind="rooms:4+").active == 3 and _row(rows, kind="rooms:4+").usd_m2_median is None
+    assert _row(rows, kind="rooms:1").active == 1
+    assert not [r for r in rows if r.kind in {"rooms:3", "rooms:0"}]
+    assert [index.room_band(n) for n in (None, 0, 1, 3, 4, 9)] == [None, None, "1", "3", "4+", "4+"]
+
+
+def test_the_median_cut_is_the_median_move_of_the_cut_units_and_needs_a_full_sample(site):
+    for i in range(10):                                           # 10 live units; units 0-4 were cut
+        prices = [100_000, 90_000] if i < 3 else [100_000, 80_000] if i < 5 else [100_000]
+        _unit(site, f"c{i}", 2000, days_ago=60, prices=prices)
+    r = _row(index.weekly(index.units(), [END]))
+    assert r.cut_share == pytest.approx(0.5)
+    assert r.cut_median_pct == pytest.approx(-10.0)               # three at -10%, two at -20%: median -10
+    for i in range(5):
+        _unit(site, f"d{i}", 2000, days_ago=60, prices=[100_000, 95_000], hood="Coghlan")
+    assert _row(index.weekly(index.units(), [END]), barrio="Coghlan").cut_median_pct is None   # 5 units < MIN_N
+
+
 def _row(rows, barrio="Villa Urquiza", kind=""):
     return next(r for r in rows if r.barrio == barrio and r.kind == kind and r.week_end == END)
 

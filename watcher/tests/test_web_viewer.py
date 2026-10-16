@@ -271,6 +271,47 @@ def test_the_market_page_shows_each_barrio_and_says_when_there_are_too_few(page,
     expect(page.locator("main")).to_contain_text("fewer than 10 units")
 
 
+def test_the_market_page_can_show_one_room_band(page, cloud):
+    """Issue #234: the rooms selector swaps the segment, and the cut size shows next to the cut share."""
+    cloud.psql("insert into market_index (week_end, barrio, kind, active, usd_m2_median, usd_m2_p25, usd_m2_p75, cut_share, "
+               "cut_median_pct) select week_end, 'Villa Urquiza', 'rooms:2', 14, 2480, 2300, 2700, 0.5, -7.5 "
+               "from market_index where barrio = 'Villa Urquiza' and kind = '' "
+               "on conflict do nothing")
+    cloud.psql("update market_index set cut_median_pct = -4.2 where barrio = 'Villa Urquiza' and kind = ''")
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.locator("[data-nav=market]").click()
+    vu = page.locator("#market-table tr", has_text="Villa Urquiza")
+    expect(vu).to_contain_text("(median cut -4.2%)")
+    page.locator("#market-rooms").select_option("2")
+    expect(page.locator("#market-table tbody tr")).to_have_count(1)           # only the band that has rows
+    expect(page.locator("#market-table")).to_contain_text("USD 2,480")
+    expect(page.locator("#market-table")).to_contain_text("(median cut -7.5%)")
+    assert "rooms=2" in page.url
+
+
+def test_the_listing_page_compares_with_similar_flats_once_there_are_enough(page, cloud):
+    """Issue #234: demo 7001 (2 rooms, 42 m2) has two look-alikes: not enough; five more make a verdict."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/1")
+    card = page.locator("section.comparables")
+    expect(card.locator("h2")).to_have_text("Similar listings")
+    expect(card).to_contain_text("Villa Urquiza, 2 rooms, 34 to 50 m².")
+    expect(card).to_contain_text("Only 2 similar listings: too few to compare.")
+    cloud.psql("insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, status, "
+               "first_seen, rooms, m2, usd_price, cost_per_m2, operation_type) "
+               "select 9300 + g, (select min(id) from sites), 'cmp' || g, 'Villa Urquiza', 'Departamento', 'Cmp ' || g, "
+               "'active', now(), 2, 42, 100000, 2400 + g * 100, 'sale' from generate_series(1, 5) g")
+    try:
+        page.goto(cloud.url + "/#/listing/2")
+        page.goto(cloud.url + "/#/listing/1")
+        expect(card).to_contain_text("7 similar listings for sale; the median asks USD")
+        expect(card).to_contain_text("This one is cheaper per m² than")
+    finally:
+        cloud.psql("delete from listings where id between 9301 and 9305")
+
+
 def test_matches_can_show_only_the_units_below_expected(page, cloud):
     """#233: a toggle keeps only the cards under the valuation (range or flag), and remembers it in the URL."""
     _sign_in(page)
