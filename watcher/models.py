@@ -890,7 +890,8 @@ class MarketIndex(models.Model):
 
     week_end = models.DateTimeField()
     barrio = models.CharField(max_length=60)
-    kind = models.CharField(max_length=20, blank=True, help_text='"" = every home in the barrio.')
+    kind = models.CharField(
+        max_length=20, blank=True, help_text='"" = every home in the barrio; "rooms:N" = a room band.')
     active = models.PositiveIntegerField()
     usd_m2_median = models.FloatField(null=True, blank=True)
     usd_m2_p25 = models.FloatField(null=True, blank=True)
@@ -899,6 +900,7 @@ class MarketIndex(models.Model):
     removed = models.PositiveIntegerField(default=0)
     cut_share = models.FloatField(null=True, blank=True)
     dom_median_days = models.FloatField(null=True, blank=True)
+    cut_median_pct = models.FloatField(null=True, blank=True, help_text="Median move of the cut units (negative %).")
     computed_at = models.DateTimeField(default=timezone.now)
 
     class Meta:

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList } from "../../../web/agency-list.js";
 import { niceTicks } from "../../../web/chart.js";
 import { DICT, LANGS, t } from "../../../web/i18n.js";
-import { marketTable } from "../../../web/market.js";
+import { comparableStats, marketTable } from "../../../web/market.js";
 import { agencyFacts, marketPosition, priceSignals } from "../../../web/negotiation.js";
 import { distanceText, nearbyPlaces } from "../../../web/places.js";
 import { pageCount, pageWindow } from "../../../web/pager.js";
@@ -178,4 +178,31 @@ test("market position: where an asking USD/m2 sits among the barrio's quartiles"
   assert.equal(marketPosition({ cost_per_m2: null }, row), null);
   assert.equal(marketPosition({ cost_per_m2: 2500 }, { ...row, usd_m2_median: null }), null);   // under 10 units: no quartiles
   assert.equal(marketPosition({ cost_per_m2: 2500 }, null), null);
+});
+
+test("comparables: each unit once, the listing and its own twins left out, no verdict under five", () => {
+  const me = { id: 1, property_id: 7, cost_per_m2: 2500 };
+  const row = (id, cost, property_id = null) => ({ id, cost_per_m2: cost, property_id });
+  assert.deepEqual(comparableStats(me, [row(2, 2000), row(3, 3000)]), { count: 2, enough: false });
+  const rows = [row(1, 2500, 7), row(9, 2400, 7), row(2, 2000), row(3, 2200), row(4, 2600), row(5, 3000),
+    row(6, 2300, 11), row(8, 2100, 11), row(10, null), row(12, 0)];
+  const stats = comparableStats(me, rows);                 // 2000, 2200, 2600, 3000 and Property 11 once at 2100
+  assert.equal(stats.count, 5);
+  assert.equal(stats.enough, true);
+  assert.equal(stats.median, 2200);
+  assert.equal(stats.cheaperThan, 2);                      // 2600 and 3000 cost more per m2 than 2500
+  assert.equal(comparableStats({ id: 1, cost_per_m2: null }, rows), null);
+  assert.equal(comparableStats(me, null).enough, false);
+});
+
+test("market table: a room band is its own segment and cut sizes ride along", () => {
+  const rows = [
+    { week_end: "2026-10-12T00:00:00Z", barrio: "Palermo", kind: "", active: 30, usd_m2_median: "3000", cut_median_pct: "-5" },
+    { week_end: "2026-10-12T00:00:00Z", barrio: "Palermo", kind: "rooms:2", active: 12, usd_m2_median: "3100", cut_median_pct: null },
+  ];
+  assert.equal(marketTable(rows)[0].active, 30);
+  assert.equal(marketTable(rows)[0].cutMedianPct, -5);
+  assert.equal(marketTable(rows, 4, "rooms:2")[0].active, 12);
+  assert.equal(marketTable(rows, 4, "rooms:2")[0].cutMedianPct, null);
+  assert.equal(marketTable(rows, 4, "rooms:3").length, 0);
 });

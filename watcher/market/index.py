@@ -5,13 +5,16 @@ Deterministic and offline: it reads only stored listings and observations.
 * **Unit**: one Property (#232), so a flat published by three agencies counts once. A listing with no
   Property is its own unit.
 * **Scope**: sale homes (departamento, PH, casa) in a canonical CABA barrio with a USD price and a
-  surface. Segments are the barrio (all homes) and barrio × kind.
+  surface. Segments are the barrio (all homes), barrio × kind and barrio × room band (``rooms:1``, ``rooms:2``,
+  ``rooms:3``, ``rooms:4+``; units with no known room count are left out of the band rows).
 * **Week**: Monday 00:00 to Sunday 24:00 (local time); figures are as of the end of the week.
 * **USD/m²**: a unit's lowest asking USD/m² among its listings live at the week's end. The median and
   the quartiles are only given with at least ``MIN_N`` units; the counts are always given.
 * **New**: units first seen in the week. **Removed**: units whose last listing left in the week
   (delisted after N misses; a relisted unit is not removed while another listing is live).
 * **Price cut share**: live units whose price was ever cut (same currency) by the week's end.
+* **Median cut**: among those units, the median move from the first price to the price at the week's end
+  (percent, negative; the largest move among a unit's live listings). Needs ``MIN_N`` live units, like the share.
 * **Days on market**: the Kaplan–Meier median over units that entered in the ``DOM_WINDOW_WEEKS``
   before the week's end. A unit still listed is *censored* at the week's end, not counted as sold,
   so a market where nothing sells doesn't look fast. None while fewer than half have left.
@@ -36,6 +39,7 @@ class Unit:
     since: datetime                       # first listing's first appearance
     ended: datetime | None                # when the last listing left (None while any is live)
     listings: list                        # [(first_seen, last_seen, delisted, [(at, usd_m2, price, currency)])]
+    rooms: int | None = None              # of the lead listing's latest observation
 
 
 @dataclass
@@ -51,6 +55,7 @@ class Row:
     removed: int
     cut_share: float | None
     dom_median_days: float | None
+    cut_median_pct: float | None = None
 
 
 def week_ends(weeks, now=None):
@@ -107,6 +112,29 @@ def _cut_before(listing, when):
     return False
 
 
+def room_band(rooms):
+    """'1' | '2' | '3' | '4+' for a known room count, else None."""
+    if not rooms or rooms < 1:
+        return None
+    return "4+" if rooms >= 4 else str(rooms)
+
+
+def _cut_pct_before(listing, when):
+    """The move (percent, negative) from the first price to the last one before ``when``, in the first price's
+    currency, when the price was cut; else None."""
+    first = last = None
+    for at, _, price, currency in listing[3]:
+        if at >= when or price is None:
+            continue
+        if first is None:
+            first = (price, currency)
+        if currency == first[1]:
+            last = price
+    if first is None or last is None or not first[0] or last >= first[0] or not _cut_before(listing, when):
+        return None
+    return float((last - first[0]) / first[0] * 100)
+
+
 def units():
     """Every in-scope unit with its listings' timelines (loaded in two queries)."""
     from ..geo.barrios import canonical_barrio
@@ -122,10 +150,13 @@ def units():
         if kind in HOMES and barrio:
             listings[li.id] = (li, kind, barrio)
     points = defaultdict(list)
-    for lid, at, native, currency, usd_eq, covered, total in (
+    rooms_of = {}
+    for lid, at, native, currency, usd_eq, covered, total, rooms in (
             Observation.objects.filter(listing_id__in=listings).order_by("listing_id", "scraped_at", "id")
             .values_list("listing_id", "scraped_at", "native_price", "native_currency", "usd_equivalent",
-                         "covered_m2", "total_m2")):
+                         "covered_m2", "total_m2", "rooms")):
+        if rooms:
+            rooms_of[lid] = rooms
         usd = native if currency == "USD" else usd_eq
         m2 = covered if covered is not None else total
         usd_m2 = float(usd / m2) if usd and m2 and m2 > 0 else None
@@ -140,7 +171,9 @@ def units():
         timelines = [(li.first_seen, li.last_seen, li.status == ListingStatus.DELISTED, points[li.id])
                      for li, _, _ in members]
         ended = None if any(not t[2] for t in timelines) else max(t[1] for t in timelines)
-        out.append(Unit(key, lead[2], lead[1], lead[0].first_seen, ended, timelines))
+        out.append(Unit(key, lead[2], lead[1], lead[0].first_seen, ended, timelines,
+                        next((rooms_of[li.id] for li, _, _ in sorted(members, key=lambda m: m[0].first_seen)
+                              if li.id in rooms_of), None)))
     return out
 
 
@@ -151,10 +184,11 @@ def weekly(all_units, ends):
         start = end - timedelta(weeks=1)
         segments = defaultdict(list)
         for u in all_units:
-            for seg in ((u.barrio, ""), (u.barrio, u.kind)):
+            band = room_band(u.rooms)
+            for seg in ((u.barrio, ""), (u.barrio, u.kind), *(((u.barrio, f"rooms:{band}"),) if band else ())):
                 segments[seg].append(u)
         for (barrio, kind), members in sorted(segments.items()):
-            live, prices, cut = [], [], 0
+            live, prices, cut, cut_sizes = [], [], 0, []
             for u in members:
                 at_end = [li for li in u.listings if _live_at(li, end)]
                 if not at_end:
@@ -163,7 +197,10 @@ def weekly(all_units, ends):
                 values = [v for v in (_usd_m2_at(li, end) for li in at_end) if v]
                 if values:
                     prices.append(min(values))
-                cut += any(_cut_before(li, end) for li in at_end)
+                sizes = [s for s in (_cut_pct_before(li, end) for li in at_end) if s is not None]
+                cut += bool(sizes) or any(_cut_before(li, end) for li in at_end)
+                if sizes:
+                    cut_sizes.append(min(sizes))
             new = sum(1 for u in members if start <= u.since < end)
             removed = sum(1 for u in members if u.ended is not None and start <= u.ended < end)
             window = end - timedelta(weeks=DOM_WINDOW_WEEKS)
@@ -179,7 +216,8 @@ def weekly(all_units, ends):
                             _quantile(prices, 0.75) if enough else None,
                             new, removed,
                             cut / len(live) if len(live) >= MIN_N else None,
-                            km_median(durations) if len(durations) >= MIN_N else None))
+                            km_median(durations) if len(durations) >= MIN_N else None,
+                            median(cut_sizes) if len(live) >= MIN_N and cut_sizes else None))
     return rows
 
 
@@ -196,7 +234,8 @@ def rebuild(weeks=12, now=None):
         MarketIndex.objects.bulk_create([MarketIndex(
             week_end=r.week_end, barrio=r.barrio, kind=r.kind, active=r.active,
             usd_m2_median=r.usd_m2_median, usd_m2_p25=r.usd_m2_p25, usd_m2_p75=r.usd_m2_p75,
-            new=r.new, removed=r.removed, cut_share=r.cut_share, dom_median_days=r.dom_median_days)
+            new=r.new, removed=r.removed, cut_share=r.cut_share, dom_median_days=r.dom_median_days,
+            cut_median_pct=r.cut_median_pct)
             for r in rows], batch_size=500)
     return rows
 

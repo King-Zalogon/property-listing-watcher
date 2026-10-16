@@ -233,7 +233,7 @@ def market_index_rows(weeks=12):
     return [_row(week_end=m.week_end, barrio=m.barrio, kind=m.kind, active=m.active,
                  usd_m2_median=m.usd_m2_median, usd_m2_p25=m.usd_m2_p25, usd_m2_p75=m.usd_m2_p75,
                  new_units=m.new, removed=m.removed, cut_share=m.cut_share,
-                 dom_median_days=m.dom_median_days, synced_at=now)
+                 dom_median_days=m.dom_median_days, cut_median_pct=m.cut_median_pct, synced_at=now)
             for m in MarketIndex.objects.filter(week_end__in=ends)]
 
 
@@ -246,8 +246,9 @@ def _push_market_index(client, report):
     try:
         return client.upsert("market_index", rows, on_conflict="week_end,barrio,kind")
     except CloudError as exc:
-        report.warnings.append("market index not pushed: apply supabase/migrations/20261015000000_market_index.sql "
-                            f"in the SQL Editor ({str(exc)[:120]})")
+        report.warnings.append("market index not pushed: apply supabase/migrations/20261015000000_market_index.sql and "
+                               "20261016030000_market_cut_median.sql "
+                               f"in the SQL Editor ({str(exc)[:120]})")
         return 0
 
 
