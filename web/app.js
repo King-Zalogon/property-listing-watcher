@@ -10,7 +10,7 @@ import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_L
 import { renderFeedback } from "./feedback.js";
 import { priceChart } from "./chart.js";
 import { marketTable } from "./market.js";
-import { priceSignals } from "./negotiation.js";
+import { agencyFacts, marketPosition, priceSignals } from "./negotiation.js";
 import { distanceText, nearbyPlaces } from "./places.js";
 import { getLang, getLocale, hasChosenLang, setLang, t } from "./i18n.js";
 import { noSearchBanner, renderStart, renderWelcomePage, welcomeCard } from "./onboarding.js";
@@ -790,6 +790,9 @@ async function renderAll(params) {
 async function renderListing(id) {
   const seq = routeSeq;
   const [m, points] = await Promise.all([api.listing(id), api.pricePoints(id)]);
+  const [agency, marketRow] = m ? await Promise.all([
+    m.source_agency ? api.agencyBehavior(m.source_agency) : null,
+    m.neighborhood && m.cost_per_m2 ? api.marketBarrio(m.neighborhood) : null]) : [null, null];
   if (!m) {
     paintRoute(seq, el("p", { class: "crumbs" }, el("a", { href: "#/" }, t("listing.back_matches"))),
       el("h1", {}, t("listing.not_found")), el("p", { class: "muted" }, t("listing.not_synced")));
@@ -843,7 +846,7 @@ async function renderListing(id) {
           : m.first_seen ? t("listing.first_seen", { date: fmtDate(m.first_seen) }) : null),
       dealStat(m)),
     listingFactsSection(m),
-    negotiationCard(m, pts),
+    negotiationCard(m, pts, agency, marketRow),
     placesCard(m),
     card,
     el("form", { class: "card", onsubmit: async (e) => {
@@ -888,11 +891,23 @@ function placesCard(m) {
 }
 
 // What the price history says for a negotiation (Issues #235, #244): facts only, with the caveat.
-function negotiationCard(m, pts) {
+function negotiationCard(m, pts, agencyRow, marketRow) {
   const s = priceSignals(pts);
-  if (!s) return null;
-  const lines = [s.cuts === 0 ? t("negotiation.cuts_none")
-    : t(s.cuts === 1 ? "negotiation.cuts_one" : "negotiation.cuts_many", { count: num(s.cuts), pct: pct(s.totalPct) })];
+  const agency = agencyFacts(agencyRow), position = marketPosition(m, marketRow);
+  if (!s && !agency && !position) return null;
+  const lines = s ? [s.cuts === 0 ? t("negotiation.cuts_none")
+    : t(s.cuts === 1 ? "negotiation.cuts_one" : "negotiation.cuts_many", { count: num(s.cuts), pct: pct(s.totalPct) })] : [];
+  const context = [];                                    // after the listing's own history: the market, then the agency
+  if (position) {
+    context.push(t(`negotiation.market_${position.band}`, { barrio: position.barrio, units: num(position.units) }));
+  }
+  if (agency) {
+    context.push(t("negotiation.agency", { agency: agency.agency, share: `${agency.cutPct}%`, count: num(agency.listings) }));
+    if (agency.firstCutDays !== null && agency.movePct !== null) {
+      context.push(t("negotiation.agency_cuts", { days: num(agency.firstCutDays), pct: pct(agency.movePct) }));
+    }
+  }
+  if (!s) return negotiationShell(context);
   if (s.daysSinceLastCut !== null) {
     lines.push(s.daysSinceLastCut === 0 ? t("negotiation.last_cut_today")
       : t(s.daysSinceLastCut === 1 ? "negotiation.last_cut_one" : "negotiation.last_cut_many", { count: num(s.daysSinceLastCut) }));
@@ -900,6 +915,10 @@ function negotiationCard(m, pts) {
   if (s.daysToFirstCut) lines.push(t("negotiation.first_cut", { count: num(s.daysToFirstCut) }));
   if (s.raises) lines.push(t(s.raises === 1 ? "negotiation.raises_one" : "negotiation.raises_many", { count: num(s.raises) }));
   if (m.relisted) lines.push(t("negotiation.relisted"));
+  return negotiationShell([...lines, ...context]);
+}
+
+function negotiationShell(lines) {
   return el("section", { class: "card negotiation", "aria-labelledby": "negotiation-title" },
     el("h2", { id: "negotiation-title" }, t("negotiation.title")),
     el("ul", {}, lines.map((line) => el("li", {}, line))),

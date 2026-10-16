@@ -336,6 +336,28 @@ def test_push_carries_the_coordinates_and_listings_near_finds_by_distance(sb, cl
     assert anon.status_code in (401, 403)
 
 
+def test_push_carries_agency_behaviour_and_drops_agencies_that_fell_under_the_minimum(sb, cloud, match_world, monkeypatch):
+    """Issue #235: the per-agency price behaviour reaches the cloud; viewers read it, anon cannot."""
+    rows = [{"agency": "Hakim", "listings": 20, "cut_share": 0.5, "first_cut_days_median": 20.0,
+             "total_move_pct_median": -5.0},
+            {"agency": "Old", "listings": 12, "cut_share": 0.1, "first_cut_days_median": None,
+             "total_move_pct_median": None}]
+    monkeypatch.setattr("watcher.market.agency.agency_behavior", lambda now=None: rows)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        got = {r["agency"]: r for r in viewer.get("/agency_behavior").json()}
+        assert set(got) == {"Hakim", "Old"} and got["Hakim"]["first_cut_days_median"] == 20
+        assert got["Old"]["total_move_pct_median"] is None
+    rows.pop()                                                       # "Old" dropped under the minimum
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        assert [r["agency"] for r in viewer.get("/agency_behavior").json()] == ["Hakim"]
+    with _as(sb, STRANGER) as stranger:
+        assert stranger.get("/agency_behavior").json() == []
+    anon = httpx.get(f"{sb.url}/rest/v1/agency_behavior", headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403) or anon.json() == []
+
+
 def test_push_carries_what_is_near_a_listing(sb, cloud, match_world):
     """Issue #236: the nearest subte/tren/metrobús/park columns reach the cloud; a listing with none has nulls."""
     from watcher.models import ListingPlaces
