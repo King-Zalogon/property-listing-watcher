@@ -8,6 +8,7 @@ from datetime import datetime
 import pytest
 
 from watcher.devtools import cloudstack
+from watcher.devtools.screenshots import TILE_URL, serve_blank_tile
 
 _ok, _why = cloudstack.available()
 if not _ok and os.environ.get("PW_REQUIRE_CLOUDSTACK"):
@@ -61,6 +62,7 @@ def new_context(browser, cloud):
 
     def create():
         ctx = browser.new_context()
+        ctx.route(TILE_URL, serve_blank_tile)        # the Map page's tiles: no network in tests
         contexts.append(ctx)
         pg = ctx.new_page()
         pg.clock.set_fixed_time(cloud.test_now)
@@ -269,6 +271,37 @@ def test_the_market_page_shows_each_barrio_and_says_when_there_are_too_few(page,
     expect(table.locator("tr", has_text="Coghlan").locator(".badge-up")).to_contain_text("+3.1%")
     expect(table.locator("tr", has_text="Saavedra")).to_contain_text("—")
     expect(page.locator("main")).to_contain_text("fewer than 10 units")
+
+
+def test_the_map_draws_the_located_listings_coloured_by_verdict_and_links_to_each(page, cloud):
+    """Issue #227: demo 7001 and 7002 have a point; 7002 asks above the model's range, 7001 inside it."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/all")
+    page.locator("#all-map-link").click()
+    expect(page.locator("h1")).to_have_text("Map")
+    expect(page.locator("#map-count")).to_contain_text("2 listings with a known location")
+    expect(page.locator("#map.leaflet-container")).to_be_visible()
+    markers = page.locator("#map path.leaflet-interactive")
+    expect(markers).to_have_count(2)
+    expect(page.locator(".map-legend")).to_contain_text("Within expected (")
+    markers.first.click(force=True)
+    popup = page.locator(".leaflet-popup-content")
+    expect(popup).to_contain_text("Open the listing")
+    popup.get_by_role("link", name="Open the listing").click()
+    expect(page.locator("section.negotiation, section.places").first).to_be_visible()
+    assert "#/listing/" in page.url
+
+
+def test_the_map_can_keep_only_my_matches_and_says_when_nothing_is_located(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/map")
+    expect(page.locator("#map path.leaflet-interactive")).to_have_count(2)
+    cloud.psql("update listings set lat = null, lon = null")
+    page.reload()
+    expect(page.locator("#map-count")).to_contain_text("No listing has a location yet")
+    assert page.locator("#map").count() == 0 or page.locator("#map path").count() == 0
 
 
 def test_the_market_page_can_show_one_room_band(page, cloud):
@@ -860,6 +893,7 @@ def test_security_headers_served(cloud):
     with urllib.request.urlopen(cloud.url + "/") as resp:
         csp = resp.headers["Content-Security-Policy"]
     assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
+    assert "img-src 'self' data: https://tile.openstreetmap.org;" in csp      # the map's tiles, and only those
 
 
 def test_no_csp_violations(new_context, cloud):

@@ -283,3 +283,16 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
   .feedback-layout { grid-template-columns:minmax(0,1fr); gap:0; }
   .feedback-reset { min-height:4.2em; }
 }
+
+/* Map page (Issue #227). The swatch colours match VERDICT_COLORS in map.js; the legend always has words too. */
+.map { height:min(70vh, 640px); min-height:360px; border:1px solid var(--border); border-radius:var(--radius);
+       margin:var(--space-3) 0; background:var(--bg-2); }
+.map-legend { list-style:none; display:flex; flex-wrap:wrap; gap:var(--space-2) var(--space-6); padding:0; margin:0 0 var(--space-3); }
+.map-legend li { display:flex; align-items:center; gap:var(--space-2); }
+.swatch { display:inline-block; width:14px; height:14px; border-radius:var(--radius-full); border:2px solid #fff; box-shadow:0 0 0 1px var(--border-strong); }
+.swatch.below { background:#2e7d32; } .swatch.above { background:#c62828; }
+.swatch.inside { background:#546e7a; } .swatch.none { background:#78909c; }
+.map-popup { color:#161c24; line-height:1.4; } .map-popup a { color:#0b3ea0; font-weight:600; }
+.map-popup .muted { color:#566370; }
+.map .leaflet-control-attribution { background:#ffffff; color:#1c2833; }
+.map .leaflet-control-attribution a { color:#0b3ea0; text-decoration:underline; }

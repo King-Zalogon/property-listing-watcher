@@ -197,6 +197,9 @@ Things only the user can do (accounts, secrets, deploy settings) go in
 - Viewer logic (Issue #226): pure functions in `web/*.js` have Node unit tests in `watcher/tests/js/`
   (`node --test watcher/tests/js/`; pytest runs them through `test_web_logic.py`). A rule that exists
   in both JS and Python (page window, axis ticks, agency URL form, negotiation facts) gets a parity test there.
+- Map page (Issue #227): Leaflet 1.9.4 is vendored in `web/vendor/leaflet/` (unmodified; `test_vendored_web.py` checks its
+  hashes); the tiles come from OpenStreetMap, the only third-party origin the CSP allows (`img-src`). Tests and screenshots
+  answer tile requests with a blank PNG (`screenshots.serve_blank_tile`): nothing in the gate touches the network.
 - New migrations: `python manage.py makemigrations watcher` and commit them.
 - Dependencies: edit `requirements*.txt`, then re-lock with the `uv pip compile` commands in
   the README (keep the `.lock` files in sync). Install from the `.lock` files.
