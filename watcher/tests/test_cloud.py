@@ -336,6 +336,24 @@ def test_push_carries_the_coordinates_and_listings_near_finds_by_distance(sb, cl
     assert anon.status_code in (401, 403)
 
 
+def test_push_carries_what_is_near_a_listing(sb, cloud, match_world):
+    """Issue #236: the nearest subte/tren/metrobús/park columns reach the cloud; a listing with none has nulls."""
+    from watcher.models import ListingPlaces
+
+    ListingPlaces.objects.create(listing=match_world, lat=-34.5809, lon=-58.4204, subte_m=93, subte_name="Plaza Italia (D)",
+                                 tren_m=628, tren_name="Palermo", metrobus_m=671, park_m=13, park_name="Hudson", park_ha=1.0)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert (row["subte_m"], row["subte_name"], row["tren_m"], row["metrobus_m"]) == (93, "Plaza Italia (D)", 628, 671)
+    assert (row["park_m"], row["park_name"], row["park_ha"]) == (13, "Hudson", 1.0)
+    ListingPlaces.objects.all().delete()
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert row["subte_m"] is None and row["park_name"] == ""
+
+
 def test_a_person_who_is_not_a_viewer_finds_nothing_near(sb, cloud, match_world):
     Listing.objects.filter(pk=match_world.pk).update(lat=-34.5829, lon=-58.4204)
     push(cloud)

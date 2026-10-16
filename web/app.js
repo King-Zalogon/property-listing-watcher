@@ -11,6 +11,7 @@ import { renderFeedback } from "./feedback.js";
 import { priceChart } from "./chart.js";
 import { marketTable } from "./market.js";
 import { priceSignals } from "./negotiation.js";
+import { distanceText, nearbyPlaces } from "./places.js";
 import { getLang, getLocale, hasChosenLang, setLang, t } from "./i18n.js";
 import { noSearchBanner, renderStart, renderWelcomePage, welcomeCard } from "./onboarding.js";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZES, pageCount, pageWindow } from "./pager.js";
@@ -843,6 +844,7 @@ async function renderListing(id) {
       dealStat(m)),
     listingFactsSection(m),
     negotiationCard(m, pts),
+    placesCard(m),
     card,
     el("form", { class: "card", onsubmit: async (e) => {
       e.preventDefault();
@@ -867,6 +869,22 @@ async function renderListing(id) {
   } else {
     add(chartBox, el("p", { class: "empty" }, t("listing.no_history")));
   }
+}
+
+// What is near (Issue #236): the nearest subte, train, metrobús and park, in straight-line distance.
+function placesCard(m) {
+  const places = nearbyPlaces(m);
+  if (!places.length) return null;
+  const lang = getLang();
+  const line = (p) => {
+    const dist = distanceText(p.meters, lang);
+    if (p.mode === "park") return t(p.ha ? "places.park" : "places.park_plain", { name: p.name, dist, ha: p.ha ? dec(p.ha) : "" });
+    return t(p.name ? `places.${p.mode}` : `places.${p.mode}_plain`, { name: p.name, dist });
+  };
+  return el("section", { class: "card places", "aria-labelledby": "places-title" },
+    el("h2", { id: "places-title" }, t("places.title")),
+    el("ul", {}, places.map((p) => el("li", {}, line(p)))),
+    el("p", { class: "kind" }, t("places.caveat")));
 }
 
 // What the price history says for a negotiation (Issues #235, #244): facts only, with the caveat.

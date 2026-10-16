@@ -28,6 +28,7 @@ from ..identity.market import market_facts
 from ..models import (
     Currency,
     Listing,
+    ListingPlaces,
     ListingStatus,
     ListingValuation,
     Observation,
@@ -144,6 +145,18 @@ def _valuation_for(listing_id, valuations, usd_price):
     return v
 
 
+_NO_PLACES = {"subte_m": None, "subte_name": "", "tren_m": None, "tren_name": "", "metrobus_m": None,
+              "park_m": None, "park_name": "", "park_ha": None}
+
+
+def _places_columns(p):
+    """The nearest-places columns of a listing (Issue #236); all empty when it has none."""
+    if p is None:
+        return _NO_PLACES
+    return {"subte_m": p.subte_m, "subte_name": p.subte_name, "tren_m": p.tren_m, "tren_name": p.tren_name,
+            "metrobus_m": p.metrobus_m, "park_m": p.park_m, "park_name": p.park_name, "park_ha": p.park_ha}
+
+
 def listing_rows():
     """Full rows for active/reserved listings (with match data), and short
     status-only rows for delisted ones (so the web shows them as gone)."""
@@ -154,6 +167,7 @@ def listing_rows():
     medians = area_medians(candidates)
     market = market_facts()
     valuations = shown_valuations()
+    places = {p.listing_id: p for p in ListingPlaces.objects.all()}
     full = []
     for listing in candidates:
         obs = listing.recent_obs[0] if listing.recent_obs else None
@@ -170,6 +184,7 @@ def listing_rows():
             canonical_url=listing.canonical_url, operation_type=listing.operation_type,
             property_type=listing.property_type, neighborhood=listing.neighborhood,
             neighborhood_source=listing.neighborhood_source, lat=listing.lat, lon=listing.lon,
+            **_places_columns(places.get(listing.id)),
             **_valuation_for(listing.id, valuations, obs.usd_price if obs else None),
             address_block=listing.address_block, source_agency=listing.source_agency,
             property_id=listing.property_id,

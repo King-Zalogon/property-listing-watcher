@@ -19,6 +19,7 @@ python manage.py cycle                 # scheduled job: pull triage, site reques
 python manage.py cloud_check           # diagnose the Supabase config
 python manage.py geocode_listings      # coordinates from Georef (live, laptop only; cached, resumable)
 python manage.py fx_backfill           # official/MEP/blue history into FxDaily (live, laptop only; idempotent)
+python manage.py place_distances       # nearest subte/train/metrobús/park per located listing (offline)
 python manage.py value_listings        # train + backtest the valuation model, store estimates (offline)
 python manage.py market_index          # weekly market index per barrio from stored listings (offline)
 python manage.py synth_eval            # unknown-site config synthesizer vs known adapters (offline)
@@ -70,7 +71,8 @@ Read-only means:
   and coordinates from Georef, the public national address API (`geocode`: cached per address in
   `Geocode`, only unambiguous matches in the published barrio's comuna; `geocode_listings` on the
   laptop, a few per `cycle`; the coordinates are pushed to the cloud and `listings_near(lat, lon, meters)` answers by
-  distance, no PostGIS; Issue #224).
+  distance, no PostGIS; Issue #224). `places.py` + `data/places.json` (GCBA open data, CC-BY-2.5-AR, `data/SOURCES.md`):
+  nearest subte/tren/metrobús/park per located listing (`place_distances`, daily step in `cycle`; Issue #236).
 - `watcher/valuation/`: hedonic gradient-boosting price estimate with split-conformal intervals,
   temporal backtest and a quality gate (`value_listings`, offline only; model card in
   `docs/valuation/MODEL_CARD.md`; Issue #233).

@@ -11,6 +11,7 @@ import { niceTicks } from "../../../web/chart.js";
 import { DICT, LANGS, t } from "../../../web/i18n.js";
 import { marketTable } from "../../../web/market.js";
 import { priceSignals } from "../../../web/negotiation.js";
+import { distanceText, nearbyPlaces } from "../../../web/places.js";
 import { pageCount, pageWindow } from "../../../web/pager.js";
 import { ago, safeUrl } from "../../../web/ui.js";
 
@@ -132,4 +133,24 @@ test("market table: each barrio's latest week and its change against four weeks 
   assert.ok(Math.abs(vu.changePct - ((2600 - 2500) / 2500) * 100) < 1e-9);   // vs 09-14, the newest week >= 4 weeks back
   assert.equal(vu.cutShare, 0.25);
   assert.deepEqual([cog.barrio, cog.median, cog.changePct], ["Coghlan", null, null]);
+});
+
+test("places: distances read as meters under a kilometre and as km above, with Spanish decimals", () => {
+  assert.equal(distanceText(93), "90 m");
+  assert.equal(distanceText(4), "10 m");
+  assert.equal(distanceText(999), "1000 m");
+  assert.equal(distanceText(1234, "es"), "1,2 km");
+  assert.equal(distanceText(1234, "en"), "1.2 km");
+  assert.equal(distanceText(null), "");
+  assert.equal(distanceText(-5), "");
+});
+
+test("places: only the modes a listing has, nearest first", () => {
+  const listing = { subte_m: 93, subte_name: "Plaza Italia (D)", tren_m: null, tren_name: "", metrobus_m: 40,
+                    park_m: 13, park_name: "Hudson", park_ha: "1.0" };
+  assert.deepEqual(nearbyPlaces(listing).map((p) => [p.mode, p.meters]), [["park", 13], ["metrobus", 40], ["subte", 93]]);
+  assert.equal(nearbyPlaces(listing)[0].ha, 1);
+  assert.equal(nearbyPlaces(listing)[2].name, "Plaza Italia (D)");
+  assert.deepEqual(nearbyPlaces({}), []);
+  assert.deepEqual(nearbyPlaces(null), []);
 });
