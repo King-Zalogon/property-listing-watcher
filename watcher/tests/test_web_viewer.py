@@ -337,6 +337,22 @@ def test_the_listing_page_states_the_negotiation_facts(page, cloud):
     expect(card).not_to_contain_text("Raised")
 
 
+def test_the_negotiation_card_places_the_price_in_the_barrio_and_states_the_agencys_habits(page, cloud):
+    """Issue #235: demo 7002 (Villa Urquiza) against the barrio's weekly index, and its agency's cut habits."""
+    cloud.psql("insert into agency_behavior (agency, listings, cut_share, first_cut_days_median, total_move_pct_median) "
+               "select source_agency, 24, 0.375, 21, -6.5 from listings where id = 2 "
+               "on conflict (agency) do update set listings = 24")
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/2")
+    card = page.locator("section.negotiation")
+    expect(card).to_contain_text("Cut 2 times")
+    expect(card).to_contain_text(re.compile(r"Its asking USD/m\S* is in the cheapest quarter of Villa Urquiza listings this week \(46 units\)"))
+    expect(card).to_contain_text("cut the price on 38% of its 24 listings.")
+    expect(card).to_contain_text("the first cut usually comes after 21 days and the median total move is -6.5%")
+    cloud.psql("delete from agency_behavior")
+
+
 def test_the_listing_page_says_what_is_near_and_a_listing_without_a_location_has_no_card(page, cloud):
     """Issue #236: demo 7002 sits by Plaza Italia (line D); the card is straight-line facts with the licence."""
     _sign_in(page)

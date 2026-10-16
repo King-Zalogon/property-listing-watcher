@@ -33,3 +33,29 @@ export function priceSignals(points, now = new Date()) {
     daysToFirstCut: firstCutAt ? Math.max(0, Math.floor((firstCutAt - first.at) / DAY)) : null,
   };
 }
+
+// How this listing's agency usually behaves on price (Issue #235). `row` is its agency_behavior row from the cloud
+// (the laptop only computes it for agencies with at least 10 listings up for two weeks). Numbers come back as
+// strings from PostgREST; the medians are null under 5 cut listings.
+export function agencyFacts(row) {
+  if (!row) return null;
+  const num = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
+  const listings = num(row.listings), share = num(row.cut_share);
+  if (!listings || share === null) return null;
+  return {
+    agency: row.agency, listings, cutPct: Math.round(share * 100),
+    firstCutDays: num(row.first_cut_days_median) === null ? null : Math.round(num(row.first_cut_days_median)),
+    movePct: num(row.total_move_pct_median),
+  };
+}
+
+// Where the asking USD/m2 sits among the barrio's units this week: `row` is the barrio's latest market_index row
+// (kind ""), whose quartiles exist only with at least 10 units. Asking prices, not closing prices.
+export function marketPosition(listing, row) {
+  const price = Number(listing && listing.cost_per_m2);
+  const q1 = row ? Number(row.usd_m2_p25) : NaN, med = row ? Number(row.usd_m2_median) : NaN;
+  const q3 = row ? Number(row.usd_m2_p75) : NaN;
+  if (!(price > 0) || ![q1, med, q3].every((v) => Number.isFinite(v) && v > 0)) return null;
+  const band = price < q1 ? "below_q1" : price < med ? "q1_median" : price <= q3 ? "median_q3" : "above_q3";
+  return { band, barrio: row.barrio, units: Number(row.active), median: med };
+}

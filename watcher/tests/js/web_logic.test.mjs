@@ -10,7 +10,7 @@ import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList } from "../../..
 import { niceTicks } from "../../../web/chart.js";
 import { DICT, LANGS, t } from "../../../web/i18n.js";
 import { marketTable } from "../../../web/market.js";
-import { priceSignals } from "../../../web/negotiation.js";
+import { agencyFacts, marketPosition, priceSignals } from "../../../web/negotiation.js";
 import { distanceText, nearbyPlaces } from "../../../web/places.js";
 import { pageCount, pageWindow } from "../../../web/pager.js";
 import { ago, safeUrl } from "../../../web/ui.js";
@@ -153,4 +153,29 @@ test("places: only the modes a listing has, nearest first", () => {
   assert.equal(nearbyPlaces(listing)[2].name, "Plaza Italia (D)");
   assert.deepEqual(nearbyPlaces({}), []);
   assert.deepEqual(nearbyPlaces(null), []);
+});
+
+test("agency facts: rounds what the cloud sends as strings and tolerates missing medians", () => {
+  const row = { agency: "Hakim", listings: 24, cut_share: "0.375", first_cut_days_median: "20.6", total_move_pct_median: "-6.5" };
+  assert.deepEqual(agencyFacts(row), { agency: "Hakim", listings: 24, cutPct: 38, firstCutDays: 21, movePct: -6.5 });
+  const noMedians = agencyFacts({ ...row, first_cut_days_median: null, total_move_pct_median: null });
+  assert.equal(noMedians.firstCutDays, null);
+  assert.equal(noMedians.movePct, null);
+  assert.equal(agencyFacts(null), null);
+  assert.equal(agencyFacts({ agency: "x", listings: 0, cut_share: 0 }), null);
+});
+
+test("market position: where an asking USD/m2 sits among the barrio's quartiles", () => {
+  const row = { barrio: "Palermo", active: "46", usd_m2_p25: "2400", usd_m2_median: "2700", usd_m2_p75: "3000" };
+  const band = (price) => marketPosition({ cost_per_m2: price }, row).band;
+  assert.equal(band(2300), "below_q1");
+  assert.equal(band(2400), "q1_median");
+  assert.equal(band(2699), "q1_median");
+  assert.equal(band(2700), "median_q3");
+  assert.equal(band(3000), "median_q3");
+  assert.equal(band(3100), "above_q3");
+  assert.deepEqual(marketPosition({ cost_per_m2: 2500 }, row), { band: "q1_median", barrio: "Palermo", units: 46, median: 2700 });
+  assert.equal(marketPosition({ cost_per_m2: null }, row), null);
+  assert.equal(marketPosition({ cost_per_m2: 2500 }, { ...row, usd_m2_median: null }), null);   // under 10 units: no quartiles
+  assert.equal(marketPosition({ cost_per_m2: 2500 }, null), null);
 });

@@ -191,6 +191,17 @@ export const api = {
   pricePoints: (id) => rest(`/price_points?listing_id=eq.${encodeURIComponent(id)}&order=at.asc`),
   // The weekly market index per barrio, every home ("" kind), newest weeks first (Issue #234).
   marketIndex: () => restAll("/market_index?kind=eq.&order=week_end.desc,barrio.asc"),
+  // How an agency usually behaves on price (Issue #235) and where a barrio's USD/m2 sits this week. Both are
+  // optional: null when the laptop has not pushed them (or the migration is not applied yet).
+  agencyBehavior: async (agency) => {
+    const rows = await rest(`/agency_behavior?agency=eq.${encodeURIComponent(agency)}`).catch(() => []);
+    return rows[0] || null;
+  },
+  marketBarrio: async (barrio) => {
+    const rows = await rest(`/market_index?kind=eq.&barrio=eq.${encodeURIComponent(barrio)}&order=week_end.desc&limit=1`)
+      .catch(() => []);
+    return rows[0] || null;
+  },
   sites: () => rest("/sites?order=name.asc"),
   runs: () => rest("/runs?order=started_at.desc&limit=30"),
   // Which version the laptop (or the hosted runner) last pushed with, as recorded in sync_meta (Issue #180).

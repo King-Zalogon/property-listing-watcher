@@ -251,6 +251,32 @@ def _push_market_index(client, report):
         return 0
 
 
+def agency_rows():
+    """Per-agency price behaviour (Issue #235) as cloud rows."""
+    from ..market.agency import agency_behavior
+
+    now = timezone.now()
+    return [_row(synced_at=now, **r) for r in agency_behavior()]
+
+
+def _push_agency_behavior(client, report):
+    """Upsert the agencies; the cloud table is replaced by what is computed now (an agency that fell under the
+    minimum is removed). A project without the table (migration 20261016020000) gets a note, not a failed push."""
+    rows = agency_rows()
+    try:
+        written = client.upsert("agency_behavior", rows, on_conflict="agency") if rows else 0
+        keep = {r["agency"] for r in rows}
+        stale = [r["agency"] for r in client.select("agency_behavior", {"select": "agency"}) if r["agency"] not in keep]
+        if stale:
+            client.delete("agency_behavior", {"agency": "in.(" + ",".join(f'"{a}"' for a in stale) + ")"})
+        return written
+    except CloudError as exc:
+        report.warnings.append("agency behaviour not pushed: apply "
+                               "supabase/migrations/20261016020000_agency_behavior.sql "
+                               f"in the SQL Editor ({str(exc)[:120]})")
+        return 0
+
+
 def price_point_rows(since):
     """Change points for listings observed since ``since`` (all when None)."""
     obs = Observation.objects.all()
@@ -406,6 +432,7 @@ def push(client, report=None):
         "price_points", price_point_rows(_get("prices_pushed_at")), on_conflict="listing_id,at")
     report.pushed["runs"] = client.upsert("runs", list(run_rows()))
     report.pushed["market_index"] = _push_market_index(client, report)
+    report.pushed["agency_behavior"] = _push_agency_behavior(client, report)
     owner = owner_id(client, report)
     if owner:
         # The database needs to know who runs the laptop: that person is an admin (Issue #162).
