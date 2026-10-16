@@ -10,6 +10,7 @@ import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList } from "../../..
 import { niceTicks } from "../../../web/chart.js";
 import { DICT, LANGS, t } from "../../../web/i18n.js";
 import { comparableStats, marketTable } from "../../../web/market.js";
+import { boundsOf, locatedRows, verdictCounts, verdictOf } from "../../../web/map.js";
 import { agencyFacts, marketPosition, priceSignals } from "../../../web/negotiation.js";
 import { distanceText, nearbyPlaces } from "../../../web/places.js";
 import { pageCount, pageWindow } from "../../../web/pager.js";
@@ -205,4 +206,30 @@ test("market table: a room band is its own segment and cut sizes ride along", ()
   assert.equal(marketTable(rows, 4, "rooms:2")[0].active, 12);
   assert.equal(marketTable(rows, 4, "rooms:2")[0].cutMedianPct, null);
   assert.equal(marketTable(rows, 4, "rooms:3").length, 0);
+});
+
+test("map: only rows with a usable point are drawn, with numbers coerced", () => {
+  const rows = [{ id: 1, lat: "-34.6", lon: "-58.4" }, { id: 2, lat: null, lon: -58 }, { id: 3, lat: 0, lon: 0 },
+    { id: 4, lat: 95, lon: -58 }, { id: 5, lat: "abc", lon: -58 }, { id: 6, lat: -34.5, lon: -58.5 }, { id: 7 }];
+  assert.deepEqual(locatedRows(rows).map((r) => [r.id, typeof r.lat]), [[1, "number"], [6, "number"]]);
+  assert.deepEqual(locatedRows(null), []);
+});
+
+test("map: the verdict follows the card rule, including flags-only listings", () => {
+  const range = { estimate_usd: 100, estimate_low_usd: 90, estimate_high_usd: 110 };
+  assert.equal(verdictOf({ usd_price: 80, ...range }), "below");
+  assert.equal(verdictOf({ usd_price: 100, ...range }), "inside");
+  assert.equal(verdictOf({ usd_price: 120, ...range }), "above");
+  assert.equal(verdictOf({ usd_price: 80, estimate_usd: null, estimate_low_usd: 90 }), "below");     // flag only
+  assert.equal(verdictOf({ usd_price: 95, estimate_usd: null, estimate_low_usd: 90 }), "none");
+  assert.equal(verdictOf({ usd_price: 80 }), "none");
+  assert.equal(verdictOf({ usd_price: null, ...range }), "none");
+  assert.deepEqual(verdictCounts([{ usd_price: 80, ...range }, { usd_price: 100, ...range }, { usd_price: 70, ...range }, {}]),
+    { below: 2, above: 0, inside: 1, none: 1 });
+});
+
+test("map: bounds around the points, null with none", () => {
+  assert.deepEqual(boundsOf([{ lat: -34.6, lon: -58.5 }, { lat: -34.5, lon: -58.3 }, { lat: -34.55, lon: -58.4 }]),
+    [[-34.6, -58.5], [-34.5, -58.3]]);
+  assert.equal(boundsOf([]), null);
 });

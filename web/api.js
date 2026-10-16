@@ -209,6 +209,11 @@ export const api = {
       .catch(() => []);
     return rows[0] || null;
   },
+  // The Map page (Issue #227): every live listing with a point, and the ids of the signed-in person's matches.
+  mapListings: () => restAll("/listings?select=id,lat,lon,usd_price,cost_per_m2,neighborhood,address_block,property_type,"
+    + "m2,rooms,operation_type,native_currency,estimate_usd,estimate_low_usd,estimate_high_usd"
+    + "&lat=not.is.null&lon=not.is.null&status=in.(active,reserved)&order=id.asc"),
+  matchIds: async () => (await restAll("/user_matches?select=listing_id")).map((r) => r.listing_id),
   sites: () => rest("/sites?order=name.asc"),
   runs: () => rest("/runs?order=started_at.desc&limit=30"),
   // Which version the laptop (or the hosted runner) last pushed with, as recorded in sync_meta (Issue #180).

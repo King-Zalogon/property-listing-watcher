@@ -10,6 +10,7 @@ import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_L
 import { renderFeedback } from "./feedback.js";
 import { priceChart } from "./chart.js";
 import { comparableStats, marketTable } from "./market.js";
+import { BUENOS_AIRES, VERDICT_COLORS, boundsOf, locatedRows, verdictCounts, verdictOf } from "./map.js";
 import { agencyFacts, marketPosition, priceSignals } from "./negotiation.js";
 import { distanceText, nearbyPlaces } from "./places.js";
 import { getLang, getLocale, hasChosenLang, setLang, t } from "./i18n.js";
@@ -88,6 +89,7 @@ async function route() {
     if (path.startsWith("/listing/")) await renderListing(path.split("/")[2]);
     else if (path === "/all") await renderAll(params);
     else if (path === "/market") await renderMarket(params);
+    else if (path === "/map") await renderMap(params);
     else if (path === "/feedback") await renderFeedback(main, () => seq === routeSeq);
     else if (path === "/account") await renderAccount();
     else if (path === "/start") await renderStart(main, () => seq === routeSeq);
@@ -689,6 +691,64 @@ async function listingFacets() {
   return facetsCache.rows;
 }
 
+// ---- map (Issue #227) ------------------------------------------------------------------------------------------
+
+let activeMap = null;
+
+async function renderMap(params = new URLSearchParams()) {
+  const seq = routeSeq;
+  if (activeMap) { activeMap.remove(); activeMap = null; }
+  const mineOnly = params.get("mine") === "1";
+  const [rows, ids, fresh] = await Promise.all([
+    api.mapListings(), mineOnly ? api.matchIds() : null, freshnessLine()]);
+  const mine = ids ? new Set(ids) : null;
+  const points = locatedRows(rows).filter((r) => !mine || mine.has(r.id));
+  const counts = verdictCounts(points);
+
+  const toggle = el("input", { type: "checkbox", id: "map-mine", checked: mineOnly });
+  toggle.addEventListener("change", () => { location.hash = toggle.checked ? "#/map?mine=1" : "#/map"; });
+  const box = el("div", { id: "map", class: "map", role: "region", "aria-label": t("map.title") });
+  const legend = el("ul", { class: "map-legend" }, [
+    ["below", "map.below"], ["inside", "map.inside"], ["above", "map.above"], ["none", "map.none"]].map(([band, key]) =>
+    el("li", {}, el("span", { class: `swatch ${band}`, "aria-hidden": "true" }),
+      t(key, { count: num(counts[band]) }))));
+  paintRoute(seq,
+    el("p", { class: "crumbs" }, el("a", { href: "#/all" }, t("map.back"))),
+    el("h1", {}, t("map.title")), fresh,
+    el("label", { class: "check" }, toggle, el("span", {}, t("map.mine"))),
+    el("p", { class: "muted", id: "map-count" }, points.length ? t("map.count", { count: num(points.length) }) : t("map.empty")),
+    box, legend,
+    el("p", { class: "kind" }, t("map.caveat")));
+  if (!points.length) return;
+  if (typeof L === "undefined") { box.replaceWith(el("p", { class: "banner bad", role: "alert" }, t("map.unavailable"))); return; }
+  const map = L.map(box, { zoomControl: true, attributionControl: true });
+  activeMap = map;
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, referrerPolicy: "strict-origin-when-cross-origin",
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+  for (const r of points) {
+    const verdict = verdictOf(r);
+    const marker = L.circleMarker([r.lat, r.lon], { radius: 8, weight: 2, color: "#ffffff",
+      fillColor: VERDICT_COLORS[verdict], fillOpacity: 0.9 }).addTo(map);
+    marker.bindPopup(mapPopup(r, verdict));
+  }
+  const bounds = boundsOf(points);
+  if (points.length === 1) map.setView(bounds[0], 16);
+  else if (bounds) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 16 });
+  else map.setView(BUENOS_AIRES, 12);
+}
+
+function mapPopup(r, verdict) {
+  const price = r.usd_price ? `USD ${num(Math.round(Number(r.usd_price)))}` : "—";
+  const cost = r.cost_per_m2 ? ` · USD ${num(Math.round(Number(r.cost_per_m2)))}/m²` : "";
+  return el("div", { class: "map-popup" },
+    el("strong", {}, r.address_block || r.neighborhood || `#${r.id}`),
+    el("div", { class: "muted" }, [r.neighborhood, r.property_type].filter(Boolean).join(" · ")),
+    el("div", {}, `${price}${cost}`),
+    el("div", {}, t(`map.verdict.${verdict}`)),
+    el("a", { href: `#/listing/${r.id}` }, t("map.open")));
+}
+
 async function renderAll(params) {
   const seq = routeSeq;
   const hood = params.get("hood") || "";
@@ -776,6 +836,7 @@ async function renderAll(params) {
     el("span", { class: "muted kind pager-count" }, t("all.page", { page: num(page), pages: num(pages) }))) : null;
 
   paintRoute(seq, el("h1", {}, t("all.title")),
+    el("p", {}, el("a", { class: "btn", href: "#/map", id: "all-map-link" }, t("map.open_map"))),
     el("p", { class: "sub" }, t(everything === 1 ? "all.summary_one" : "all.summary_many", { count: num(everything) })),
     fresh, mine && mine.length === 0 ? noSearchBanner() : null, everything ? filters : null,
     range,
