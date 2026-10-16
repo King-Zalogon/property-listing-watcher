@@ -349,8 +349,7 @@ def test_the_listing_page_says_what_is_near_and_a_listing_without_a_location_has
     expect(card).to_contain_text("Straight-line distance")
     expect(card).to_contain_text("CC BY 2.5 AR")
     page.goto(cloud.url + "/#/listing/6")
-    page.wait_for_selector("h1")
-    assert page.locator("section.places").count() == 0
+    expect(page.locator("section.places")).to_have_count(0)           # retries until the page has re-rendered
 
 
 def test_listing_facts_on_cards_and_detail_are_normalized_and_provenanced(page, cloud):
