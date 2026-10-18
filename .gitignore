@@ -69,3 +69,6 @@ crawl.lock
 # --- local launcher for the integration version (Issue #141): untracked on purpose so it survives branch switches ---
 /run_integration.cmd
 /.integration/
+
+# Scrubbed raw pages of the last good / failed crawl per site (Issue #223): local diagnostics, never committed.
+/snapshots/
