@@ -1,0 +1,22 @@
+{
+ "site": "Mandia (Pixel)",
+ "kind": "good",
+ "pages": [
+  {
+   "method": "GET",
+   "url": "https://mandiapropiedades.com/listing?user_id=600&purpose=sale",
+   "status": 200,
+   "content_type": "text/html",
+   "payload": "",
+   "file": "pixel_mandia_venta_p1.html"
+  },
+  {
+   "method": "GET",
+   "url": "https://mandiapropiedades.com/listing?user_id=600&purpose=sale&page=2",
+   "status": 200,
+   "content_type": "text/html",
+   "payload": "",
+   "file": "pixel_mandia_venta_p2.html"
+  }
+ ]
+}

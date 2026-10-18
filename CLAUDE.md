@@ -23,6 +23,7 @@ python manage.py place_distances       # nearest subte/train/metrobús/park per 
 python manage.py value_listings        # train + backtest the valuation model, store estimates (offline)
 python manage.py market_index          # weekly market index per barrio from stored listings (offline)
 python manage.py replay_snapshot SITE  # re-run a site's adapter on its stored raw pages (offline; --kind failed|good)
+python manage.py record_contract SITE --name N   # golden contract from a site's snapshot (offline); check_contracts verifies all
 python manage.py synth_eval            # unknown-site config synthesizer vs known adapters (offline)
 scripts/check.sh                       # the merge gate: lint, tests, strict screenshots (--fast skips screenshots)
 scripts\check.ps1                      # same on native Windows (one-time: scripts\setup-local-stack.ps1, docs/DEV_SETUP.md)
@@ -64,6 +65,8 @@ Read-only means:
   Crawl-delay and adaptive backoff; compliance register + `takedown_site`: `docs/CRAWL_ETIQUETTE.md` (Issue #251); `shape.py` fingerprints the catalog page
   for drift detection (`services/drift.py`, `docs/DRIFT.md`, Issue #250); `snapshots.py` keeps scrubbed raw pages of the last
   good/failed crawl per site (local, git-ignored) and `replay_snapshot` re-runs the adapter on them offline (`docs/SNAPSHOTS.md`, Issue #223).
+  `contracts.py`: golden contracts, i.e. saved pages + the parse they must keep giving (`record_contract`, `check_contracts`,
+  `watcher/tests/contracts/`; Issue #250).
 - `watcher/platforms/`: one adapter per platform (`tokko`, `pixel`, `xintel`,
   `generic` config-driven), all yielding `ParsedListing`.
 - `watcher/identity/`: which listings publish the same unit (Fellegi-Sunter scoring,

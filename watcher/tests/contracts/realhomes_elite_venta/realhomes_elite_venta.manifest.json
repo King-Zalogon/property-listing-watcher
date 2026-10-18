@@ -1,0 +1,14 @@
+{
+ "site": "Elite (RealHomes)",
+ "kind": "good",
+ "pages": [
+  {
+   "method": "GET",
+   "url": "https://elitepropiedades.com.ar/venta/",
+   "status": 200,
+   "content_type": "text/html",
+   "payload": "",
+   "file": "realhomes_elite_venta_p1.html"
+  }
+ ]
+}

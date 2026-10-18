@@ -1,0 +1,250 @@
+{
+ "site": {
+  "name": "Elite (RealHomes)",
+  "base_url": "https://elitepropiedades.com.ar",
+  "platform": "realhomes",
+  "site_config": {}
+ },
+ "spec": {
+  "source_type": "selectors",
+  "enumeration": {
+   "mode": "index_pages",
+   "index_urls": [
+    "/venta/"
+   ],
+   "operation": "sale",
+   "pagination": {
+    "type": "none"
+   }
+  },
+  "card_selector": "article.property-item",
+  "skip_types": [
+   "emprendimiento"
+  ],
+  "fields": {
+   "publication_id": {
+    "source": "card_attr",
+    "attr": "class",
+    "regex": "post-(\\d+)"
+   },
+   "canonical_url": {
+    "source": "selector_attr",
+    "selector": "h4 a",
+    "attr": "href",
+    "absolute_url": true
+   },
+   "operation": {
+    "source": "selector_text",
+    "selector": "figcaption",
+    "transform": "operation"
+   },
+   "currency": {
+    "source": "selector_text",
+    "selector": "figcaption",
+    "transform": "currency"
+   },
+   "price": {
+    "source": "selector_text",
+    "selector": "h5.price",
+    "transform": "price_amount"
+   },
+   "property_type": {
+    "source": "selector_text",
+    "selector": "h5.price small",
+    "transform": "type_after_dash"
+   },
+   "neighborhood": {
+    "source": "card_attr",
+    "attr": "class",
+    "transform": "neighborhood_from_classes"
+   },
+   "address_block": {
+    "source": "const",
+    "value": ""
+   },
+   "surface_m2": {
+    "source": "selector_text",
+    "selector": "span.property-meta-size",
+    "transform": "m2"
+   },
+   "surface_kind": {
+    "source": "const",
+    "value": "total"
+   },
+   "rooms": {
+    "source": "selector_text",
+    "selector": "span.property-meta-bedrooms",
+    "transform": "first_int"
+   }
+  },
+  "detail_fetch": {
+   "enabled": true,
+   "only_if_missing": [
+    "address_block"
+   ],
+   "fields": {
+    "address_block": {
+     "source": "selector_text",
+     "selector": "address.title",
+     "transform": "realhomes_address"
+    }
+   }
+  }
+ },
+ "expected": {
+  "complete": true,
+  "count": 10,
+  "listings": [
+   {
+    "canonical_url": "https://elitepropiedades.com.ar/propiedad/cochera-fija-cubierta-en-edificio-de-categoria-sobre-av-monroe/",
+    "operation_type": "sale",
+    "property_type": "Departamento",
+    "neighborhood": "Villa Urquiza",
+    "address_block": "",
+    "native_price": "27000",
+    "native_currency": "USD",
+    "covered_m2": null,
+    "total_m2": "15",
+    "rooms": null,
+    "source_agency": "",
+    "availability": "available",
+    "publication_id": "22437"
+   },
+   {
+    "canonical_url": "https://elitepropiedades.com.ar/propiedad/depto-en-duplex-2-amb-a-estrenar-con-terraza-jacuzzi-y-parrilla/",
+    "operation_type": "sale",
+    "property_type": "Departamento",
+    "neighborhood": "Villa Urquiza",
+    "address_block": "",
+    "native_price": "249895",
+    "native_currency": "USD",
+    "covered_m2": null,
+    "total_m2": "118",
+    "rooms": 1,
+    "source_agency": "",
+    "availability": "available",
+    "publication_id": "23890"
+   },
+   {
+    "canonical_url": "https://elitepropiedades.com.ar/propiedad/23930-2/",
+    "operation_type": "sale",
+    "property_type": "Departamento",
+    "neighborhood": "Villa Urquiza",
+    "address_block": "",
+    "native_price": "289225",
+    "native_currency": "USD",
+    "covered_m2": null,
+    "total_m2": "130",
+    "rooms": 2,
+    "source_agency": "",
+    "availability": "available",
+    "publication_id": "23930"
+   },
+   {
+    "canonical_url": "https://elitepropiedades.com.ar/propiedad/depto-3-amb-a-estrenar-con-balcon-al-frente/",
+    "operation_type": "sale",
+    "property_type": "Departamento",
+    "neighborhood": "Villa Urquiza",
+    "address_block": "",
+    "native_price": "215625",
+    "native_currency": "USD",
+    "covered_m2": null,
+    "total_m2": "64",
+    "rooms": 2,
+    "source_agency": "",
+    "availability": "available",
+    "publication_id": "24065"
+   },
+   {
+    "canonical_url": "https://elitepropiedades.com.ar/propiedad/depto-2-amb-a-estrenar-con-gran-patio-con-parrilla/",
+    "operation_type": "sale",
+    "property_type": "Departamento",
+    "neighborhood": "Villa Urquiza",
+    "address_block": "",
+    "native_price": "205275",
+    "native_currency": "USD",
+    "covered_m2": null,
+    "total_m2": "72",
+    "rooms": 1,
+    "source_agency": "",
+    "availability": "available",
+    "publication_id": "24097"
+   },
+   {
+    "canonical_url": "https://elitepropiedades.com.ar/propiedad/gran-ph-1er-piso-por-escalera-al-frente-entrada-independiente-3/",
+    "operation_type": "sale",
+    "property_type": "Departamento, PH",
+    "neighborhood": "Villa Urquiza",
+    "address_block": "",
+    "native_price": "235000",
+    "native_currency": "USD",
+    "covered_m2": null,
+    "total_m2": "126",
+    "rooms": 2,
+    "source_agency": "",
+    "availability": "available",
+    "publication_id": "24917"
+   },
+   {
+    "canonical_url": "https://elitepropiedades.com.ar/propiedad/deposito-en-villa-urquiza-a-metros-av-los-incas-triunvirato-y-constituyentes-2/",
+    "operation_type": "sale",
+    "property_type": "PH",
+    "neighborhood": "Villa Urquiza",
+    "address_block": "",
+    "native_price": "257000",
+    "native_currency": "USD",
+    "covered_m2": null,
+    "total_m2": "194",
+    "rooms": null,
+    "source_agency": "",
+    "availability": "available",
+    "publication_id": "24945"
+   },
+   {
+    "canonical_url": "https://elitepropiedades.com.ar/propiedad/deposito-local-ph-1er-piso-ideal-supermercado-con-vivienda-sin-expensas/",
+    "operation_type": "sale",
+    "property_type": "Local",
+    "neighborhood": "Villa Urquiza",
+    "address_block": "",
+    "native_price": "445000",
+    "native_currency": "USD",
+    "covered_m2": null,
+    "total_m2": "320",
+    "rooms": 2,
+    "source_agency": "",
+    "availability": "available",
+    "publication_id": "24955"
+   },
+   {
+    "canonical_url": "https://elitepropiedades.com.ar/propiedad/casa-en-3-plantas-con-pileta-en-el-corazon-de-villa-pueyrredon/",
+    "operation_type": "sale",
+    "property_type": "Casa",
+    "neighborhood": "Villa Pueyrredon",
+    "address_block": "",
+    "native_price": "580000",
+    "native_currency": "USD",
+    "covered_m2": null,
+    "total_m2": "405",
+    "rooms": 3,
+    "source_agency": "",
+    "availability": "available",
+    "publication_id": "25204"
+   },
+   {
+    "canonical_url": "https://elitepropiedades.com.ar/propiedad/duplex-4-amb-con-balcon-terraza-y-cochera-diseno-luz-y-calidad/",
+    "operation_type": "sale",
+    "property_type": "Casa, PH",
+    "neighborhood": "Villa Pueyrredon",
+    "address_block": "",
+    "native_price": "320000",
+    "native_currency": "USD",
+    "covered_m2": null,
+    "total_m2": "146",
+    "rooms": 3,
+    "source_agency": "",
+    "availability": "available",
+    "publication_id": "25286"
+   }
+  ]
+ }
+}

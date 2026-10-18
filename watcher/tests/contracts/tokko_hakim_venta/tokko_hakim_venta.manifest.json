@@ -1,0 +1,30 @@
+{
+ "site": "Hakim (Tokko)",
+ "kind": "good",
+ "pages": [
+  {
+   "method": "GET",
+   "url": "https://www.hakimprop.com.ar/Venta",
+   "status": 200,
+   "content_type": "text/html",
+   "payload": "",
+   "file": "tokko_hakim_venta_p1.html"
+  },
+  {
+   "method": "GET",
+   "url": "https://www.hakimprop.com.ar/Venta?p=2",
+   "status": 200,
+   "content_type": "text/html",
+   "payload": "",
+   "file": "tokko_hakim_venta_p2.html"
+  },
+  {
+   "method": "GET",
+   "url": "https://www.hakimprop.com.ar/Venta?p=3",
+   "status": 200,
+   "content_type": "text/html",
+   "payload": "",
+   "file": "tokko_hakim_venta_p3.html"
+  }
+ ]
+}
