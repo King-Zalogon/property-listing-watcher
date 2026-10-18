@@ -1,5 +1,6 @@
 """Django settings for the Property Listing Watcher (single-user, local-only)."""
 import os
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -197,3 +198,11 @@ WATCHER = {
     # Run history (WatchRun/SiteRun) kept this long by prune_observations.
     "RETAIN_RUNS_DAYS": int(os.environ.get("PW_RETAIN_RUNS_DAYS", "180")),
 }
+
+# Structured logs (Issue #225): JSON lines in logs/watcher.jsonl, rotating. PW_LOG_JSON=0 turns them off; PW_LOG_DIR moves
+# the folder. Never while the test suite runs (it must not write into the repo).
+from watcher.logs import log_config  # noqa: E402
+
+LOGGING = log_config(
+    os.environ.get("PW_LOG_DIR") or BASE_DIR / "logs",
+    enabled=os.environ.get("PW_LOG_JSON", "1") != "0" and "pytest" not in sys.modules)

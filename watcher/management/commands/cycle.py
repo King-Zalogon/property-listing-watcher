@@ -18,6 +18,7 @@ from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
+from watcher import logs
 from watcher.cloud.client import CloudClient, CloudError, is_configured
 from watcher.cloud.site_requests import MAX_PER_CYCLE, MAX_REQUEST_LIMIT, process_site_requests
 from watcher.cloud.state import StateLease, publish_snapshot, restore_snapshot
@@ -218,12 +219,17 @@ class Command(BaseCommand):
 
     def _step(self, name, failures, fn):
         self.stdout.write(f"== {name}")
+        started = time.monotonic()
         try:
             result = fn()
         except Exception as exc:  # isolate steps
             failures.append(name)
             self.stdout.write(self.style.ERROR(f"   {name} failed: {type(exc).__name__}: {exc}"))
+            logs.event("cycle_step", step=name, ok=False, seconds=round(time.monotonic() - started, 2),
+                       error=f"{type(exc).__name__}: {exc}"[:300])
             return None
+        logs.event("cycle_step", step=name, ok=True, seconds=round(time.monotonic() - started, 2),
+                   result=str(result.line() if hasattr(result, "line") else result or "")[:300])
         if result is not None:
             self.stdout.write(f"   {result.line() if hasattr(result, 'line') else result}")
         return result

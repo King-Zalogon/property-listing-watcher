@@ -72,3 +72,6 @@ crawl.lock
 
 # Scrubbed raw pages of the last good / failed crawl per site (Issue #223): local diagnostics, never committed.
 /snapshots/
+
+# Structured JSON logs (Issue #225): local, never committed.
+/logs/

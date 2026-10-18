@@ -9,6 +9,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from .. import logs
 from ..fetch import snapshots
 from ..fetch.fetcher import CrawlBudgetExceeded, SiteClient, build_fetcher
 from ..geo.barrios import canonical_barrio
@@ -194,6 +195,12 @@ def _keep_snapshot(site, telemetry, kind, report):
 
 
 def ingest_site(site, fetcher=None, fx=None, client=None):
+    """Ingest one site; every log record of the crawl carries the site's name (Issue #225)."""
+    with logs.bind(site=site.name):
+        return _ingest_site(site, fetcher, fx, client)
+
+
+def _ingest_site(site, fetcher=None, fx=None, client=None):
     """Ingest one site. Pass ``client`` (anything with ``.get(url)``) to bypass
     the real robots-aware fetcher — used by offline tests."""
     report = RunReport(site=site)

@@ -349,7 +349,8 @@ def test_site_run_metrics_reach_admins_only(sb, cloud, match_world):
                          "type_coverage": 0.95, "http_errors": 2})
     push(cloud)
     sb.psql(f"insert into viewers values ('{ANA}') on conflict do nothing;")
-    mine = {"run_id": f"eq.{run.id}"}                                    # the stack may hold other tests' rows
+    # The cloud stack outlives a test and local ids restart in each one: find this row by what is unique to it.
+    mine = {"site_name": "eq.Hakim", "duration_s": "eq.12.35", "valid": "eq.38"}
     with _as(sb, VIEWER) as owner:
         [row] = owner.get("/site_run_metrics", params=mine).json()
     assert (row["site_name"], row["outcome"], row["verdict"]) == ("Hakim", "ok", "suspect")
@@ -360,7 +361,8 @@ def test_site_run_metrics_reach_admins_only(sb, cloud, match_world):
     with _as(sb, STRANGER) as stranger:
         assert stranger.get("/site_run_metrics", params=mine).json() == []
     push(cloud)                                                          # idempotent
-    assert sb.psql(f"select count(*) from site_run_metrics where run_id = {run.id}") == "1"
+    assert sb.psql("select count(*) from site_run_metrics where site_name = 'Hakim' and duration_s = 12.35 "
+                   "and valid = 38") == "1"
 
 
 def test_a_project_without_the_site_metrics_table_still_syncs_the_rest(sb, cloud, match_world):
