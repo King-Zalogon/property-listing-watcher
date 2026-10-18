@@ -8,6 +8,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 
+from .. import logs
 from ..models import SiteRun, WatchRun
 
 # A run still "running" after this long was killed without closing its record
@@ -21,10 +22,13 @@ def start_run(trigger=WatchRun.Trigger.CLI, site_filter="", fx=None):
                             started_at__lt=now - ABANDONED_AFTER).update(
         status=WatchRun.Status.FAILED, finished_at=now,
         error="Interrupted: the process ended without finishing this run.")
-    return WatchRun.objects.create(
+    run = WatchRun.objects.create(
         trigger=trigger, site_filter=site_filter or "",
         fx_rate=fx.rate if fx else None, fx_source=fx.source if fx else "",
     )
+    logs.set_run(run.id)
+    logs.event("run_start", trigger=trigger, site_filter=site_filter or "")
+    return run
 
 
 def _outcome(report):
@@ -41,6 +45,19 @@ def _outcome(report):
 
 def record_site(run, report):
     """Store one site's RunReport."""
+    site_run = _store_site(run, report)
+    with logs.bind(site=site_run.site_name):
+        logs.event("site_run", outcome=site_run.outcome, verdict=site_run.quality_verdict, pages=site_run.pages_fetched,
+                   requests=site_run.requests_attempted, retries=site_run.retry_count,
+                   duration_s=round(site_run.duration_seconds, 2), seen=site_run.seen, new=site_run.new_count,
+                   price_changes=site_run.price_changes, delisted=site_run.delisted,
+                   coverage={k: site_run.quality_metrics.get(f"{k}_coverage")
+                             for k in ("price", "area", "location", "type")},
+                   error=site_run.error[:200])
+    return site_run
+
+
+def _store_site(run, report):
     return SiteRun.objects.create(
         run=run, site=report.site, site_name=report.site.name, outcome=_outcome(report),
         pages_fetched=report.pages_fetched, seen=report.seen,
@@ -75,6 +92,8 @@ def finish_run(run, *, new_duplicate_flags=0, match_alerts=0, health_alerts=0, e
     else:
         run.status = WatchRun.Status.OK
     run.save()
+    logs.event("run_finish", status=run.status, new_duplicate_flags=new_duplicate_flags, match_alerts=match_alerts,
+               health_alerts=health_alerts, error=error[:200])
     return run
 
 

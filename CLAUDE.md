@@ -203,6 +203,8 @@ Things only the user can do (accounts, secrets, deploy settings) go in
 - Viewer logic (Issue #226): pure functions in `web/*.js` have Node unit tests in `watcher/tests/js/`
   (`node --test watcher/tests/js/`; pytest runs them through `test_web_logic.py`). A rule that exists
   in both JS and Python (page window, axis ticks, agency URL form, negotiation facts) gets a parity test there.
+- Logs (Issue #225): `watcher/logs.py` writes JSON lines to `logs/watcher.jsonl` with `run_id` and `site` on each record;
+  emit with `logs.event(name, **fields)`, tag a block with `logs.bind(site=...)`. Counts and names only, never listing text.
 - `node --check web/*.js` is not a real syntax check for the viewer (it passes an ES module with a syntax error on
   current Node); `test_web_syntax.py` parses each file as a module. Run health + stale-sync banner: `docs/OBSERVABILITY.md` (Issue #225).
 - Map page (Issue #227): Leaflet 1.9.4 is vendored in `web/vendor/leaflet/` (unmodified; `test_vendored_web.py` checks its
