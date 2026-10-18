@@ -9,6 +9,7 @@ import { api, ApiError, currentEmail, currentUserId, isConfigured, isSignedIn, s
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
 import { renderFeedback } from "./feedback.js";
 import { priceChart } from "./chart.js";
+import { healthLabel, siteHealth, sparkline, syncAge } from "./health.js";
 import { comparableStats, marketTable } from "./market.js";
 import { BUENOS_AIRES, VERDICT_COLORS, boundsOf, locatedRows, verdictCounts, verdictOf } from "./map.js";
 import { agencyFacts, marketPosition, priceSignals } from "./negotiation.js";
@@ -349,6 +350,11 @@ function badges(listing) {
 
 async function freshnessLine() {
   const last = await api.lastPush().catch(() => null);
+  const age = syncAge(last);
+  if (age && age.stale) {                     // nobody has pushed for a day and a bit: say so on every page that shows data
+    return el("div", { class: "banner warn", role: "status", id: "stale-sync" },
+      t("freshness.stale", { hours: num(age.hours), date: fmtDate(new Date(last)) }));
+  }
   return el("p", { class: "muted kind" },
     last ? t("freshness.last", { when: ago(last), date: fmtDate(new Date(last)) }) : t("freshness.never"));
 }
@@ -1160,22 +1166,38 @@ async function renderSites() {
   // Members see the list of sites and when the laptop last synced; the Run now card, the paused-site
   // banners and the run history are the admin's (Issue #184), and are not even requested for members.
   const admin = await api.isAdmin();
-  const [sites, fresh, runs, proposals, runCard] = await Promise.all([
+  const [sites, fresh, runs, proposals, runCard, metrics] = await Promise.all([
     api.sites(), freshnessLine(),
-    admin ? api.runs() : [], admin ? api.proposals() : [], admin ? runNowCard() : null]);
+    admin ? api.runs() : [], admin ? api.proposals() : [], admin ? runNowCard() : null,
+    admin ? api.siteRunMetrics() : []]);
   const paused = sites.filter((s) => s.paused);
+  const health = siteHealth(metrics);
+  const healthCell = (s) => {
+    const h = health.get(s.name);
+    if (!h) return el("span", { class: "muted" }, "—");
+    const chart = sparkline(h.seen);
+    const price = h.price.filter((v) => v !== null).slice(-1)[0];
+    const label = healthLabel(h.last);
+    return el("div", { class: "site-health" },
+      el("span", { class: `badge ${label.tone === "ok" ? "badge-ok" : label.tone === "warn" ? "badge-warn" : "badge-bad"}` },
+        t(label.key)),
+      chart ? el("span", { class: "spark", role: "img", "aria-label": t("health.spark", { n: num(h.runs), last: num(h.last.seen) }) }, chart) : null,
+      price !== undefined ? el("span", { class: "muted kind" }, t("health.price", { pct: `${num(Math.round(price * 100))}%` })) : null);
+  };
   paintRoute(seq,
     el("h1", {}, t("sites.title")), fresh, runCard,
     admin ? paused.map((s) => pausedBanner(s, proposals.find((p) => p.site_id === s.id))) : null,
     el("div", { class: "table-wrap" }, el("table", { class: "stack", id: "sites-table" },
-      el("thead", {}, el("tr", {}, ["sites.site", "sites.platform", "sites.status", "sites.last_run", "sites.last_success"].map((k) => el("th", {}, t(k))))),
+      el("thead", {}, el("tr", {}, ["sites.site", "sites.platform", "sites.status", "sites.last_run", "sites.last_success",
+        ...(admin ? ["health.column"] : [])].map((k) => el("th", {}, t(k))))),
       el("tbody", {}, sites.map((s) => el("tr", {},
         el("td", { "data-label": t("sites.site") }, siteLinks(s)),
         el("td", { "data-label": t("sites.platform") }, s.platform || "—"),
         el("td", { "data-label": t("sites.status") }, s.paused ? el("span", { class: "badge badge-bad" }, t("sites.paused"))
           : s.enabled ? el("span", { class: "badge badge-ok" }, t("sites.on")) : el("span", { class: "badge badge-muted" }, t("sites.off"))),
         el("td", { "data-label": t("sites.last_run") }, ago(s.last_run_at)),
-        el("td", { "data-label": t("sites.last_success") }, ago(s.last_success_at))))))),
+        el("td", { "data-label": t("sites.last_success") }, ago(s.last_success_at)),
+        admin ? el("td", { "data-label": t("health.column") }, healthCell(s)) : null))))),
     admin ? el("h2", {}, t("sites.recent_runs")) : null,
     admin ? (runs.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
       el("thead", {}, el("tr", {}, ["sites.started", "sites.trigger", "sites.status", "sites.summary"].map((k) => el("th", {}, t(k))))),

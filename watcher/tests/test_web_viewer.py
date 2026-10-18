@@ -273,6 +273,39 @@ def test_the_market_page_shows_each_barrio_and_says_when_there_are_too_few(page,
     expect(page.locator("main")).to_contain_text("fewer than 10 units")
 
 
+def test_the_admin_sites_page_shows_run_health_and_members_do_not(open_as, cloud):
+    """Issue #225: the owner sees each site's last verdict and a trend of listings read; a member does not."""
+    owner = open_as(*cloudstack.DEMO_VIEWER)
+    owner.wait_for_selector("article.match")
+    owner.goto(cloud.url + "/#/sites")
+    owner.wait_for_selector("#sites-table tbody tr")
+    head = owner.locator("#sites-table thead")
+    expect(head).to_contain_text("Run health")
+    hakim = owner.locator("#sites-table tbody tr", has_text="Hakim")
+    expect(hakim.locator(".site-health .badge")).to_be_visible()
+    expect(hakim.locator(".spark")).to_have_attribute("aria-label", re.compile(r"Listings read in the last \d+ runs"))
+    assert len(hakim.locator(".spark").inner_text()) >= 2
+    ana = open_as(*cloudstack.DEMO_MEMBER)
+    ana.wait_for_selector("article.match")
+    ana.goto(cloud.url + "/#/sites")
+    ana.wait_for_selector("#sites-table tbody tr")
+    assert ana.locator("#sites-table thead").inner_text().count("Run health") == 0
+    assert ana.locator(".spark").count() == 0
+
+
+def test_every_page_with_data_warns_when_the_laptop_has_not_synced_for_over_a_day(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    assert page.locator("#stale-sync").count() == 0
+    cloud.psql("update sync_meta set value = to_char((now() - interval '2 days') at time zone 'utc', "
+               "'YYYY-MM-DD\"T\"HH24:MI:SS\"+00:00\"') where key = 'last_push_at'")
+    page.goto(cloud.url + "/#/all")
+    page.reload()
+    expect(page.locator("#stale-sync")).to_contain_text(re.compile(r"The laptop has not synced for 4[78] hours"))
+    page.goto(cloud.url + "/#/sites")
+    expect(page.locator("#stale-sync")).to_be_visible()
+
+
 def test_the_map_draws_the_located_listings_coloured_by_verdict_and_links_to_each(page, cloud):
     """Issue #227: demo 7001 and 7002 have a point; 7002 asks above the model's range, 7001 inside it."""
     _sign_in(page)

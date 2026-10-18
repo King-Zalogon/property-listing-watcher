@@ -336,6 +336,46 @@ def test_push_carries_the_coordinates_and_listings_near_finds_by_distance(sb, cl
     assert anon.status_code in (401, 403)
 
 
+def test_site_run_metrics_reach_admins_only(sb, cloud, match_world):
+    """Issue #225: per-site run metrics are operations data: the owner (admin) reads them, a member does not."""
+    from watcher.models import SiteRun, WatchRun
+
+    run = WatchRun.objects.create(status=WatchRun.Status.OK)
+    SiteRun.objects.create(
+        run=run, site=match_world.site, site_name="Hakim", outcome=SiteRun.Outcome.OK, pages_fetched=3,
+        requests_attempted=4, retry_count=1, duration_seconds=12.345, seen=40, new_count=2, price_changes=1,
+        quality_verdict="suspect",
+        quality_metrics={"valid_count": 38, "price_coverage": 0.9, "area_coverage": 0.8, "location_coverage": 1.0,
+                         "type_coverage": 0.95, "http_errors": 2})
+    push(cloud)
+    sb.psql(f"insert into viewers values ('{ANA}') on conflict do nothing;")
+    mine = {"run_id": f"eq.{run.id}"}                                    # the stack may hold other tests' rows
+    with _as(sb, VIEWER) as owner:
+        [row] = owner.get("/site_run_metrics", params=mine).json()
+    assert (row["site_name"], row["outcome"], row["verdict"]) == ("Hakim", "ok", "suspect")
+    assert (row["pages"], row["requests"], row["retries"], row["http_errors"], row["seen"], row["valid"]) == (3, 4, 1, 2, 40, 38)
+    assert float(row["duration_s"]) == 12.35 and float(row["price_cov"]) == 0.9 and float(row["type_cov"]) == 0.95
+    with _as(sb, ANA) as member:
+        assert member.get("/site_run_metrics", params=mine).json() == []
+    with _as(sb, STRANGER) as stranger:
+        assert stranger.get("/site_run_metrics", params=mine).json() == []
+    push(cloud)                                                          # idempotent
+    assert sb.psql(f"select count(*) from site_run_metrics where run_id = {run.id}") == "1"
+
+
+def test_a_project_without_the_site_metrics_table_still_syncs_the_rest(sb, cloud, match_world):
+    from watcher.cloud.sync import SyncReport, _push_site_run_metrics
+    from watcher.models import SiteRun, WatchRun
+
+    SiteRun.objects.create(run=WatchRun.objects.create(status=WatchRun.Status.OK), site=match_world.site,
+                           site_name="Hakim", outcome=SiteRun.Outcome.OK)
+    sb.psql("alter table public.site_run_metrics rename to site_run_metrics_later;")
+    report = SyncReport()
+    with CloudClient(sb.url, sb.service_key) as client:
+        assert _push_site_run_metrics(client, report) == 0
+    assert any("20261018000000_site_run_metrics.sql" in w for w in report.warnings)
+
+
 def test_push_carries_agency_behaviour_and_drops_agencies_that_fell_under_the_minimum(sb, cloud, match_world, monkeypatch):
     """Issue #235: the per-agency price behaviour reaches the cloud; viewers read it, anon cannot."""
     rows = [{"agency": "Hakim", "listings": 20, "cut_share": 0.5, "first_cut_days_median": 20.0,

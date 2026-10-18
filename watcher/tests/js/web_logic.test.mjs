@@ -10,6 +10,7 @@ import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList } from "../../..
 import { niceTicks } from "../../../web/chart.js";
 import { DICT, LANGS, t } from "../../../web/i18n.js";
 import { comparableStats, marketTable } from "../../../web/market.js";
+import { healthLabel, siteHealth, sparkline, syncAge } from "../../../web/health.js";
 import { boundsOf, locatedRows, verdictCounts, verdictOf } from "../../../web/map.js";
 import { agencyFacts, marketPosition, priceSignals } from "../../../web/negotiation.js";
 import { distanceText, nearbyPlaces } from "../../../web/places.js";
@@ -232,4 +233,49 @@ test("map: bounds around the points, null with none", () => {
   assert.deepEqual(boundsOf([{ lat: -34.6, lon: -58.5 }, { lat: -34.5, lon: -58.3 }, { lat: -34.55, lon: -58.4 }]),
     [[-34.6, -58.5], [-34.5, -58.3]]);
   assert.equal(boundsOf([]), null);
+});
+
+test("health: how old the last sync is and when that is stale", () => {
+  const now = new Date("2026-10-18T12:00:00Z");
+  assert.deepEqual(syncAge("2026-10-18T09:30:00Z", now), { hours: 2, stale: false });
+  assert.deepEqual(syncAge("2026-10-17T07:00:00Z", now), { hours: 29, stale: false });
+  assert.deepEqual(syncAge("2026-10-17T06:00:00Z", now), { hours: 30, stale: true });
+  assert.deepEqual(syncAge("2026-10-10T12:00:00Z", now), { hours: 192, stale: true });
+  assert.equal(syncAge(null, now), null);
+  assert.equal(syncAge("2026-10-19T00:00:00Z", now).hours, 0);       // a clock a little ahead is not negative
+});
+
+test("health: sparkline scales the values and needs two points", () => {
+  assert.equal(sparkline([1, 2, 3, 4, 5, 6, 7, 8]), "▁▂▃▄▅▆▇█");
+  assert.equal(sparkline([40, 40, 40]), "▄▄▄");
+  assert.equal(sparkline([10, null, 30, undefined, 20]), "▁█▅");
+  assert.equal(sparkline([5]), "");
+  assert.equal(sparkline([]), "");
+});
+
+test("health: per site the latest verdict and the recent listing counts and price coverage, oldest first", () => {
+  const row = (id, site, at, seen, price, verdict = "ok") =>
+    ({ id, site_name: site, at, seen, price_cov: price, verdict, outcome: "ok", duration_s: "12.5" });
+  const rows = [row(3, "A", "2026-10-03T00:00:00Z", 40, "0.9"), row(1, "A", "2026-10-01T00:00:00Z", 38, "0.95"),
+    row(2, "A", "2026-10-02T00:00:00Z", 12, null, "failed"), row(4, "B", "2026-10-03T00:00:00Z", 7, "1")];
+  const health = siteHealth(rows);
+  assert.deepEqual([...health.keys()].sort(), ["A", "B"]);
+  assert.deepEqual(health.get("A").seen, [38, 12, 40]);
+  assert.deepEqual(health.get("A").price, [0.95, null, 0.9]);
+  assert.equal(health.get("A").last.verdict, "ok");
+  assert.equal(health.get("A").last.durationS, 12.5);
+  assert.equal(health.get("A").runs, 3);
+  assert.deepEqual(siteHealth(rows, 2).get("A").seen, [12, 40]);               // the window keeps the latest
+  assert.equal(siteHealth(null).size, 0);
+});
+
+test("health: the outcome weighs as much as the verdict when labelling a run", () => {
+  const label = (outcome, verdict = "ok") => healthLabel({ outcome, verdict });
+  assert.deepEqual(label("ok"), { tone: "ok", key: "health.verdict.ok" });
+  assert.deepEqual(label("ok", "suspect"), { tone: "warn", key: "health.verdict.suspect" });
+  assert.deepEqual(label("ok", "failed"), { tone: "bad", key: "health.verdict.failed" });
+  assert.deepEqual(label("anomaly"), { tone: "bad", key: "health.outcome.anomaly" });       // verdict still "ok" by default
+  assert.deepEqual(label("failed"), { tone: "bad", key: "health.verdict.failed" });
+  assert.deepEqual(label("timed_out"), { tone: "warn", key: "health.outcome.timed_out" });
+  assert.deepEqual(label("incomplete"), { tone: "warn", key: "health.outcome.incomplete" });
 });

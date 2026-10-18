@@ -252,6 +252,42 @@ def _push_market_index(client, report):
         return 0
 
 
+METRIC_RUNS_TO_PUSH = 1500
+
+
+def site_run_metric_rows(limit=METRIC_RUNS_TO_PUSH):
+    """The latest per-site run metrics (Issue #225) as cloud rows: counts and coverage only, no listing data."""
+    from ..models import SiteRun
+
+    rows = []
+    for sr in SiteRun.objects.select_related("run").order_by("-id")[:limit]:
+        q = sr.quality_metrics or {}
+        rows.append(_row(
+            id=sr.id, run_id=sr.run_id, site_id=sr.site_id, site_name=sr.site_name, at=sr.run.started_at,
+            outcome=sr.outcome, verdict=sr.quality_verdict, pages=sr.pages_fetched,
+            requests=sr.requests_attempted, retries=sr.retry_count, http_errors=q.get("http_errors", 0),
+            duration_s=round(sr.duration_seconds or 0, 2), seen=sr.seen, valid=q.get("valid_count"),
+            price_cov=q.get("price_coverage"), area_cov=q.get("area_coverage"),
+            location_cov=q.get("location_coverage"), type_cov=q.get("type_coverage"),
+            new_n=sr.new_count, price_cuts=sr.price_changes, delisted=sr.delisted, synced_at=timezone.now()))
+    return rows
+
+
+def _push_site_run_metrics(client, report):
+    """Upsert the metrics; a project without the table yet (migration 20261018000000) gets a note, not a
+    failed push: everything else still syncs."""
+    rows = site_run_metric_rows()
+    if not rows:
+        return 0
+    try:
+        return client.upsert("site_run_metrics", rows, on_conflict="id")
+    except CloudError as exc:
+        report.warnings.append("site run metrics not pushed: apply "
+                               "supabase/migrations/20261018000000_site_run_metrics.sql "
+                               f"in the SQL Editor ({str(exc)[:120]})")
+        return 0
+
+
 def agency_rows():
     """Per-agency price behaviour (Issue #235) as cloud rows."""
     from ..market.agency import agency_behavior
@@ -434,6 +470,7 @@ def push(client, report=None):
     report.pushed["runs"] = client.upsert("runs", list(run_rows()))
     report.pushed["market_index"] = _push_market_index(client, report)
     report.pushed["agency_behavior"] = _push_agency_behavior(client, report)
+    report.pushed["site_run_metrics"] = _push_site_run_metrics(client, report)
     owner = owner_id(client, report)
     if owner:
         # The database needs to know who runs the laptop: that person is an admin (Issue #162).

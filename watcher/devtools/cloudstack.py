@@ -332,7 +332,7 @@ class LocalSupabase:
         threading.Thread(target=self._httpd.serve_forever, daemon=True).start()
 
     @staticmethod
-    def _wait_port(port, proc, name, timeout=30):
+    def _wait_port(port, proc, name, timeout=90):     # a busy shared machine can take a minute to start Postgres
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if proc.poll() is not None:

@@ -296,3 +296,7 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
 .map-popup .muted { color:#566370; }
 .map .leaflet-control-attribution { background:#ffffff; color:#1c2833; }
 .map .leaflet-control-attribution a { color:#0b3ea0; text-decoration:underline; }
+
+/* Run health on the admin Sites page (Issue #225). */
+.site-health { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2); }
+.spark { font-family:ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing:1px; color:var(--text-1); }
