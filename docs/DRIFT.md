@@ -15,5 +15,24 @@ A parser that returns nothing is a late signal. Most redesigns show first in the
 - Known limit: an extra wrapper element (`div > main > ...`) barely moves the score on purpose, since it rarely breaks
   a selector.
 
-Not in this slice (still in #250): canary crawls between runs, adaptive selector relocation, golden contracts per
-site and the raw page archive.
+## Canary crawl (between full runs)
+
+`python manage.py canary` reads the **first catalog page** of every enabled, unpaused site (plus its robots.txt),
+records its structural shape and raises the same "STRUCTURE CHANGED" alert if it moved: a redesign shows up within
+hours instead of at the next full run. It never writes listings. Same politeness as any crawl (robots.txt, honest
+User-Agent, >= 5 s between requests, the crawl lock: it skips while a crawl is running). A canary parses nothing, so
+it can never count toward adopting a new structure.
+
+**To schedule it** (an owner step): Task Scheduler -> Create Task, trigger every 6 hours, action: run
+`scheduled_canary.bat` in the project folder (like `scheduled_run.bat`). With 40 sites it takes about seven minutes
+(two requests per site, 5 s apart).
+
+## Proactive repair
+
+The repair that used to wait for a paused or stale site also runs for a site that **still works** when both hold: its
+structure is flagged and it is measurably degraded against its own history (`services/site_trends`). A replacement
+config is only kept if it beats the current parse on evidence: it must recover at least 80% of what each degraded
+metric lost, find at least 80% of the listings already stored, and pass the quality gates; then it is applied and the
+site goes on probation like any repaired site. Otherwise nothing changes and the alerts stay.
+
+Not yet (still in #250): the dashboard column for drift and the raw archive's retention policy.

@@ -22,6 +22,7 @@ python manage.py fx_backfill           # official/MEP/blue history into FxDaily 
 python manage.py place_distances       # nearest subte/train/metrobús/park per located listing (offline)
 python manage.py value_listings        # train + backtest the valuation model, store estimates (offline)
 python manage.py market_index          # weekly market index per barrio from stored listings (offline)
+python manage.py canary                # one catalog page per site, structure check between full runs (live, read-only)
 python manage.py replay_snapshot SITE  # re-run a site's adapter on its stored raw pages (offline; --kind failed|good)
 python manage.py record_contract SITE --name N   # golden contract from a site's snapshot (offline); check_contracts verifies all
 python manage.py synth_eval            # unknown-site config synthesizer vs known adapters (offline)
