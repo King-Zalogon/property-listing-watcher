@@ -214,6 +214,10 @@ export const api = {
     + "m2,rooms,operation_type,native_currency,estimate_usd,estimate_low_usd,estimate_high_usd"
     + "&lat=not.is.null&lon=not.is.null&status=in.(active,reserved)&order=id.asc"),
   matchIds: async () => (await restAll("/user_matches?select=listing_id")).map((r) => r.listing_id),
+  // Per-site run metrics for the admin Sites page (Issue #225): the latest runs, [] when not pushed / not an admin.
+  siteRunMetrics: () => rest("/site_run_metrics?order=at.desc,id.desc&limit=1500").catch(() => []),
+  // Per-site run metrics for the admin Sites page (Issue #225): the latest runs, [] when not pushed / not an admin.
+  siteRunMetrics: () => rest("/site_run_metrics?order=at.desc,id.desc&limit=1500").catch(() => []),
   sites: () => rest("/sites?order=name.asc"),
   runs: () => rest("/runs?order=started_at.desc&limit=30"),
   // Which version the laptop (or the hosted runner) last pushed with, as recorded in sync_meta (Issue #180).
