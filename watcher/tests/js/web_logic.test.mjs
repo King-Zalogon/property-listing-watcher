@@ -10,7 +10,7 @@ import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList } from "../../..
 import { niceTicks } from "../../../web/chart.js";
 import { DICT, LANGS, t } from "../../../web/i18n.js";
 import { comparableStats, marketTable } from "../../../web/market.js";
-import { siteHealth, sparkline, syncAge } from "../../../web/health.js";
+import { healthLabel, siteHealth, sparkline, syncAge } from "../../../web/health.js";
 import { boundsOf, locatedRows, verdictCounts, verdictOf } from "../../../web/map.js";
 import { agencyFacts, marketPosition, priceSignals } from "../../../web/negotiation.js";
 import { distanceText, nearbyPlaces } from "../../../web/places.js";
@@ -267,4 +267,15 @@ test("health: per site the latest verdict and the recent listing counts and pric
   assert.equal(health.get("A").runs, 3);
   assert.deepEqual(siteHealth(rows, 2).get("A").seen, [12, 40]);               // the window keeps the latest
   assert.equal(siteHealth(null).size, 0);
+});
+
+test("health: the outcome weighs as much as the verdict when labelling a run", () => {
+  const label = (outcome, verdict = "ok") => healthLabel({ outcome, verdict });
+  assert.deepEqual(label("ok"), { tone: "ok", key: "health.verdict.ok" });
+  assert.deepEqual(label("ok", "suspect"), { tone: "warn", key: "health.verdict.suspect" });
+  assert.deepEqual(label("ok", "failed"), { tone: "bad", key: "health.verdict.failed" });
+  assert.deepEqual(label("anomaly"), { tone: "bad", key: "health.outcome.anomaly" });       // verdict still "ok" by default
+  assert.deepEqual(label("failed"), { tone: "bad", key: "health.verdict.failed" });
+  assert.deepEqual(label("timed_out"), { tone: "warn", key: "health.outcome.timed_out" });
+  assert.deepEqual(label("incomplete"), { tone: "warn", key: "health.outcome.incomplete" });
 });

@@ -19,6 +19,17 @@ export function sparkline(values) {
   return points.map((v) => BLOCKS[hi === lo ? 3 : Math.round(((v - lo) / (hi - lo)) * (BLOCKS.length - 1))]).join("");
 }
 
+// How to label a run: the badge tone and the i18n key. The outcome weighs as much as the quality verdict: a run that
+// hit a parse anomaly or failed is bad whatever its (default) verdict says.
+export function healthLabel(last) {
+  if (last.outcome === "anomaly") return { tone: "bad", key: "health.outcome.anomaly" };
+  if (last.outcome === "failed" || last.verdict === "failed") return { tone: "bad", key: "health.verdict.failed" };
+  if (last.outcome === "timed_out") return { tone: "warn", key: "health.outcome.timed_out" };
+  if (last.outcome === "incomplete") return { tone: "warn", key: "health.outcome.incomplete" };
+  if (last.verdict === "suspect") return { tone: "warn", key: "health.verdict.suspect" };
+  return { tone: "ok", key: "health.verdict.ok" };
+}
+
 const num = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
 
 // Per site name: { last, seen, price, runs } from site_run_metrics rows (any order): the latest run's verdict and

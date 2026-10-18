@@ -9,7 +9,7 @@ import { api, ApiError, currentEmail, currentUserId, isConfigured, isSignedIn, s
 import { missingAgencyUrls, normalizeAgencyUrl, parseAgencyList, PUBLIC_AGENCY_LIST_URL } from "./agency-list.js";
 import { renderFeedback } from "./feedback.js";
 import { priceChart } from "./chart.js";
-import { siteHealth, sparkline, syncAge } from "./health.js";
+import { healthLabel, siteHealth, sparkline, syncAge } from "./health.js";
 import { comparableStats, marketTable } from "./market.js";
 import { BUENOS_AIRES, VERDICT_COLORS, boundsOf, locatedRows, verdictCounts, verdictOf } from "./map.js";
 import { agencyFacts, marketPosition, priceSignals } from "./negotiation.js";
@@ -1177,9 +1177,10 @@ async function renderSites() {
     if (!h) return el("span", { class: "muted" }, "—");
     const chart = sparkline(h.seen);
     const price = h.price.filter((v) => v !== null).slice(-1)[0];
+    const label = healthLabel(h.last);
     return el("div", { class: "site-health" },
-      el("span", { class: `badge ${h.last.verdict === "ok" ? "badge-ok" : h.last.verdict === "suspect" ? "badge-warn" : "badge-bad"}` },
-        t(`health.verdict.${h.last.verdict}`)),
+      el("span", { class: `badge ${label.tone === "ok" ? "badge-ok" : label.tone === "warn" ? "badge-warn" : "badge-bad"}` },
+        t(label.key)),
       chart ? el("span", { class: "spark", role: "img", "aria-label": t("health.spark", { n: num(h.runs), last: num(h.last.seen) }) }, chart) : null,
       price !== undefined ? el("span", { class: "muted kind" }, t("health.price", { pct: `${num(Math.round(price * 100))}%` })) : null);
   };
