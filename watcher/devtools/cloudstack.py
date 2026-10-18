@@ -313,12 +313,12 @@ class LocalSupabase:
         self._procs.append(proc)
         self._wait_port(self._rest_port, proc, "postgrest")
         # PostgREST answers before its schema cache is loaded; wait for a 2xx.
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             try:
-                urllib.request.urlopen(f"http://127.0.0.1:{self._rest_port}/", timeout=2)
+                urllib.request.urlopen(f"http://127.0.0.1:{self._rest_port}/", timeout=5)
                 return
-            except (urllib.error.URLError, ConnectionError):
+            except OSError:            # URLError, ConnectionError and a socket TimeoutError under load are all OSError
                 time.sleep(0.2)
         raise RuntimeError("postgrest did not become ready")
 
