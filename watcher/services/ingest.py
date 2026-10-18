@@ -9,6 +9,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from ..fetch import snapshots
 from ..fetch.fetcher import CrawlBudgetExceeded, SiteClient, build_fetcher
 from ..geo.barrios import canonical_barrio
 from ..models import (
@@ -182,6 +183,16 @@ def _observe_drift(site, telemetry, *, clean):
         return None
 
 
+def _keep_snapshot(site, telemetry, kind, report):
+    """Keep this crawl's scrubbed pages as the site's last good / last failed snapshot (Issue #223). Never raises."""
+    if telemetry is None or not telemetry.pages or not settings.WATCHER.get("SNAPSHOTS", True):
+        return
+    try:
+        snapshots.save(site, kind, telemetry.pages, {"note": (report.note or "")[:500], "complete": report.complete})
+    except Exception:  # noqa: BLE001 - a diagnostic must never break a run
+        logging.getLogger(__name__).exception("could not keep the %s snapshot of %s", kind, site.name)
+
+
 def ingest_site(site, fetcher=None, fx=None, client=None):
     """Ingest one site. Pass ``client`` (anything with ``.get(url)``) to bypass
     the real robots-aware fetcher — used by offline tests."""
@@ -248,6 +259,7 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     # Breakage: pause + alert, write nothing (kickstart §6).
     if result.anomaly:
         _observe_drift(site, telemetry, clean=False)
+        _keep_snapshot(site, telemetry, "failed", report)
         report.anomaly = True
         health.parse_anomaly = True
         health.expected_fields_present = False
@@ -310,6 +322,7 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     if quality.verdict == "failed":
         # Fail closed: none of this run's observations, matches, or absence signal
         # may replace the previously published catalog.
+        _keep_snapshot(site, telemetry, "failed", report)
         report.anomaly = True
         health.parse_anomaly = True
         health.expected_fields_present = False
@@ -381,6 +394,7 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     health.expected_fields_present = True
     if result.complete and quality.verdict == "ok":
         health.last_success_at = timezone.now()
+        _keep_snapshot(site, telemetry, "good", report)
     if on_probation:
         health.probation_runs_left -= 1
     health.save()

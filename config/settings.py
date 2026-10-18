@@ -112,6 +112,10 @@ WATCHER = {
     # crawls stop before starting another request after this deadline.
     # A catalog page whose structure is less similar than this to its usual one raises an alert (Issue #250).
     "DRIFT_MIN_SIMILARITY": 0.7,
+    # Scrubbed raw pages of the last good / last failed crawl per site, kept locally to reproduce a breakage
+    # (Issue #223). PW_SNAPSHOT_DIR moves the folder; PW_SNAPSHOTS=0 turns them off.
+    "SNAPSHOTS": os.environ.get("PW_SNAPSHOTS", "1") != "0",
+    "SNAPSHOT_DIR": os.environ.get("PW_SNAPSHOT_DIR", ""),
     "SITE_CRAWL_BUDGET_SECONDS": float(os.environ.get("PW_SITE_CRAWL_BUDGET_SECONDS", "900")),
     # Consecutive fully-successful runs a listing must be missing before
     # it is marked delisted (kickstart §5; never on a single miss).

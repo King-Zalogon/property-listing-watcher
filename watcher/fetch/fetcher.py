@@ -7,13 +7,14 @@ import json
 import logging
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from watcher.services import crawl_lock
 
+from . import snapshots
 from .exceptions import CrawlBudgetExceeded
 from .netguard import check_url
 from .politeness import HostPacer, parse_retry_after
@@ -40,6 +41,8 @@ class CrawlTelemetry:
     last_progress: str = ""
     # Structural fingerprint of the first catalog page read in this crawl (Issue #250); None until then.
     entry_shape: list = None
+    # The scrubbed answers of this crawl (Issue #223), kept for a raw snapshot: see fetch/snapshots.py.
+    pages: list = field(default_factory=list)
 
     @property
     def elapsed_seconds(self):
@@ -161,6 +164,7 @@ class Fetcher:
                     time.sleep(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
                     continue
                 self._record_request_progress(telemetry)
+                snapshots.record(telemetry, "GET", url, resp)
                 return resp
             except httpx.RequestError as exc:
                 last_exc = exc
@@ -231,6 +235,7 @@ class Fetcher:
                     time.sleep(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
                     continue
                 self._record_request_progress(telemetry)
+                snapshots.record(telemetry, "POST", url, resp, payload)
                 return resp
             except httpx.RequestError as exc:
                 last_exc = exc
