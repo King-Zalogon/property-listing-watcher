@@ -38,7 +38,7 @@ VIEWER = "viewer@example.com"
 STRANGER = "stranger@example.com"
 ANA = "ana@example.com"
 TABLES = ("viewers, sites, listings, price_points, triage, runs, site_requests, sync_meta, "
-          "search_criteria, run_requests, user_state, market_index")
+          "search_criteria, run_requests, user_state, market_index, site_run_metrics")
 PORTAL_OWNER = "portal-owner@example.com"
 PORTAL_DIRECT = "portal-direct@example.com"
 PORTAL_GROUP = "portal-group@example.com"
@@ -349,7 +349,7 @@ def test_site_run_metrics_reach_admins_only(sb, cloud, match_world):
                          "type_coverage": 0.95, "http_errors": 2})
     push(cloud)
     sb.psql(f"insert into viewers values ('{ANA}') on conflict do nothing;")
-    # The cloud stack outlives a test and local ids restart in each one: find this row by what is unique to it.
+    # sb truncates site_run_metrics per test, just like the other session-stack tables.
     mine = {"site_name": "eq.Hakim", "duration_s": "eq.12.35", "valid": "eq.38"}
     with _as(sb, VIEWER) as owner:
         [row] = owner.get("/site_run_metrics", params=mine).json()
@@ -365,17 +365,19 @@ def test_site_run_metrics_reach_admins_only(sb, cloud, match_world):
                    "and valid = 38") == "1"
 
 
-def test_a_project_without_the_site_metrics_table_still_syncs_the_rest(sb, cloud, match_world):
+def test_a_project_without_the_site_metrics_table_still_syncs_the_rest(match_world):
     from watcher.cloud.sync import SyncReport, _push_site_run_metrics
     from watcher.models import SiteRun, WatchRun
 
     SiteRun.objects.create(run=WatchRun.objects.create(status=WatchRun.Status.OK), site=match_world.site,
                            site_name="Hakim", outcome=SiteRun.Outcome.OK)
-    sb.psql("alter table public.site_run_metrics rename to site_run_metrics_later;")
-    report = SyncReport()
-    with CloudClient(sb.url, sb.service_key) as client:
-        assert _push_site_run_metrics(client, report) == 0
-    assert any("20261018000000_site_run_metrics.sql" in w for w in report.warnings)
+    # Schema mutation needs its own cluster: the session fixture is reused by other tests.
+    with cloudstack.LocalSupabase(users={VIEWER: "pw", STRANGER: "pw", ANA: "pw"}, serve_web=False) as isolated:
+        isolated.psql("alter table public.site_run_metrics rename to site_run_metrics_later;")
+        report = SyncReport()
+        with CloudClient(isolated.url, isolated.service_key) as client:
+            assert _push_site_run_metrics(client, report) == 0
+        assert any("20261018000000_site_run_metrics.sql" in w for w in report.warnings)
 
 
 def test_push_carries_agency_behaviour_and_drops_agencies_that_fell_under_the_minimum(sb, cloud, match_world, monkeypatch):
