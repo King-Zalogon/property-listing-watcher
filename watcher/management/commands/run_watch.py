@@ -13,7 +13,13 @@ from watcher.geo import gazetteer
 from watcher.models import Site, SiteHealth, WatchRun
 from watcher.services import crawl_lock, preflight
 from watcher.services.alerts import run_alerts
-from watcher.services.config_repair import apply_proposal, needs_repair, propose_repair, safe_to_auto_apply
+from watcher.services.config_repair import (
+    apply_proposal,
+    needs_repair,
+    proactive_repair_due,
+    propose_repair,
+    safe_to_auto_apply,
+)
 from watcher.services.currency import fetch_fx_rate
 from watcher.services.dedup import find_duplicate_candidates
 from watcher.services.health_alerts import run_operational_alerts
@@ -175,10 +181,11 @@ class Command(BaseCommand):
         holds). A proposal that passes the objective gates is applied (the site resumes on probation);
         any other waits for the owner (Issue #131)."""
         for site in sites:
-            if not needs_repair(site):
+            broken = needs_repair(site)
+            if not broken and not proactive_repair_due(site):
                 continue
             try:
-                proposal, msg = propose_repair(site, fetcher)
+                proposal, msg = propose_repair(site, fetcher, proactive=not broken)
             except Exception as exc:  # a failed repair attempt never fails the run
                 proposal, msg = None, f"{type(exc).__name__}: {exc}"
             style = self.style.WARNING if proposal else self.style.NOTICE

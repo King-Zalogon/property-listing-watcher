@@ -52,6 +52,14 @@ def test_gate_rejects_a_bad_model():
     assert not model.Metrics(n=500, mape=0.1, coverage=0.8).passes(rows=50)
 
 
+def test_flags_need_a_calibrated_interval_but_not_the_estimate_accuracy():
+    """Option B (2026-10-14): MAPE 23% with 80% coverage shows flags only; a miscalibrated interval never."""
+    m = model.Metrics(n=500, mape=0.23, coverage=0.79)
+    assert not m.passes(rows=1000) and m.passes_flags(rows=1000)
+    assert not model.Metrics(n=500, mape=0.23, coverage=0.65).passes_flags(rows=1000)
+    assert not m.passes_flags(rows=100)
+
+
 def test_out_of_fold_never_estimates_a_unit_with_its_own_price():
     rows = synthetic.rows(n=400)
     target = rows[0]
@@ -241,3 +249,58 @@ def test_diagnose_lists_units_without_type_or_surface_by_site(market):
     out = StringIO()
     call_command("value_listings", "--folds", "3", "--dry-run", "--diagnose", stdout=out)
     assert "no property type, by site" in out.getvalue() and "no surface, by site" in out.getvalue()
+
+
+# -- cycle keeps the estimates fresh (Issue #233) ---------------------------------------------------
+
+def test_valuation_is_due_daily_and_can_be_left_to_the_owner(db, settings):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from watcher.valuation.service import valuation_due
+
+    settings.WATCHER = {**settings.WATCHER, "VALUATION_EVERY_DAYS": 1}
+    assert valuation_due()
+    run = ValuationRun.objects.create(rows=0)
+    assert not valuation_due()
+    ValuationRun.objects.filter(pk=run.pk).update(created_at=timezone.now() - timedelta(hours=23, minutes=30))
+    assert valuation_due()                         # the next day's cycle at the same hour runs it
+    settings.WATCHER = {**settings.WATCHER, "VALUATION_EVERY_DAYS": 0}
+    assert not valuation_due()
+
+
+def test_cycle_retrains_before_the_push_when_due(db, settings, monkeypatch):
+    from io import StringIO
+
+    settings.WATCHER = {**settings.WATCHER, "VALUATION_EVERY_DAYS": 1, "REQUEST_DELAY_SECONDS": 0}
+    calls = []
+
+    def fake_run_valuation(**kw):
+        calls.append(kw)
+        run = ValuationRun.objects.create(rows=3800, passed=False, flags_shown=True,
+                                          metrics={"mape": 0.231, "coverage": 0.79})
+        return run, {1: (1, 1, 1), 2: (1, 1, 1)}
+
+    monkeypatch.setattr("watcher.valuation.service.run_valuation", fake_run_valuation)
+    monkeypatch.setattr("watcher.management.commands.cycle.call_command", lambda *a, **k: None)
+    out = StringIO()
+    call_command("cycle", "--no-cloud", stdout=out)
+    assert "== valuation" in out.getvalue()
+    assert "3800 units, MAPE 23.1%: flags only; 2 listings estimated" in out.getvalue()
+    call_command("cycle", "--no-cloud", stdout=StringIO())
+    assert len(calls) == 1                          # ran today: not again
+    call_command("cycle", "--no-cloud", "--no-crawl", stdout=StringIO())
+    assert len(calls) == 1
+
+
+def test_status_reports_the_valuation_state(db):
+    from io import StringIO
+
+    out = StringIO()
+    call_command("status", stdout=out)
+    assert "Valuation: never run" in out.getvalue()
+    ValuationRun.objects.create(rows=3800, passed=False, flags_shown=True, metrics={"mape": 0.232, "coverage": 0.794})
+    out = StringIO()
+    call_command("status", stdout=out)
+    assert "3800 units, MAPE 23.2%, coverage 79.4%; viewer shows 'below expected' flags only" in out.getvalue()

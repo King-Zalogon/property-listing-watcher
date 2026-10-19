@@ -8,6 +8,7 @@ from datetime import datetime
 import pytest
 
 from watcher.devtools import cloudstack
+from watcher.devtools.screenshots import TILE_URL, serve_blank_tile
 
 _ok, _why = cloudstack.available()
 if not _ok and os.environ.get("PW_REQUIRE_CLOUDSTACK"):
@@ -32,6 +33,8 @@ def cloud():
         yield sb
 
 
+# Module, never session (Issue #312): Playwright's sync API runs an event loop while a browser is
+# open, and Django refuses database calls from any test that runs while that loop exists.
 @pytest.fixture(scope="module")
 def browser():
     with playwright.sync_playwright() as pw:
@@ -59,6 +62,7 @@ def new_context(browser, cloud):
 
     def create():
         ctx = browser.new_context()
+        ctx.route(TILE_URL, serve_blank_tile)        # the Map page's tiles: no network in tests
         contexts.append(ctx)
         pg = ctx.new_page()
         pg.clock.set_fixed_time(cloud.test_now)
@@ -254,6 +258,162 @@ def test_the_estimate_and_where_the_asking_price_falls(page, cloud):
     expect(stat).to_contain_text("not closing prices")
 
 
+def test_the_market_page_shows_each_barrio_and_says_when_there_are_too_few(page, cloud):
+    """Issue #234: the demo index has Villa Urquiza falling, Coghlan rising, Saavedra under 10 units."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.locator("[data-nav=market]").click()
+    table = page.locator("#market-table")
+    expect(table.locator("tbody tr")).to_have_count(3)
+    vu = table.locator("tr", has_text="Villa Urquiza")
+    expect(vu).to_contain_text("USD 2,620")
+    expect(vu.locator(".badge-down")).to_contain_text("-3.3%")
+    expect(table.locator("tr", has_text="Coghlan").locator(".badge-up")).to_contain_text("+3.1%")
+    expect(table.locator("tr", has_text="Saavedra")).to_contain_text("—")
+    expect(page.locator("main")).to_contain_text("fewer than 10 units")
+
+
+def test_the_admin_sites_page_shows_run_health_and_members_do_not(open_as, cloud):
+    """Issue #225: the owner sees each site's last verdict and a trend of listings read; a member does not."""
+    owner = open_as(*cloudstack.DEMO_VIEWER)
+    owner.wait_for_selector("article.match")
+    owner.goto(cloud.url + "/#/sites")
+    owner.wait_for_selector("#sites-table tbody tr")
+    head = owner.locator("#sites-table thead")
+    expect(head).to_contain_text("Run health")
+    hakim = owner.locator("#sites-table tbody tr", has_text="Hakim")
+    expect(hakim.locator(".site-health .badge")).to_be_visible()
+    expect(hakim.locator(".spark")).to_have_attribute("aria-label", re.compile(r"Listings read in the last \d+ runs"))
+    assert len(hakim.locator(".spark").inner_text()) >= 2
+    ana = open_as(*cloudstack.DEMO_MEMBER)
+    ana.wait_for_selector("article.match")
+    ana.goto(cloud.url + "/#/sites")
+    ana.wait_for_selector("#sites-table tbody tr")
+    assert ana.locator("#sites-table thead").inner_text().count("Run health") == 0
+    assert ana.locator(".spark").count() == 0
+
+
+def test_every_page_with_data_warns_when_the_laptop_has_not_synced_for_over_a_day(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    assert page.locator("#stale-sync").count() == 0
+    cloud.psql("update sync_meta set value = to_char((now() - interval '2 days') at time zone 'utc', "
+               "'YYYY-MM-DD\"T\"HH24:MI:SS\"+00:00\"') where key = 'last_push_at'")
+    page.goto(cloud.url + "/#/all")
+    page.reload()
+    expect(page.locator("#stale-sync")).to_contain_text(re.compile(r"The laptop has not synced for 4[78] hours"))
+    page.goto(cloud.url + "/#/sites")
+    expect(page.locator("#stale-sync")).to_be_visible()
+
+
+@pytest.mark.parametrize("theme,background", [("dark", "rgb(30, 38, 48)"), ("light", "rgb(240, 242, 245)")])
+def test_the_map_draws_the_located_listings_coloured_by_verdict_and_links_to_each(page, cloud, theme, background):
+    """Issue #227: demo 7001 and 7002 have a point; 7002 asks above the model's range, 7001 inside it."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.evaluate("theme => { localStorage.setItem('pw-theme', theme); "
+                  "document.documentElement.setAttribute('data-theme', theme); }", theme)
+    page.goto(cloud.url + "/#/all")
+    page.locator("#all-map-link").click()
+    expect(page.locator("h1")).to_have_text("Map")
+    expect(page.locator("#map-count")).to_contain_text("2 listings with a known location")
+    expect(page.locator("#map.leaflet-container")).to_be_visible()
+    expect(page.locator("#map")).to_have_css("background-color", background)
+    markers = page.locator("#map path.leaflet-interactive")
+    expect(markers).to_have_count(2)
+    expect(page.locator(".map-legend")).to_contain_text("Within expected (")
+    markers.first.click(force=True)
+    popup = page.locator(".leaflet-popup-content")
+    expect(popup).to_contain_text("Open the listing")
+    popup.get_by_role("link", name="Open the listing").click()
+    expect(page.locator("section.negotiation, section.places").first).to_be_visible()
+    assert "#/listing/" in page.url
+
+
+def test_the_map_can_keep_only_my_matches_and_says_when_nothing_is_located(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/map")
+    expect(page.locator("#map path.leaflet-interactive")).to_have_count(2)
+    cloud.psql("update listings set lat = null, lon = null")
+    page.reload()
+    expect(page.locator("#map-count")).to_contain_text("No listing has a location yet")
+    assert page.locator("#map").count() == 0 or page.locator("#map path").count() == 0
+
+
+def test_the_market_page_can_show_one_room_band(page, cloud):
+    """Issue #234: the rooms selector swaps the segment, and the cut size shows next to the cut share."""
+    cloud.psql("insert into market_index (week_end, barrio, kind, active, usd_m2_median, usd_m2_p25, usd_m2_p75, cut_share, "
+               "cut_median_pct) select week_end, 'Villa Urquiza', 'rooms:2', 14, 2480, 2300, 2700, 0.5, -7.5 "
+               "from market_index where barrio = 'Villa Urquiza' and kind = '' "
+               "on conflict do nothing")
+    cloud.psql("update market_index set cut_median_pct = -4.2 where barrio = 'Villa Urquiza' and kind = ''")
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.locator("[data-nav=market]").click()
+    vu = page.locator("#market-table tr", has_text="Villa Urquiza")
+    expect(vu).to_contain_text("(median cut -4.2%)")
+    page.locator("#market-rooms").select_option("2")
+    expect(page.locator("#market-table tbody tr")).to_have_count(1)           # only the band that has rows
+    expect(page.locator("#market-table")).to_contain_text("USD 2,480")
+    expect(page.locator("#market-table")).to_contain_text("(median cut -7.5%)")
+    assert "rooms=2" in page.url
+
+
+def test_the_listing_page_compares_with_similar_flats_once_there_are_enough(page, cloud):
+    """Issue #234: demo 7001 (2 rooms, 42 m2) has two look-alikes: not enough; five more make a verdict."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/1")
+    card = page.locator("section.comparables")
+    expect(card.locator("h2")).to_have_text("Similar listings")
+    expect(card).to_contain_text("Villa Urquiza, 2 rooms, 34 to 50 m².")
+    expect(card).to_contain_text("Only 2 similar listings: too few to compare.")
+    cloud.psql("insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, status, "
+               "first_seen, rooms, m2, usd_price, cost_per_m2, operation_type) "
+               "select 9300 + g, (select min(id) from sites), 'cmp' || g, 'Villa Urquiza', 'Departamento', 'Cmp ' || g, "
+               "'active', now(), 2, 42, 100000, 2400 + g * 100, 'sale' from generate_series(1, 5) g")
+    try:
+        page.goto(cloud.url + "/#/listing/2")
+        page.goto(cloud.url + "/#/listing/1")
+        expect(card).to_contain_text("7 similar listings for sale; the median asks USD")
+        expect(card).to_contain_text("This one is cheaper per m² than")
+    finally:
+        cloud.psql("delete from listings where id between 9301 and 9305")
+
+
+def test_matches_can_show_only_the_units_below_expected(page, cloud):
+    """#233: a toggle keeps only the cards under the valuation (range or flag), and remembers it in the URL."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    total = page.locator("article.match").count()
+    toggle = page.locator("#below-only")
+    expect(toggle).to_have_text("Below expected (1)")
+    toggle.click()
+    expect(page.locator("article.match")).to_have_count(1)
+    expect(page.locator("article.match")).to_contain_text("Olazábal al 4900")
+    assert "deal=below" in page.url
+    page.locator("#below-only").click()
+    expect(page.locator("article.match")).to_have_count(total)
+
+
+def test_flags_only_say_below_expected_and_never_a_price(page, cloud):
+    """Option B (2026-10-14): a calibrated but imprecise model pushes only the floor, for listings under it."""
+    cloud.psql("update listings set estimate_usd = null, estimate_high_usd = null where estimate_usd is not null;"
+               "update listings set estimate_low_usd = null where address_block <> 'Olazábal al 4900';")
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Olazábal al 4900")
+    expect(card.locator(".deal.below")).to_have_text("below expected")
+    expect(card).not_to_contain_text("below estimate")
+    listing_id = cloud.psql("select id from listings where address_block = 'Olazábal al 4900'")
+    page.goto(cloud.url + f"/#/listing/{listing_id}")
+    stat = page.locator(".stat", has_text="Price vs. similar units")
+    expect(stat).to_contain_text("Below expected")
+    expect(stat).to_contain_text("not yet accurate enough to show an estimated price")
+    expect(page.locator(".stat-row")).not_to_contain_text("Estimated price")
+    expect(page.locator(".stat-row")).not_to_contain_text("k–")
+
+
 def test_an_inferred_barrio_is_marked(page, cloud):
     """Issue #224: Mandia published no barrio for m-312; the one inferred from the block says so."""
     _sign_in(page)
@@ -273,6 +433,50 @@ def test_listing_page_chart_and_note(page, cloud):
     page.get_by_role("button", name="Save note").click()
     page.wait_for_selector("text=Note saved.")
     assert cloud.psql("select note from triage where listing_id = 2") == "Call Monday"
+
+
+def test_the_listing_page_states_the_negotiation_facts(page, cloud):
+    """Issues #235/#244: demo 7002 went 84,000 -> 82,000 -> 78,500 over 12 days; facts, with the caveat."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/2")
+    card = page.locator("section.negotiation")
+    expect(card.locator("h2")).to_have_text("Negotiation")
+    expect(card).to_contain_text("Cut 2 times: -6.5% since the first price we saw.")
+    expect(card).to_contain_text("The last cut was today.")
+    expect(card).to_contain_text("not a prediction")
+    expect(card).not_to_contain_text("Raised")
+
+
+def test_the_negotiation_card_places_the_price_in_the_barrio_and_states_the_agencys_habits(page, cloud):
+    """Issue #235: demo 7002 (Villa Urquiza) against the barrio's weekly index, and its agency's cut habits."""
+    cloud.psql("insert into agency_behavior (agency, listings, cut_share, first_cut_days_median, total_move_pct_median) "
+               "select source_agency, 24, 0.375, 21, -6.5 from listings where id = 2 "
+               "on conflict (agency) do update set listings = 24")
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/2")
+    card = page.locator("section.negotiation")
+    expect(card).to_contain_text("Cut 2 times")
+    expect(card).to_contain_text(re.compile(r"Its asking USD/m\S* is in the cheapest quarter of Villa Urquiza listings this week \(46 units\)"))
+    expect(card).to_contain_text("cut the price on 38% of its 24 listings.")
+    expect(card).to_contain_text("the first cut usually comes after 21 days and the median total move is -6.5%")
+    cloud.psql("delete from agency_behavior")
+
+
+def test_the_listing_page_says_what_is_near_and_a_listing_without_a_location_has_no_card(page, cloud):
+    """Issue #236: demo 7002 sits by Plaza Italia (line D); the card is straight-line facts with the licence."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/2")
+    card = page.locator("section.places")
+    expect(card.locator("h2")).to_have_text("Nearby")
+    expect(card).to_contain_text("Subte Plaza Italia (D):")
+    expect(card).to_contain_text("away")
+    expect(card).to_contain_text("Straight-line distance")
+    expect(card).to_contain_text("CC BY 2.5 AR")
+    page.goto(cloud.url + "/#/listing/6")
+    expect(page.locator("section.places")).to_have_count(0)           # retries until the page has re-rendered
 
 
 def test_listing_facts_on_cards_and_detail_are_normalized_and_provenanced(page, cloud):
@@ -726,6 +930,7 @@ def test_security_headers_served(cloud):
     with urllib.request.urlopen(cloud.url + "/") as resp:
         csp = resp.headers["Content-Security-Policy"]
     assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
+    assert "img-src 'self' data: https://tile.openstreetmap.org;" in csp      # the map's tiles, and only those
 
 
 def test_no_csp_violations(new_context, cloud):
@@ -910,9 +1115,10 @@ def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
     expect(page.locator("section.run-now")).to_contain_text("The laptop stopped")
     page.get_by_role("button", name="Run now").click()
     page.get_by_role("button", name="Cancel").click()
-    assert _clock_sql(cloud, "select count(*) from run_requests where status = 'pending'") == "0"
-    # A cancel doesn't reset the 5-minute gap (Issue #213): the card says when the next run can be asked for.
+    # The click starts an async DELETE; wait for the completed render before querying the database.
     expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")
+    assert _clock_sql(cloud, "select count(*) from run_requests where status = 'pending'") == "0"
+    # A cancel doesn't reset the 5-minute gap (Issue #213).
     expect(page.locator("section.run-now").get_by_role("button", name="Run now")).to_be_disabled()
 
 
@@ -1131,3 +1337,48 @@ def test_feedback_allowance_resets_after_session_refresh(page, cloud):
     expect(page.locator(".feedback-quota")).to_have_text("0 of 10 messages sent today")
     page.locator("#feedback-message").fill("A new day has a new allowance")
     expect(page.get_by_role("button", name="Send feedback", exact=True)).to_be_enabled()
+
+
+def test_sign_out_does_not_queue_a_second_navigation(page):
+    """#271: a pending logout hashchange must not replace the next person's login form."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.evaluate("""() => {
+      window.logoutNavigations = [];
+      addEventListener('hashchange', () => window.logoutNavigations.push(location.hash));
+      document.querySelector('#sign-out').click();
+    }""")
+    page.wait_for_selector("#email")
+    # A MessageChannel task drains the queued hashchange without an arbitrary sleep.
+    page.evaluate("""() => new Promise(resolve => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => { channel.port1.close(); channel.port2.close(); resolve(); };
+      channel.port2.postMessage(null);
+    })""")
+    assert page.evaluate("window.logoutNavigations") == []
+    page.evaluate("history.replaceState(null, '', '#/account')")
+    _sign_in(page, *cloudstack.DEMO_MEMBER)
+    expect(page.locator("#pref-digest")).to_be_visible()
+
+
+def test_old_unauthorized_response_cannot_sign_out_the_next_person(page, cloud):
+    """#271: delay a request owned by the old session until the new account is rendered."""
+    pending = []
+    page.route("**/rest/v1/search_criteria?*", lambda route: pending.append(route))
+    page.evaluate("history.replaceState(null, '', '#/searches')")
+    with page.expect_request("**/rest/v1/search_criteria?*"):
+        _sign_in(page)
+    expect(page.locator(".topbar")).to_be_visible()
+    page.locator("#sign-out").click()
+    page.wait_for_selector("#email")
+    page.evaluate("history.replaceState(null, '', '#/account')")
+    _sign_in(page, *cloudstack.DEMO_MEMBER)
+    expect(page.locator("#pref-digest")).to_be_visible()
+    assert pending  # the original request remains held while the next person signs in
+    for request in pending:
+        request.fulfill(status=401, content_type="application/json", body='{"message":"old token expired"}')
+    # A round trip to the server forces the stale response through the JS promise queue.
+    page.evaluate("() => fetch('/config.js').then(r => r.text())")
+    expect(page.locator("#pref-digest")).to_be_visible()
+    page.reload()
+    expect(page.locator("#pref-digest")).to_be_visible()

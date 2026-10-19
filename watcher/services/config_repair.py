@@ -20,13 +20,15 @@ from django.db import transaction
 from django.utils import timezone
 
 from ..fetch.fetcher import SiteClient
-from ..models import ConfigProposal, ListingStatus, Platform, SiteConfig, SiteHealth
+from ..models import ConfigProposal, ListingStatus, Platform, SiteConfig, SiteDrift, SiteHealth
 from ..onboarding.synth import synthesize_site
 from ..platforms.generic import GenericConfigAdapter
-from ..platforms.site_specs import spec_for_host
+from ..platforms.site_specs import patched_spec, spec_for_host
 from . import site_quality
 from .health_alerts import is_stale
+from .run_quality import assess as assess_run_quality
 from .site_config import store_site_config
+from .site_trends import degraded_sites
 
 # A paused site whose repair found nothing is looked at again after this long.
 RETRY_AFTER = timedelta(days=3)
@@ -39,6 +41,11 @@ MIN_FOUND_AGAIN = 0.5
 AUTO_APPLY_FOUND_AGAIN = 0.8
 # Platform adapters a generated config replaces (the site becomes config-driven).
 _CODE_ADAPTERS = {Platform.TOKKO, Platform.PIXEL, Platform.XINTEL}
+# A proactive replacement must recover at least this share of what each degraded metric lost (Issue #250).
+MIN_RECOVERY = 0.8
+# Degradation metric -> the key of the proposal's own quality metrics.
+_QUALITY_KEY = {"listings": "valid_count", "price": "price_coverage", "area": "area_coverage",
+                "location": "location_coverage", "type": "type_coverage"}
 
 
 def needs_repair(site, now=None):
@@ -49,6 +56,11 @@ def needs_repair(site, now=None):
     broken = bool(health) and (health.paused or is_stale(health, now, settings.WATCHER["STALE_HOURS"]))
     if not (site.enabled and broken):
         return False
+    return _not_recently_handled(site, health, now)
+
+
+def _not_recently_handled(site, health, now):
+    """No proposal waiting, none dismissed lately, and the last look was a while ago."""
     if site.config_proposals.filter(status=ConfigProposal.Status.PENDING).exists():
         return False
     if site.config_proposals.filter(status=ConfigProposal.Status.DISMISSED,
@@ -57,18 +69,55 @@ def needs_repair(site, now=None):
     return health.repair_checked_at is None or health.repair_checked_at < now - RETRY_AFTER
 
 
+def proactive_repair_due(site, now=None):
+    """A site that still runs but whose page structure changed (SiteDrift flagged) AND that is measurably
+    degraded against its own history (services/site_trends): look for a better config before it breaks."""
+    now = now or timezone.now()
+    health = SiteHealth.objects.filter(site=site).first()
+    if not (site.enabled and health and not health.paused):
+        return False
+    if not SiteDrift.objects.filter(site=site, flagged=True).exists():
+        return False
+    if not degraded_sites([site]).get(site.id):
+        return False
+    return _not_recently_handled(site, health, now)
+
+
+def beats_current(site, result):
+    """(ok, why): does a proposal's crawl recover what the site's degraded metrics lost? Each degraded metric must
+    get back at least ``MIN_RECOVERY`` of the gap between its latest run and its usual level."""
+    issues = degraded_sites([site]).get(site.id, [])
+    if not issues:
+        return False, "the site is not degraded any more"
+    metrics = assess_run_quality([pl for pl in result.listings], complete=result.complete).metrics
+    for d in issues:
+        new = metrics.get(_QUALITY_KEY[d.metric])
+        if new is None:
+            return False, f"the proposal does not measure {d.label}"
+        gap = d.usual - d.value
+        if gap > 0 and (float(new) - d.value) < MIN_RECOVERY * gap:
+            return False, (f"{d.label}: the proposal gets {float(new):.2f}, the site was at {d.value:.2f} "
+                           f"and usually {d.usual:.2f}; it does not recover enough")
+    return True, ""
+
+
 def _reviewed_spec(site):
-    """The hand-reviewed spec registered for this site's host (platforms/site_specs), unless the site
-    already runs exactly that one (then it is not a repair)."""
-    spec = spec_for_host(urlsplit(site.base_url or "").hostname)
+    """The hand-reviewed spec registered for this site's host (platforms/site_specs), or its stored
+    spec with the reviewed patch for the host merged in (``SPEC_PATCHES``, Issue #297), unless the
+    site already runs exactly that (then it is not a repair)."""
+    host = urlsplit(site.base_url or "").hostname
+    config = SiteConfig.objects.filter(site=site).first()
+    spec = spec_for_host(host)
+    if spec is None and config is not None and config.spec:
+        spec = patched_spec(host, config.spec)
     if spec is None:
         return None
-    config = SiteConfig.objects.filter(site=site).first()
     return None if config is not None and config.spec == spec else spec
 
 
-def propose_repair(site, fetcher):
-    """Look for a working config; returns (ConfigProposal | None, message)."""
+def propose_repair(site, fetcher, proactive=False):
+    """Look for a working config; returns (ConfigProposal | None, message). ``proactive``: the site still runs
+    (structure drift + degradation), so a replacement is kept only if it beats the current parse on evidence."""
     SiteHealth.objects.filter(site=site).update(repair_checked_at=timezone.now())
     client = SiteClient(fetcher, site)
     reviewed = _reviewed_spec(site)
@@ -91,6 +140,10 @@ def propose_repair(site, fetcher):
     if known and again < MIN_FOUND_AGAIN * len(known) and reviewed is None:
         return None, (f"generated config finds only {again} of the {len(known)} listings already "
                       "stored (listing IDs would change); not proposed")
+    if proactive:
+        better, why = beats_current(site, result)
+        if not better:
+            return None, f"proactive repair: not proposed ({why})"
     proposal = ConfigProposal.objects.create(
         site=site, spec=spec, listings=len(result.listings),
         with_price=sum(1 for pl in result.listings if pl.native_price is not None),

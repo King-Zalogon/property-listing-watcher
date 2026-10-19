@@ -16,6 +16,7 @@ being first on a good listing. Rules:
 * Off unless ``PW_PUSH`` names a channel with its secrets (``notify.push.configured_channels``).
 """
 from datetime import timedelta
+from types import SimpleNamespace
 
 from django.conf import settings
 from django.template.defaultfilters import floatformat
@@ -55,16 +56,24 @@ def _viewer_url(listing):
 
 
 def shown_estimates():
-    """{listing id: ListingValuation} from the latest valuation run, only if it passed its gate."""
+    """{listing id: ListingValuation} from the latest valuation run, only if it passed its gate.
+    Flags only (``run.flags_shown``): the same objects with no estimate or ceiling, so a message can
+    only say "below expected" (option B, 2026-10-14)."""
     run = ValuationRun.objects.order_by("-created_at", "-id").first()
-    if run is None or not run.passed:
+    if run is None or not (run.passed or run.flags_shown):
         return {}
-    return {v.listing_id: v for v in ListingValuation.objects.filter(run=run)}
+    rows = ListingValuation.objects.filter(run=run)
+    if run.passed:
+        return {v.listing_id: v for v in rows}
+    return {v.listing_id: SimpleNamespace(estimate_usd=None, low_usd=v.low_usd, high_usd=None) for v in rows}
 
 
 def deal_line(match, valuation):
     if valuation is None or match.usd_price is None:
         return ""
+    if valuation.estimate_usd is None:                    # flags only: no price to quote
+        return ("⬇ Por debajo de lo esperado para unidades parecidas: revisalo."
+                if match.usd_price < valuation.low_usd else "")
     rng = f"estimado {_usd(valuation.low_usd)}–{_usd(valuation.high_usd)}"
     if match.usd_price < valuation.low_usd:
         return f"⬇ Por debajo del rango ({rng}): inusualmente barato, revisalo."
@@ -73,7 +82,20 @@ def deal_line(match, valuation):
     return f"Dentro del rango ({rng})."
 
 
-def message_for(match, headline, valuation=None, also_at=()):
+def negotiation_line(listing, now=None):
+    """What the price history says (Issue #235), as on the viewer's listing page: "" when it never moved."""
+    from .price_history import price_points, price_signals
+
+    s = price_signals(price_points(listing), now or timezone.now())
+    if s is None or not s.cuts:
+        return ""
+    times = "1 vez" if s.cuts == 1 else f"{s.cuts} veces"
+    when = ("hoy" if s.days_since_last_cut == 0 else "hace 1 día" if s.days_since_last_cut == 1
+            else f"hace {s.days_since_last_cut} días")
+    return f"Bajó {times} ({s.total_pct:+.1f}% desde el primer precio) · última baja {when}".replace(".", ",")
+
+
+def message_for(match, headline, valuation=None, also_at=(), now=None):
     listing, obs = match.listing, match.observation
     price = _usd(match.usd_price) if match.usd_price is not None else "precio ?"
     approx = " (aprox.)" if match.converted else ""
@@ -93,7 +115,7 @@ def message_for(match, headline, valuation=None, also_at=()):
         "balcón" if obs.balcony else "",
         "a estrenar" if obs.a_estrenar else (f"{obs.age_years} años" if obs.age_years is not None else ""),
         "apto crédito" if obs.apto_credito else "") if p)
-    lines = [size, per_m2, deal_line(match, valuation), facts,
+    lines = [size, per_m2, deal_line(match, valuation), negotiation_line(listing, now), facts,
              f"Coincide con: {', '.join(match.searches)}" if match.searches else "",
              f"{listing.site.name}" + (f" · también en {', '.join(also_at)}" if also_at else "")]
     return PushMessage(title=title, lines=lines, url=listing.canonical_url, app_url=_viewer_url(listing),
@@ -143,7 +165,8 @@ def _rank(event, estimates):
     """Best first: furthest below its estimate, then cheapest per m²."""
     _, _, m, _ = event
     v = estimates.get(m.listing.id)
-    gap = float((m.usd_price - v.estimate_usd) / v.estimate_usd) if v and m.usd_price else 0.0
+    ref = (v.estimate_usd or v.low_usd) if v else None      # flags only: how far under the floor
+    gap = float((m.usd_price - ref) / ref) if ref and m.usd_price else 0.0
     return (gap, float(m.cost_per_m2 or 1e12), m.listing.pk)
 
 
@@ -183,7 +206,7 @@ def run_push_alerts(reports, channels=None, now=None):
     cap = max(1, settings.WATCHER.get("PUSH_MAX_PER_RUN", 10))
     shown, rest = (events, []) if len(events) <= cap else (events[: cap - 1], events[cap - 1:])
     for kind, key, match, headline in shown:
-        msg = message_for(match, headline, estimates.get(match.listing.id), _also_at(match, by_unit_sites))
+        msg = message_for(match, headline, estimates.get(match.listing.id), _also_at(match, by_unit_sites), now)
         if _deliver(channels, msg):
             Notification.objects.get_or_create(kind=kind, key=key, defaults={"listing": match.listing})
             sent += 1

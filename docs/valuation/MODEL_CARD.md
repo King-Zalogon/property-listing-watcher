@@ -9,11 +9,14 @@ way to know by how much.
 where the asking price falls; match cards say "below estimate" / "above estimate" only when the
 price is outside the range. A price below the range is called *unusually cheap* and the owner is
 asked to check it (a typo or a scam looks the same); nothing is decided automatically. Estimates
-reach the cloud only when the latest run passed the gate (`cloud.sync.shown_valuations`).
+reach the cloud only when the latest run passed the gate (`cloud.sync.shown_valuations`); a run
+that passed only the flags gate sends a "below expected" flag and no price (see below).
 
 **Code.** `watcher/valuation/` (`features.py`, `model.py`, `service.py`), run by
-`python manage.py value_listings [--folds N] [--dry-run]`. Offline only: it never runs during a
-scheduled crawl, and no LLM is involved.
+`python manage.py value_listings [--folds N] [--dry-run]`. Offline: it fetches nothing and calls
+no LLM. The scheduled `cycle` also retrains once a day, after the crawl and before the push
+(`VALUATION_EVERY_DAYS`, `PW_VALUATION_EVERY_DAYS`, default 1; 0 = only by hand). New listings get
+their estimate or flag the same day.
 
 ## Data
 
@@ -64,6 +67,20 @@ when the pooled backtest meets the gate (`model.GATE`):
 | units with a plausible price | ≥ 300 |
 | MAPE | ≤ 20% |
 | 80% interval coverage | 75%–85% |
+
+**Flags only** (`model.FLAG_GATE`; owner decision 2026-10-14, "option B"). When the interval is
+calibrated (≥ 300 units, coverage 75%–85%) but the MAPE misses the full gate, the run is
+`flags_shown`. In that case:
+
+- No estimate or range reaches the cloud. The laptop pushes only the interval's floor, and only for
+  listings asking less than it (`cloud.sync._valuation_for`).
+- The viewer shows "Por debajo de lo esperado": cheaper than nearly all similar units, with a
+  caveat that the model is not yet accurate enough to quote a price.
+- A push alert says the same, without a number.
+
+By construction about 10% of units fall under a calibrated 80% interval's floor by chance. So the
+flag means "worth checking", not "underpriced". It was made for the 2026-10 numbers: MAPE 23%,
+coverage ~80%.
 
 `value_listings` prints the numbers for the real data and stores them on the `ValuationRun`;
 `--diagnose` adds the error by property kind, zone, site, location and listing month.

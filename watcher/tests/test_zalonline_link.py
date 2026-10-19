@@ -18,10 +18,10 @@ def test_the_signed_in_header_has_a_button_styled_link_to_the_portal_root():
 
 
 def test_the_sign_in_and_unconfigured_screens_offer_it_too():
-    js = (WEB / "app.js").read_text(encoding="utf-8")
+    js = (WEB / "shell.js").read_text(encoding="utf-8")
     assert f'const ZALONLINE_WORKSPACE_URL = "{PORTAL}";' in js
-    body = js[js.index("function workspaceLink"):js.index("// ---- routing")]
-    assert 'el("a", { class: "btn", href: ZALONLINE_WORKSPACE_URL }, t("nav.back"))' in body
+    body = js[js.index("function workspaceLink"):js.index("// ---- new matches badge")]
+    assert 'href: ZALONLINE_WORKSPACE_URL' in body and 't("nav.back")' in body
     for screen in ("function renderUnconfigured", "function renderLogin"):
         start = js.index(screen)
         end = js.index("\nfunction ", start + 10) if "\nfunction " in js[start + 10:] else len(js)
@@ -29,6 +29,6 @@ def test_the_sign_in_and_unconfigured_screens_offer_it_too():
 
 
 def test_the_link_does_not_touch_the_session():
-    js = (WEB / "app.js").read_text(encoding="utf-8")
-    body = js[js.index("function workspaceLink"):js.index("// ---- routing")]
+    js = (WEB / "shell.js").read_text(encoding="utf-8")
+    body = js[js.index("function workspaceLink"):js.index("// ---- new matches badge")]
     assert "signOut" not in body and "saveSession" not in body and "fetch(" not in body

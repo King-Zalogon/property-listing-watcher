@@ -34,3 +34,14 @@ fails instead of silently skipping tests. Paste the result in the PR's "Local ve
 `watcher/devtools/cloudstack.py` looks, in order, at `PG_BIN`, `.tools\pgsql\bin`,
 `/usr/lib/postgresql/*/bin`, then `PATH`; PostgREST at `POSTGREST_BIN`, `PATH`, then `.tools\postgrest[.exe]`.
 Linux/CI behaviour is unchanged.
+
+## Viewer checks (#226)
+
+Use Node.js 22.16 or newer. Run `npm ci` once after updating the checkout; then
+`npm run check` runs ESLint, Prettier, checkJs, Node tests and shipped resource
+budgets. Both full check scripts invoke it. `python scripts/web-performance.py`
+runs mobile Lighthouse against the local demo emulator (95 performance / 95
+accessibility minimum); the full merge gate includes it. No production login,
+remote agency or Supabase account is used. Generated reports stay under ignored
+`.reports/`. On Windows the setup script provides Chromium; otherwise set
+`PW_CHROMIUM_EXECUTABLE` to an installed Chromium binary.

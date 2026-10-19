@@ -255,3 +255,75 @@ def test_a_proposal_whose_links_leave_the_site_waits_for_the_owner(live, monkeyp
     monkeypatch.setattr(rw, "build_fetcher", lambda: live)
     call_command("run_watch", "--no-fx", "--no-alerts")
     assert site.config_proposals.get().status == ConfigProposal.Status.PENDING
+
+
+# --- Issue #250: a flagged AND degraded site is repaired before it breaks, but only on evidence ------------------
+
+def _degraded_site(known_ids=(), price_now=0.3):
+    """A site on MANDIA that still runs (not paused, fresh success), whose page structure is flagged and whose price
+    coverage fell from 95% to ``price_now`` against its own six-run history."""
+    from watcher.models import SiteDrift, SiteRun, WatchRun
+
+    site = Site.objects.create(name="Degradada", base_url=MANDIA, platform=Platform.TOKKO)
+    SiteHealth.objects.create(site=site, last_run_at=timezone.now(), last_success_at=timezone.now())
+    for pid in known_ids:
+        Listing.objects.create(site=site, publication_id=pid, canonical_url=f"{MANDIA}/p/{pid}",
+                               operation_type=Operation.SALE, first_seen=timezone.now())
+    for i in range(6):                                              # oldest first; the last one is the latest run
+        started = timezone.now() - timedelta(days=6 - i)
+        run = WatchRun.objects.create(started_at=started, status=WatchRun.Status.OK)
+        WatchRun.objects.filter(pk=run.pk).update(started_at=started)
+        SiteRun.objects.create(run=run, site=site, site_name=site.name, outcome=SiteRun.Outcome.OK, seen=40,
+                               quality_metrics={"valid_count": 40, "price_coverage": 0.95 if i < 5 else price_now})
+    SiteDrift.objects.create(site=site, baseline_shape=["a"], flagged=True, reason="structure changed")
+    return site
+
+
+def test_proactive_repair_needs_both_a_flagged_structure_and_a_degradation():
+    from watcher.models import SiteDrift
+
+    site = _degraded_site()
+    assert config_repair.proactive_repair_due(site) and not config_repair.needs_repair(site)
+    SiteDrift.objects.filter(site=site).update(flagged=False)
+    assert not config_repair.proactive_repair_due(site)                       # degraded but the structure is the same
+    SiteDrift.objects.filter(site=site).update(flagged=True)
+    healthy = _degraded_site(price_now=0.95)
+    healthy.name = "Sana"
+    assert not config_repair.proactive_repair_due(healthy)                    # flagged but not degraded
+    SiteHealth.objects.filter(site=site).update(paused=True)
+    assert not config_repair.proactive_repair_due(site)                       # a paused site takes the reactive path
+    SiteHealth.objects.filter(site=site).update(paused=False)
+    SiteHealth.objects.filter(site=site).update(repair_checked_at=timezone.now())
+    assert not config_repair.proactive_repair_due(site)                       # looked at a moment ago
+
+
+def test_a_proactive_proposal_must_recover_what_the_degraded_metric_lost(live_on_its_own_host, monkeypatch):
+    site = _degraded_site(_live_ids())
+    proposal, msg = config_repair.propose_repair(site, live_on_its_own_host, proactive=True)
+    assert proposal is not None, msg                  # the fixture parses with ~89% prices: 0.30 -> 0.89 recovers > 80%
+    site2 = _degraded_site(_live_ids())
+    site2.name = "Otra"
+    site2.save()
+    from watcher.services.run_quality import assess as real_assess
+
+    def poor(listings, **kw):
+        quality = real_assess(listings, **kw)
+        quality.metrics["price_coverage"] = 0.4        # a replacement that barely beats 0.30
+        return quality
+
+    monkeypatch.setattr(config_repair, "assess_run_quality", poor)
+    none, why = config_repair.propose_repair(site2, live_on_its_own_host, proactive=True)
+    assert none is None and "does not recover enough" in why and not site2.config_proposals.exists()
+
+
+def test_run_watch_repairs_a_degraded_site_proactively_and_leaves_a_healthy_one_alone(live_on_its_own_host):
+    site = _degraded_site(_live_ids())
+    healthy = _degraded_site(price_now=0.95)
+    Site.objects.filter(pk=healthy.pk).update(name="Sana", base_url="https://sana.example")
+    command = rw.Command()
+    command.stdout = out = StringIO()
+    command._repair([healthy, site], live_on_its_own_host)
+    site.refresh_from_db()
+    assert site.config_proposals.get().status == ConfigProposal.Status.APPLIED and "(automatic)" in out.getvalue()
+    assert site.platform == Platform.OTHER and SiteHealth.objects.get(site=site).probation_runs_left >= 2
+    assert not healthy.config_proposals.exists() and "Sana" not in out.getvalue()

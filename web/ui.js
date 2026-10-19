@@ -2,12 +2,20 @@
 // never innerHTML: listing data comes from third-party sites.
 import { getLocale, t } from "./i18n.js";
 
+/**
+ * @template {keyof HTMLElementTagNameMap} K
+ * @param {K} tag
+ * @param {Record<string, any>} [attrs]
+ * @param {...any} children
+ * @returns {HTMLElementTagNameMap[K]}
+ */
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === false || v === null || v === undefined) continue;
     if (k === "class") node.className = v;
-    else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+    else if (k.startsWith("on") && typeof v === "function")
+      node.addEventListener(k.slice(2), v);
     else if (v === true) node.setAttribute(k, "");
     else node.setAttribute(k, v);
   }
@@ -20,7 +28,9 @@ export function el(tag, attrs = {}, ...children) {
 
 // replaceChildren/append turn null into the text "null": always go through these.
 function clean(kids) {
-  return kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false);
+  return kids
+    .flat(Infinity)
+    .filter((k) => k !== null && k !== undefined && k !== false);
 }
 export function mount(parent, ...kids) {
   parent.replaceChildren(...clean(kids));
@@ -46,11 +56,19 @@ export function safeUrl(url) {
 }
 
 export function num(v) {
-  return v === null || v === undefined || v === "" ? "—" : new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 0 }).format(Number(v));
+  return v === null || v === undefined || v === ""
+    ? "—"
+    : new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 0 }).format(
+        Number(v),
+      );
 }
 
 export function dec(v) {
-  return v === null || v === undefined || v === "" ? "—" : new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 2 }).format(Number(v));
+  return v === null || v === undefined || v === ""
+    ? "—"
+    : new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 2 }).format(
+        Number(v),
+      );
 }
 
 export function money(currency, v) {
@@ -59,24 +77,33 @@ export function money(currency, v) {
 
 export function fmtDate(d, short = false) {
   const date = d instanceof Date ? d : new Date(d);
-  return new Intl.DateTimeFormat(getLocale(), short
-    ? { day: "2-digit", month: "2-digit", year: "2-digit" }
-    : { day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
+  return new Intl.DateTimeFormat(
+    getLocale(),
+    short
+      ? { day: "2-digit", month: "2-digit", year: "2-digit" }
+      : { day: "2-digit", month: "2-digit", year: "numeric" },
+  ).format(date);
 }
 
 export function ago(d, now = new Date()) {
   if (!d) return t("time.never");
-  const secs = Math.floor((now - new Date(d)) / 1000);
+  const secs = Math.floor((now.getTime() - new Date(d).getTime()) / 1000);
   if (secs < 60) return t("time.now");
-  if (secs < 3600) return t("time.minutes", { count: num(Math.floor(secs / 60)) });
-  if (secs < 86400 - 1800) return t("time.hours", { count: num(Math.max(1, Math.round(secs / 3600))) });
+  if (secs < 3600)
+    return t("time.minutes", { count: num(Math.floor(secs / 60)) });
+  if (secs < 86400 - 1800)
+    return t("time.hours", {
+      count: num(Math.max(1, Math.round(secs / 3600))),
+    });
   const days = Math.max(1, Math.floor(secs / 86400));
-  return t(days === 1 ? "time.days_one" : "time.days_many", { count: num(days) });
+  return t(days === 1 ? "time.days_one" : "time.days_many", {
+    count: num(days),
+  });
 }
 
 let toastTimer;
 export function toast(message) {
-  let node = document.querySelector(".toast");
+  let node = /** @type {HTMLElement} */ (document.querySelector(".toast"));
   if (!node) {
     node = el("div", { class: "toast", role: "status" });
     document.body.append(node);
@@ -84,5 +111,7 @@ export function toast(message) {
   node.textContent = message;
   node.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { node.hidden = true; }, 3000);
+  toastTimer = setTimeout(() => {
+    node.hidden = true;
+  }, 3000);
 }

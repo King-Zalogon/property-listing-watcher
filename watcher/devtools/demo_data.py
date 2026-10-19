@@ -11,6 +11,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
+from ..geo.places import update_all as update_places
 from ..identity.resolve import resolve as resolve_identities
 from ..models import (
     ConfigProposal,
@@ -117,6 +118,8 @@ def build_demo_data():
         listings=23, with_price=23, known=24, found_again=22, complete=True,
         page_url="https://elitepropiedades.com.ar/venta/")
 
+    _demo_market(now)
+
     SearchCriteria.objects.create(
         name="Villa Urquiza — venta USD 45–80k", neighborhoods=["Villa Urquiza"],
         operation_type=Operation.SALE, price_currency=Currency.USD,
@@ -203,6 +206,11 @@ def build_demo_data():
         ListingValuation.objects.create(listing=listings[pub_id], run=run, estimate_usd=estimate,
                                         low_usd=low, high_usd=high)
 
+    # Two located listings with their nearest places (Issue #236): Plaza Italia and Villa Urquiza.
+    Listing.objects.filter(pk=listings["7002"].pk).update(lat=-34.5829, lon=-58.4204)
+    Listing.objects.filter(pk=listings["7001"].pk).update(lat=-34.5731, lon=-58.4887)
+    update_places()
+
     Listing.objects.filter(pk=listings["e-80"].pk).update(last_seen=now - timedelta(days=5))
     # The identity model scores every cross-site pair (Issue #232): Monroe al 5100 on Hakim and
     # Mandia lands in the review queue, as it would in a real run.
@@ -228,6 +236,34 @@ def build_demo_data():
         reason="Onboarded as Xintel site.", decided_at=now - timedelta(days=4))
 
 
+def _demo_quality(key, seen, started, now):
+    """Per-run quality metrics as ingest records them; Hakim's surface coverage falls in its last day."""
+    if seen == 0:
+        return {}
+    recent = now - started < timedelta(days=1)
+    area = 0.45 if key == "hakim" and recent else 0.9
+    return {"listing_count": seen, "valid_count": seen, "price_coverage": 1.0, "area_coverage": area,
+            "location_coverage": 1.0, "type_coverage": 1.0}
+
+
+def _demo_market(now):
+    """Five weeks of the market index (Issue #234) for three barrios: a falling median, a rising one,
+    and one under the 10-unit minimum (no median, no change). Demo numbers, not the real market."""
+    from ..market.index import week_ends
+    from ..models import MarketIndex
+
+    series = {"Villa Urquiza": (42, [2710, 2690, 2680, 2650, 2620], 0.31, 74),
+              "Coghlan": (18, [2950, 2960, 2990, 3010, 3040], 0.17, 58),
+              "Saavedra": (7, [None] * 5, None, None)}
+    for i, end in enumerate(week_ends(5, now)):
+        for barrio, (active, medians, cuts, dom) in series.items():
+            med = medians[i]
+            MarketIndex.objects.create(
+                week_end=end, barrio=barrio, kind="", active=active + i if med else active, usd_m2_median=med,
+                usd_m2_p25=med * 0.88 if med else None, usd_m2_p75=med * 1.12 if med else None,
+                new=2 + i % 3, removed=1 + i % 2, cut_share=cuts, dom_median_days=dom)
+
+
 def _demo_runs(sites, now):
     """Recent finished runs plus an active manual run with partial progress."""
     specs = [
@@ -240,6 +276,11 @@ def _demo_runs(sites, now):
             ("hakim", SiteRun.Outcome.OK, 71, 1, 1), ("mandia", SiteRun.Outcome.OK, 49, 1, 0),
             ("elite", SiteRun.Outcome.ANOMALY, 0, 0, 0)]),
     ]
+    # Hakim's daily history (Issue #225): steady numbers, then its recent runs read the surface on
+    # far fewer cards, so the Sites page flags it "degraded" and its health page explains why.
+    for day in range(10, 2, -1):
+        specs.insert(0, (now - timedelta(days=day), WatchRun.Trigger.SCHEDULED, "Hakim", [
+            ("hakim", SiteRun.Outcome.OK, 70 + day % 3, 0, 0)]))
     for started, trigger, site_filter, rows in specs:
         run = WatchRun.objects.create(
             started_at=started, finished_at=started + timedelta(seconds=41 * len(rows)),
@@ -251,7 +292,7 @@ def _demo_runs(sites, now):
             SiteRun.objects.create(
                 run=run, site=sites[key], site_name=sites[key].name, outcome=outcome,
                 pages_fetched=0 if outcome == SiteRun.Outcome.ANOMALY else 3, seen=seen,
-                new_count=new, price_changes=changes,
+                new_count=new, price_changes=changes, quality_metrics=_demo_quality(key, seen, started, now),
                 note=("0 of 24 cards had a price — selector drift?"
                       if outcome == SiteRun.Outcome.ANOMALY else ""))
 
@@ -268,6 +309,7 @@ def _demo_runs(sites, now):
             run=active_run, site=sites[key], site_name=sites[key].name,
             outcome=SiteRun.Outcome.OK, pages_fetched=3, seen=seen,
             new_count=new_count, price_changes=price_changes,
+            quality_metrics=_demo_quality(key, seen, started, now),
         )
     ManualRunRequest.objects.create(
         status=ManualRunRequest.Status.RUNNING,

@@ -1,6 +1,7 @@
 """Run one site end to end: crawl -> upsert Listing -> append Observation ->
 detect price changes -> apply delisting (if enumeration complete) -> breakage.
 """
+import logging
 from dataclasses import dataclass, field
 from statistics import median
 
@@ -8,6 +9,8 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from .. import logs
+from ..fetch import snapshots
 from ..fetch.fetcher import CrawlBudgetExceeded, SiteClient, build_fetcher
 from ..geo.barrios import canonical_barrio
 from ..models import (
@@ -21,7 +24,7 @@ from ..models import (
 from ..normalize import address_block_key, compute_cost_per_m2
 from ..platforms.attributes import attribute_coverage
 from ..platforms.registry import resolve_adapter
-from . import site_quality
+from . import drift, lifecycle, site_quality
 from .changes import apply_delisting, detect_price_change
 from .run_quality import assess as assess_run_quality
 
@@ -102,6 +105,7 @@ def _upsert_listing(site, pl):
         return listing, True, None
 
     prev_status = listing.status
+    listing._before = {name: getattr(listing, name) for name in lifecycle.LISTING_FIELDS}   # for the event log
     listing.canonical_url = pl.canonical_url or listing.canonical_url
     listing.operation_type = pl.operation_type or listing.operation_type
     listing.property_type = pl.property_type or listing.property_type
@@ -170,7 +174,33 @@ def _create_observation(listing, pl, fx):
     return obs
 
 
+def _observe_drift(site, telemetry, *, clean):
+    """Early warning for a changed page structure (Issue #250); it must never break a run."""
+    shape = getattr(telemetry, "entry_shape", None)
+    try:
+        return drift.observe(site, shape, clean=clean)
+    except Exception:  # noqa: BLE001 - bookkeeping only
+        logging.getLogger(__name__).exception("drift check failed for %s", site.name)
+        return None
+
+
+def _keep_snapshot(site, telemetry, kind, report):
+    """Keep this crawl's scrubbed pages as the site's last good / last failed snapshot (Issue #223). Never raises."""
+    if telemetry is None or not telemetry.pages or not settings.WATCHER.get("SNAPSHOTS", True):
+        return
+    try:
+        snapshots.save(site, kind, telemetry.pages, {"note": (report.note or "")[:500], "complete": report.complete})
+    except Exception:  # noqa: BLE001 - a diagnostic must never break a run
+        logging.getLogger(__name__).exception("could not keep the %s snapshot of %s", kind, site.name)
+
+
 def ingest_site(site, fetcher=None, fx=None, client=None):
+    """Ingest one site; every log record of the crawl carries the site's name (Issue #225)."""
+    with logs.bind(site=site.name):
+        return _ingest_site(site, fetcher, fx, client)
+
+
+def _ingest_site(site, fetcher=None, fx=None, client=None):
     """Ingest one site. Pass ``client`` (anything with ``.get(url)``) to bypass
     the real robots-aware fetcher — used by offline tests."""
     report = RunReport(site=site)
@@ -235,6 +265,8 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
 
     # Breakage: pause + alert, write nothing (kickstart §6).
     if result.anomaly:
+        _observe_drift(site, telemetry, clean=False)
+        _keep_snapshot(site, telemetry, "failed", report)
         report.anomaly = True
         health.parse_anomaly = True
         health.expected_fields_present = False
@@ -270,6 +302,7 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     )
     report.quality_verdict = quality.verdict
     report.quality_metrics = quality.metrics
+    drift_row = _observe_drift(site, telemetry, clean=quality.verdict == "ok")
     metrics = quality.metrics
     metric_note = (
         f"quality metrics: {metrics['valid_count']}/{metrics['listing_count']} valid, "
@@ -279,7 +312,13 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         f"HTTP errors={metrics['http_error_rate']:.0%}, retries={metrics['retry_rate']:.0%}, "
         f"duration={metrics['duration_seconds']:.1f}s"
     )
+    if metrics["invalid_count"]:
+        parsed = metrics["parsed_coverage"]
+        metric_note += (f"; all {metrics['listing_count']} parsed: coverage price/area/location/type="
+                        f"{parsed['price']:.0%}/{parsed['area']:.0%}/{parsed['location']:.0%}/{parsed['type']:.0%}")
     report.note = (report.note + " | " if report.note else "") + metric_note
+    if drift_row is not None and drift_row.flagged:
+        report.note = (report.note + " | " if report.note else "") + f"structure drift: {drift_row.reason}"
     if quality.failures:
         report.note = (report.note + " | " if report.note else "") + (
             f"quality {quality.verdict}: " + "; ".join(quality.failures)
@@ -290,6 +329,7 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     if quality.verdict == "failed":
         # Fail closed: none of this run's observations, matches, or absence signal
         # may replace the previously published catalog.
+        _keep_snapshot(site, telemetry, "failed", report)
         report.anomaly = True
         health.parse_anomaly = True
         health.expected_fields_present = False
@@ -320,7 +360,10 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         for pl in quality.accepted:
             seen_ids.add(pl.publication_id)
             listing, created, prev_status = _upsert_listing(site, pl)
-            _create_observation(listing, pl, fx)
+            old_obs = None if created else listing.observations.first()
+            new_obs = _create_observation(listing, pl, fx)
+            lifecycle.record_scrape(listing, created=created, previous_status=prev_status,
+                                    before=getattr(listing, "_before", {}), new_obs=new_obs, old_obs=old_obs)
             if created:
                 report.new_listings.append(listing)
                 continue
@@ -349,6 +392,7 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
         # Delisting only on a fully successful enumeration (M1 Change #5).
         if result.complete and quality.verdict == "ok":
             report.delisted = apply_delisting(site, seen_ids, threshold)
+            lifecycle.record_delisting(report.delisted)
         elif quality.verdict != "suspect":
             reason = "incomplete enumeration: delisting skipped"
             report.note = (report.note + " | " if report.note else "") + reason
@@ -357,6 +401,7 @@ def ingest_site(site, fetcher=None, fx=None, client=None):
     health.expected_fields_present = True
     if result.complete and quality.verdict == "ok":
         health.last_success_at = timezone.now()
+        _keep_snapshot(site, telemetry, "good", report)
     if on_probation:
         health.probation_runs_left -= 1
     health.save()

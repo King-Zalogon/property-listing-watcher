@@ -286,6 +286,62 @@ class Observation(models.Model):
         return self.covered_m2 if self.covered_m2 is not None else self.total_m2
 
 
+class ListingEvent(models.Model):
+    """One fact in a listing's life, appended once and never edited (Issue #244).
+
+    ``Observation`` keeps every scrape; this log keeps what *changed* between them so "how long has it been up, how
+    many cuts, was it relisted" is a read, not a recomputation. Written by ``services/lifecycle`` during ingest and
+    backfilled from observations by ``rebuild_listing_events`` (status history cannot be rebuilt: it starts when the
+    log does). ``old``/``new`` are text so one table fits every kind."""
+
+    class Kind(models.TextChoices):
+        FIRST_SEEN = "first_seen", "First seen"
+        PRICE_CUT = "price_cut", "Price cut"
+        PRICE_RAISE = "price_raise", "Price raise"
+        STATUS = "status", "Status change"
+        RELISTED = "relisted", "Back on the market"
+        ATTRIBUTE = "attribute", "Attribute changed"
+
+    listing = models.ForeignKey(Listing, on_delete=models.CASCADE, related_name="events")
+    at = models.DateTimeField(default=timezone.now)
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    field = models.CharField(max_length=24, blank=True, help_text="Which attribute, for status/attribute events.")
+    old = models.CharField(max_length=60, blank=True)
+    new = models.CharField(max_length=60, blank=True)
+    currency = models.CharField(max_length=3, blank=True, help_text="For price events.")
+    pct = models.FloatField(null=True, blank=True, help_text="Price events: the move as a percentage.")
+
+    class Meta:
+        ordering = ["at", "id"]
+        indexes = [models.Index(fields=["listing", "at"])]
+
+    def __str__(self):
+        return f"{self.listing_id} {self.kind} {self.field} {self.old}->{self.new}"
+
+
+class ListingPlaces(models.Model):
+    """The nearest subte / train / metrobús and park of a located listing (Issue #236), in straight-line meters.
+
+    Computed offline from the open data in ``watcher/geo/data`` (``geo.places``); ``lat``/``lon`` record the point
+    used, so a re-geocoded listing is recomputed and an unchanged one is not. A mode with nothing within 5 km is
+    null."""
+
+    listing = models.OneToOneField(Listing, on_delete=models.CASCADE, related_name="places")
+    lat = models.FloatField()
+    lon = models.FloatField()
+    subte_m = models.PositiveIntegerField(null=True, blank=True)
+    subte_name = models.CharField(max_length=120, blank=True)
+    tren_m = models.PositiveIntegerField(null=True, blank=True)
+    tren_name = models.CharField(max_length=120, blank=True)
+    metrobus_m = models.PositiveIntegerField(null=True, blank=True)
+    park_m = models.PositiveIntegerField(null=True, blank=True)
+    park_name = models.CharField(max_length=160, blank=True)
+    park_ha = models.FloatField(null=True, blank=True)
+
+    def __str__(self):
+        return f"places[{self.listing_id}]"
+
+
 class DuplicateFlag(models.Model):
     """A scored pair of listings that may publish the same unit (Issue #232).
 
@@ -408,6 +464,46 @@ class SiteHealth(models.Model):
     def __str__(self):
         state = "paused" if self.paused else "ok"
         return f"health[{self.site_id}] {state}"
+
+
+class SiteCompliance(models.Model):
+    """What we decided and know about crawling one site (Issue #251): the compliance register row.
+
+    The robots.txt decision and date live on ``Site`` (``robots_body`` / ``robots_checked_at``); this adds what a
+    person writes down: the terms-of-use reading, who to contact, when it was last reviewed, and a takedown."""
+
+    site = models.OneToOneField(Site, on_delete=models.CASCADE, related_name="compliance")
+    terms_notes = models.TextField(blank=True, help_text="What the site's terms of use say about automated access.")
+    takedown_contact = models.CharField(max_length=200, blank=True, help_text="Who at the agency to contact.")
+    last_reviewed_at = models.DateTimeField(null=True, blank=True)
+    takedown_at = models.DateTimeField(
+        null=True, blank=True, help_text="Set when everything from this site was purged.")
+    takedown_reason = models.TextField(blank=True)
+
+    def __str__(self):
+        return f"compliance[{self.site_id}]"
+
+
+class SiteDrift(models.Model):
+    """Has the site's catalog page changed shape? (Issue #250.)
+
+    ``baseline_shape`` is the structural fingerprint (``fetch/shape.py``) of the first catalog page of the last
+    healthy run. A run whose page is too different raises ``flagged`` *before* a parser fails; the flag clears when
+    the structure comes back, or once the new structure has produced ``ADOPT_AFTER`` clean runs in a row (then it
+    becomes the baseline)."""
+
+    site = models.OneToOneField(Site, on_delete=models.CASCADE, related_name="drift")
+    baseline_shape = models.JSONField(default=list, blank=True)
+    baseline_at = models.DateTimeField(null=True, blank=True)
+    candidate_shape = models.JSONField(default=list, blank=True)
+    candidate_runs = models.PositiveSmallIntegerField(default=0)
+    similarity = models.FloatField(null=True, blank=True)
+    flagged = models.BooleanField(default=False)
+    flagged_at = models.DateTimeField(null=True, blank=True)
+    reason = models.TextField(blank=True)
+
+    def __str__(self):
+        return f"drift[{self.site_id}] {'FLAGGED' if self.flagged else 'ok'}"
 
 
 class SiteConfig(models.Model):
@@ -534,6 +630,8 @@ class Notification(models.Model):
         RUN_FAILURE = "run_failure", "Run/crawl failed"
         SITE_PAUSED = "site_paused", "Site paused (anomaly)"
         STALE = "stale", "Site stale (no recent success)"
+        DEGRADED = "degraded", "Site degraded (below its usual listings or coverage)"
+        DRIFT = "drift", "Site page structure changed"
         FX_UNAVAILABLE = "fx_unavailable", "FX rate unavailable"
         # Instant push (Issue #239), keyed per unit (Property), not per listing.
         PUSH_NEW = "push_new", "Pushed: new unit"
@@ -695,20 +793,24 @@ class SyncState(models.Model):
 class ValuationRun(models.Model):
     """One offline training of the valuation model (Issue #233), with its temporal backtest.
 
-    Estimates are only shown when ``passed`` (the backtest met ``valuation.model.GATE``)."""
+    Estimates are only shown when ``passed`` (the backtest met ``valuation.model.GATE``). When only
+    ``flags_shown`` (``FLAG_GATE``: a calibrated interval, a less accurate estimate), the viewer shows
+    a "below expected" flag on listings priced under the interval's floor, and no price."""
 
     created_at = models.DateTimeField(default=timezone.now)
     rows = models.PositiveIntegerField(default=0, help_text="Units (Properties) trained on.")
     alpha = models.FloatField(default=0.2, help_text="1 - interval coverage target.")
     metrics = models.JSONField(default=dict, blank=True, help_text="Backtest: mape, coverage, folds...")
     passed = models.BooleanField(default=False)
+    flags_shown = models.BooleanField(default=False, help_text="Only 'below expected' flags are shown.")
     note = models.CharField(max_length=300, blank=True)
 
     class Meta:
         get_latest_by = "created_at"
 
     def __str__(self):
-        return f"valuation {self.created_at:%Y-%m-%d} ({'passed' if self.passed else 'not shown'})"
+        shown = "passed" if self.passed else "flags only" if self.flags_shown else "not shown"
+        return f"valuation {self.created_at:%Y-%m-%d} ({shown})"
 
 
 class ListingValuation(models.Model):
@@ -748,3 +850,62 @@ class Geocode(models.Model):
 
     def __str__(self):
         return f"{self.query}: {self.status}"
+
+
+class FxDaily(models.Model):
+    """One day's ARS/USD quote of one kind (Issue #244): the dated rate table every USD figure can be
+    reproduced from. Filled by each run (DolarApi, today's quotes) and by ``fx_backfill``
+    (ArgentinaDatos, history). A stored day is never overwritten by the backfill."""
+
+    class Kind(models.TextChoices):
+        OFICIAL = "oficial", "Official"
+        MEP = "mep", "MEP (bolsa)"
+        BLUE = "blue", "Blue"
+
+    date = models.DateField()
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    buy = models.DecimalField(max_digits=12, decimal_places=4)
+    sell = models.DecimalField(max_digits=12, decimal_places=4)
+    source = models.CharField(max_length=80)
+    fetched_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-date", "kind"]
+        constraints = [models.UniqueConstraint(fields=["date", "kind"], name="fxdaily_one_per_day_kind")]
+
+    @property
+    def mid(self):
+        """ARS per USD: the middle of the spread, as the run's conversion has always used."""
+        return (self.buy + self.sell) / 2
+
+    def __str__(self):
+        return f"{self.date} {self.kind}: {self.mid}"
+
+
+class MarketIndex(models.Model):
+    """One week of the private market index for a barrio, or a barrio × kind (Issue #234).
+
+    Built by ``manage.py market_index`` from stored listings (watcher/market/index.py); the
+    medians are None under ``MIN_N`` units."""
+
+    week_end = models.DateTimeField()
+    barrio = models.CharField(max_length=60)
+    kind = models.CharField(
+        max_length=20, blank=True, help_text='"" = every home in the barrio; "rooms:N" = a room band.')
+    active = models.PositiveIntegerField()
+    usd_m2_median = models.FloatField(null=True, blank=True)
+    usd_m2_p25 = models.FloatField(null=True, blank=True)
+    usd_m2_p75 = models.FloatField(null=True, blank=True)
+    new = models.PositiveIntegerField(default=0)
+    removed = models.PositiveIntegerField(default=0)
+    cut_share = models.FloatField(null=True, blank=True)
+    dom_median_days = models.FloatField(null=True, blank=True)
+    cut_median_pct = models.FloatField(null=True, blank=True, help_text="Median move of the cut units (negative %).")
+    computed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-week_end", "barrio", "kind"]
+        constraints = [models.UniqueConstraint(fields=["week_end", "barrio", "kind"], name="market_index_one_row")]
+
+    def __str__(self):
+        return f"{self.week_end:%Y-%m-%d} {self.barrio} {self.kind or 'all'}: {self.usd_m2_median}"

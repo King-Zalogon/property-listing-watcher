@@ -118,6 +118,35 @@ def test_estimates_from_a_failed_model_are_not_mentioned(world, transport, ntfy)
     assert "rango" not in _bodies(transport)[0]["message"]
 
 
+def test_flags_only_say_below_expected_without_a_price(world, transport, ntfy):
+    """Option B (2026-10-14): no estimate or range in the message, only the flag, and only under the floor."""
+    li = _listing(world["Hakim"], "1", 60000)
+    other = _listing(world["Mandia"], "2", 75000)
+    run = ValuationRun.objects.create(rows=500, passed=False, flags_shown=True)
+    ListingValuation.objects.create(listing=li, run=run, estimate_usd=72000, low_usd=64000, high_usd=81000)
+    ListingValuation.objects.create(listing=other, run=run, estimate_usd=72000, low_usd=64000, high_usd=81000)
+    run_push_alerts([], channels=[ntfy], now=NOON)
+    bodies = {b["click"].rsplit("/", 1)[1]: b["message"] for b in _bodies(transport)}
+    assert "Por debajo de lo esperado para unidades parecidas" in bodies[str(li.pk)]
+    assert "Por debajo de lo esperado" not in bodies[str(other.pk)]
+    assert not any("rango" in m or "72.000" in m for m in bodies.values())
+
+
+def test_the_message_states_the_price_cuts_like_the_listing_page(world, transport, ntfy):
+    """Issue #235: the same facts as the viewer's Negociación card, in one line."""
+    from datetime import timedelta
+
+    li = _listing(world["Hakim"], "1", 84000)
+    first = li.observations.get()
+    Observation.objects.filter(pk=first.pk).update(scraped_at=NOON - timedelta(days=12))
+    for days, price in ((8, 82000), (0, 78500)):
+        Observation.objects.create(listing=li, native_price=Decimal(price), native_currency="USD",
+                                   covered_m2=Decimal("50"), surface_kind="covered",
+                                   scraped_at=NOON - timedelta(days=days))
+    run_push_alerts([], channels=[ntfy], now=NOON)
+    assert "Bajó 2 veces (-6,5% desde el primer precio) · última baja hoy" in _bodies(transport)[0]["message"]
+
+
 def test_price_cut_pushes_once_per_unit_and_price(world, transport, ntfy):
     li = _listing(world["Hakim"], "1", 70000)
     run_push_alerts([], channels=[ntfy], now=NOON)

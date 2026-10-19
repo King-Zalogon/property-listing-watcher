@@ -1,5 +1,6 @@
 """Django settings for the Property Listing Watcher (single-user, local-only)."""
 import os
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -101,13 +102,21 @@ LOGIN_URL = "/admin/login/"
 # ---------------------------------------------------------------------------
 WATCHER = {
     # Honest, contactable User-Agent (kickstart §3.2).
-    "USER_AGENT": "PropertyWatcher/0.1 (personal use; zalogonking@gmail.com)",
+    # With PW_BOT_URL (the "about this bot" page, web/bot.html on the viewer's domain) the UA links to it.
+    "USER_AGENT": "PropertyWatcher/0.1 (personal use; zalogonking@gmail.com"
+                  + (f"; +{os.environ['PW_BOT_URL'].strip()}" if os.environ.get("PW_BOT_URL", "").strip() else "") + ")",
     # Politeness: minimum seconds between requests to the same site.
     "REQUEST_DELAY_SECONDS": 5.0,
     "REQUEST_TIMEOUT_SECONDS": 30.0,
     "MAX_RETRIES": 3,
     # Per-site wall-clock budget. Requests already in flight finish normally;
     # crawls stop before starting another request after this deadline.
+    # A catalog page whose structure is less similar than this to its usual one raises an alert (Issue #250).
+    "DRIFT_MIN_SIMILARITY": 0.7,
+    # Scrubbed raw pages of the last good / last failed crawl per site, kept locally to reproduce a breakage
+    # (Issue #223). PW_SNAPSHOT_DIR moves the folder; PW_SNAPSHOTS=0 turns them off.
+    "SNAPSHOTS": os.environ.get("PW_SNAPSHOTS", "1") != "0",
+    "SNAPSHOT_DIR": os.environ.get("PW_SNAPSHOT_DIR", ""),
     "SITE_CRAWL_BUDGET_SECONDS": float(os.environ.get("PW_SITE_CRAWL_BUDGET_SECONDS", "900")),
     # Consecutive fully-successful runs a listing must be missing before
     # it is marked delisted (kickstart §5; never on a single miss).
@@ -125,9 +134,11 @@ WATCHER = {
     "QUALITY_DURATION_MAX_MEDIAN_MULTIPLE": 3.0,
     "QUALITY_DURATION_MIN_BASELINE": 5,
     # Free FX source for ARS->USD (blue / MEP, NOT official).
-    "FX_URL_BLUE": "https://dolarapi.com/v1/dolares/blue",
-    "FX_URL_MEP": "https://dolarapi.com/v1/dolares/bolsa",
-    "FX_RATE_KIND": "blue",  # "blue" or "mep"
+    # Today's quotes, every kind in one response (DolarApi); history for fx_backfill (ArgentinaDatos,
+    # "{casa}" = oficial / bolsa / blue). Both are public, keyless APIs (Issue #244).
+    "FX_URL_ALL": "https://dolarapi.com/v1/dolares",
+    "FX_HISTORY_URL": "https://api.argentinadatos.com/v1/cotizaciones/dolares/{casa}",
+    "FX_RATE_KIND": "blue",  # the kind ARS prices are converted at: "blue" or "mep"
     # Private alerting (self-notification only; never public).
     "NOTIFIER": os.environ.get("PW_NOTIFIER", "toast"),  # toast | email | none
     "SMTP_HOST": os.environ.get("PW_SMTP_HOST", "smtp.gmail.com"),
@@ -142,6 +153,12 @@ WATCHER = {
     # Addresses geocoded with Georef after each cycle's crawl (Issue #224): a few per cycle keeps new
     # listings located; the first backfill is `manage.py geocode_listings`. 0 = off.
     "GEOCODE_PER_CYCLE": int(os.environ.get("PW_GEOCODE_PER_CYCLE", "30")),
+    # cycle refills the FX history (fx_backfill, 3 requests) when it is older than this; 0 = never (#244).
+    "FX_BACKFILL_EVERY_DAYS": int(os.environ.get("PW_FX_BACKFILL_EVERY_DAYS", "7")),
+    # cycle retrains the valuation model (offline, CPU only) when the last run is older than this; 0 = by hand (#233).
+    "VALUATION_EVERY_DAYS": int(os.environ.get("PW_VALUATION_EVERY_DAYS", "1")),
+    # cycle rebuilds the weekly market index per barrio (offline) when older than this; 0 = by hand (#234).
+    "MARKET_INDEX_EVERY_DAYS": int(os.environ.get("PW_MARKET_INDEX_EVERY_DAYS", "1")),
     # Instant push alerts (Issue #239): opt-in, off unless PW_PUSH names a channel.
     # "telegram", "ntfy" or "telegram,ntfy". Secrets stay in .env.
     "PUSH_CHANNELS": [c.strip().lower() for c in os.environ.get("PW_PUSH", "").split(",") if c.strip()],
@@ -181,3 +198,11 @@ WATCHER = {
     # Run history (WatchRun/SiteRun) kept this long by prune_observations.
     "RETAIN_RUNS_DAYS": int(os.environ.get("PW_RETAIN_RUNS_DAYS", "180")),
 }
+
+# Structured logs (Issue #225): JSON lines in logs/watcher.jsonl, rotating. PW_LOG_JSON=0 turns them off; PW_LOG_DIR moves
+# the folder. Never while the test suite runs (it must not write into the repo).
+from watcher.logs import log_config  # noqa: E402
+
+LOGGING = log_config(
+    os.environ.get("PW_LOG_DIR") or BASE_DIR / "logs",
+    enabled=os.environ.get("PW_LOG_JSON", "1") != "0" and "pytest" not in sys.modules)

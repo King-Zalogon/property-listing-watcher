@@ -18,12 +18,16 @@ from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
+from watcher import logs
 from watcher.cloud.client import CloudClient, CloudError, is_configured
 from watcher.cloud.site_requests import MAX_PER_CYCLE, MAX_REQUEST_LIMIT, process_site_requests
 from watcher.cloud.state import StateLease, publish_snapshot, restore_snapshot
 from watcher.cloud.sync import SyncReport, pull, push
+from watcher.market import index as market
 from watcher.models import WatchRun
 from watcher.services import crawl_lock, preflight
+from watcher.services.currency import backfill, backfill_due, mark_backfilled
+from watcher.valuation.service import valuation_due
 
 
 class Command(BaseCommand):
@@ -75,6 +79,13 @@ class Command(BaseCommand):
             if cloud:
                 self._step("pull", failures, lambda: pull(client, SyncReport()).line())
             self._crawl_steps(opts, cloud, client, failures)
+            if not opts["no_crawl"] and valuation_due():
+                # Offline (CPU only), before the push so the viewer gets this run's estimates or flags.
+                self._step("valuation", failures, self._valuation)
+            if not opts["no_crawl"]:
+                self._step("places", failures, self._places)       # offline and cheap: nearest subte/parks
+            if not opts["no_crawl"] and market.due():
+                self._step("market index", failures, self._market_index)   # offline, before the push
             if cloud:
                 self._step("push", failures, lambda: push(client).line())
         finally:
@@ -162,8 +173,39 @@ class Command(BaseCommand):
                     if settings.WATCHER.get("GEOCODE_PER_CYCLE", 0) > 0:
                         time.sleep(settings.WATCHER["REQUEST_DELAY_SECONDS"])   # the shared >=5s gap
                         self._step("geocode", failures, self._geocode)
+            if not opts["no_crawl"] and backfill_due():
+                self._step("fx history", failures, self._fx_history)
         except crawl_lock.CrawlBusy as exc:
             self.stdout.write(self.style.WARNING(f"{exc} Skipping site requests and crawl this cycle."))
+
+    def _places(self):
+        """Nearest subte/train/metrobús/park per located listing (Issue #236); only changed points are redone."""
+        from watcher.geo.places import update_all
+
+        return f"{update_all()} listing(s) updated"
+
+    def _market_index(self):
+        """The weekly market index per barrio (Issue #234), rebuilt daily for the viewer's Mercado page."""
+        rows = market.rebuild()
+        return f"{len(rows)} row(s) over {len({r.week_end for r in rows})} week(s)"
+
+    def _valuation(self):
+        """Retrain and re-estimate (Issue #233): new listings get an estimate or a "below expected"
+        flag without the owner running value_listings. Once a day at most (VALUATION_EVERY_DAYS)."""
+        from watcher.valuation.service import run_valuation
+
+        run, estimates = run_valuation()
+        shown = "estimates shown" if run.passed else "flags only" if run.flags_shown else "not shown"
+        mape = run.metrics.get("mape")
+        return f"{run.rows} units, MAPE {mape:.1%}: {shown}; {len(estimates)} listings estimated" if mape is not None \
+            else f"{run.rows} units: {run.note or shown}"
+
+    def _fx_history(self):
+        """Fill the dated FX table (Issue #244): the first time, then weekly for the days the laptop
+        was off. Three requests to a public API, never to an agency site."""
+        added = sum(n for *_, n in backfill())
+        mark_backfilled()
+        return f"{added} day(s) of official/MEP/blue quotes added"
 
     def _geocode(self):
         """A few new addresses per cycle (Issue #224); the backfill is geocode_listings."""
@@ -177,12 +219,17 @@ class Command(BaseCommand):
 
     def _step(self, name, failures, fn):
         self.stdout.write(f"== {name}")
+        started = time.monotonic()
         try:
             result = fn()
         except Exception as exc:  # isolate steps
             failures.append(name)
             self.stdout.write(self.style.ERROR(f"   {name} failed: {type(exc).__name__}: {exc}"))
+            logs.event("cycle_step", step=name, ok=False, seconds=round(time.monotonic() - started, 2),
+                       error=f"{type(exc).__name__}: {exc}"[:300])
             return None
+        logs.event("cycle_step", step=name, ok=True, seconds=round(time.monotonic() - started, 2),
+                   result=str(result.line() if hasattr(result, "line") else result or "")[:300])
         if result is not None:
             self.stdout.write(f"   {result.line() if hasattr(result, 'line') else result}")
         return result

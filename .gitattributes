@@ -1,0 +1,8 @@
+# Owned modules keep LF on Windows too, so Prettier checks a clean checkout consistently.
+web/*.js text eol=lf
+web/*.mjs text eol=lf
+web/views/*.js text eol=lf
+scripts/*.mjs text eol=lf
+
+# Vendored libraries are byte-for-byte what upstream publishes (their hashes are checked): no line-ending conversion.
+web/vendor/** -text

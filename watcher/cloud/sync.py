@@ -28,6 +28,7 @@ from ..identity.market import market_facts
 from ..models import (
     Currency,
     Listing,
+    ListingPlaces,
     ListingStatus,
     ListingValuation,
     Observation,
@@ -119,13 +120,41 @@ NO_VALUATION = {"estimate_usd": None, "estimate_low_usd": None, "estimate_high_u
 
 def shown_valuations():
     """{listing id: estimate columns} from the latest valuation run, only if it passed its gate
-    (Issue #233): a model that failed its backtest shows nothing rather than wrong numbers."""
+    (Issue #233): a model that failed its backtest shows nothing rather than wrong numbers.
+
+    Flags only (``run.flags_shown``, option B, 2026-10-14): just the interval's floor, and
+    ``listing_rows`` keeps it only on listings priced under it. The viewer then says "below expected"
+    with no estimate or range, and the cloud never holds a price the model can't stand behind."""
     run = ValuationRun.objects.order_by("-created_at", "-id").first()
-    if run is None or not run.passed:
+    if run is None or not (run.passed or run.flags_shown):
         return {}
+    if not run.passed:
+        return {v.listing_id: {**NO_VALUATION, "estimate_low_usd": v.low_usd}
+                for v in ListingValuation.objects.filter(run=run)}
     return {v.listing_id: {"estimate_usd": v.estimate_usd, "estimate_low_usd": v.low_usd,
                            "estimate_high_usd": v.high_usd}
             for v in ListingValuation.objects.filter(run=run)}
+
+
+def _valuation_for(listing_id, valuations, usd_price):
+    """The estimate columns for one row; a flags-only floor only where the price is under it."""
+    v = valuations.get(listing_id, NO_VALUATION)
+    if v["estimate_usd"] is None and v["estimate_low_usd"] is not None:
+        if usd_price is None or not usd_price < v["estimate_low_usd"]:
+            return NO_VALUATION
+    return v
+
+
+_NO_PLACES = {"subte_m": None, "subte_name": "", "tren_m": None, "tren_name": "", "metrobus_m": None,
+              "park_m": None, "park_name": "", "park_ha": None}
+
+
+def _places_columns(p):
+    """The nearest-places columns of a listing (Issue #236); all empty when it has none."""
+    if p is None:
+        return _NO_PLACES
+    return {"subte_m": p.subte_m, "subte_name": p.subte_name, "tren_m": p.tren_m, "tren_name": p.tren_name,
+            "metrobus_m": p.metrobus_m, "park_m": p.park_m, "park_name": p.park_name, "park_ha": p.park_ha}
 
 
 def listing_rows():
@@ -138,6 +167,7 @@ def listing_rows():
     medians = area_medians(candidates)
     market = market_facts()
     valuations = shown_valuations()
+    places = {p.listing_id: p for p in ListingPlaces.objects.all()}
     full = []
     for listing in candidates:
         obs = listing.recent_obs[0] if listing.recent_obs else None
@@ -153,8 +183,9 @@ def listing_rows():
             id=listing.id, site_id=listing.site_id, publication_id=listing.publication_id,
             canonical_url=listing.canonical_url, operation_type=listing.operation_type,
             property_type=listing.property_type, neighborhood=listing.neighborhood,
-            neighborhood_source=listing.neighborhood_source,
-            **valuations.get(listing.id, NO_VALUATION),
+            neighborhood_source=listing.neighborhood_source, lat=listing.lat, lon=listing.lon,
+            **_places_columns(places.get(listing.id)),
+            **_valuation_for(listing.id, valuations, obs.usd_price if obs else None),
             address_block=listing.address_block, source_agency=listing.source_agency,
             property_id=listing.property_id,
             market_since=market.get(listing.id, (listing.first_seen, False))[0],
@@ -191,6 +222,96 @@ def listing_rows():
                  status=listing.status, last_seen=listing.last_seen, is_match=False, synced_at=now)
             for listing in Listing.objects.filter(status=ListingStatus.DELISTED)]
     return full, gone
+
+
+def market_index_rows(weeks=12):
+    """The latest ``weeks`` weeks of the market index (Issue #234), as cloud rows."""
+    from ..models import MarketIndex
+
+    ends = sorted(set(MarketIndex.objects.values_list("week_end", flat=True)), reverse=True)[:weeks]
+    now = timezone.now()
+    return [_row(week_end=m.week_end, barrio=m.barrio, kind=m.kind, active=m.active,
+                 usd_m2_median=m.usd_m2_median, usd_m2_p25=m.usd_m2_p25, usd_m2_p75=m.usd_m2_p75,
+                 new_units=m.new, removed=m.removed, cut_share=m.cut_share,
+                 dom_median_days=m.dom_median_days, cut_median_pct=m.cut_median_pct, synced_at=now)
+            for m in MarketIndex.objects.filter(week_end__in=ends)]
+
+
+def _push_market_index(client, report):
+    """Upsert the index; a project without the table yet (migration 20261015000000 not applied)
+    gets a note, not a failed push: everything else still syncs."""
+    rows = market_index_rows()
+    if not rows:
+        return 0
+    try:
+        return client.upsert("market_index", rows, on_conflict="week_end,barrio,kind")
+    except CloudError as exc:
+        report.warnings.append("market index not pushed: apply supabase/migrations/20261015000000_market_index.sql and "
+                               "20261016030000_market_cut_median.sql "
+                               f"in the SQL Editor ({str(exc)[:120]})")
+        return 0
+
+
+METRIC_RUNS_TO_PUSH = 1500
+
+
+def site_run_metric_rows(limit=METRIC_RUNS_TO_PUSH):
+    """The latest per-site run metrics (Issue #225) as cloud rows: counts and coverage only, no listing data."""
+    from ..models import SiteRun
+
+    rows = []
+    for sr in SiteRun.objects.select_related("run").order_by("-id")[:limit]:
+        q = sr.quality_metrics or {}
+        rows.append(_row(
+            id=sr.id, run_id=sr.run_id, site_id=sr.site_id, site_name=sr.site_name, at=sr.run.started_at,
+            outcome=sr.outcome, verdict=sr.quality_verdict, pages=sr.pages_fetched,
+            requests=sr.requests_attempted, retries=sr.retry_count, http_errors=q.get("http_errors", 0),
+            duration_s=round(sr.duration_seconds or 0, 2), seen=sr.seen, valid=q.get("valid_count"),
+            price_cov=q.get("price_coverage"), area_cov=q.get("area_coverage"),
+            location_cov=q.get("location_coverage"), type_cov=q.get("type_coverage"),
+            new_n=sr.new_count, price_cuts=sr.price_changes, delisted=sr.delisted, synced_at=timezone.now()))
+    return rows
+
+
+def _push_site_run_metrics(client, report):
+    """Upsert the metrics; a project without the table yet (migration 20261018000000) gets a note, not a
+    failed push: everything else still syncs."""
+    rows = site_run_metric_rows()
+    if not rows:
+        return 0
+    try:
+        return client.upsert("site_run_metrics", rows, on_conflict="id")
+    except CloudError as exc:
+        report.warnings.append("site run metrics not pushed: apply "
+                               "supabase/migrations/20261018000000_site_run_metrics.sql "
+                               f"in the SQL Editor ({str(exc)[:120]})")
+        return 0
+
+
+def agency_rows():
+    """Per-agency price behaviour (Issue #235) as cloud rows."""
+    from ..market.agency import agency_behavior
+
+    now = timezone.now()
+    return [_row(synced_at=now, **r) for r in agency_behavior()]
+
+
+def _push_agency_behavior(client, report):
+    """Upsert the agencies; the cloud table is replaced by what is computed now (an agency that fell under the
+    minimum is removed). A project without the table (migration 20261016020000) gets a note, not a failed push."""
+    rows = agency_rows()
+    try:
+        written = client.upsert("agency_behavior", rows, on_conflict="agency") if rows else 0
+        keep = {r["agency"] for r in rows}
+        stale = [r["agency"] for r in client.select("agency_behavior", {"select": "agency"}) if r["agency"] not in keep]
+        if stale:
+            client.delete("agency_behavior", {"agency": "in.(" + ",".join(f'"{a}"' for a in stale) + ")"})
+        return written
+    except CloudError as exc:
+        report.warnings.append("agency behaviour not pushed: apply "
+                               "supabase/migrations/20261016020000_agency_behavior.sql "
+                               f"in the SQL Editor ({str(exc)[:120]})")
+        return 0
 
 
 def price_point_rows(since):
@@ -347,6 +468,9 @@ def push(client, report=None):
     report.pushed["price_points"] = client.upsert(
         "price_points", price_point_rows(_get("prices_pushed_at")), on_conflict="listing_id,at")
     report.pushed["runs"] = client.upsert("runs", list(run_rows()))
+    report.pushed["market_index"] = _push_market_index(client, report)
+    report.pushed["agency_behavior"] = _push_agency_behavior(client, report)
+    report.pushed["site_run_metrics"] = _push_site_run_metrics(client, report)
     owner = owner_id(client, report)
     if owner:
         # The database needs to know who runs the laptop: that person is an admin (Issue #162).

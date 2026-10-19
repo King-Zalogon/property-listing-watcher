@@ -70,7 +70,7 @@
     <button class="btn" type="submit">Apply sort</button>
   </form>
 
-  <div class="table-wrap">
+  <div class="table-wrap sites-wrap">
     <table class="stack">
       <thead>
         <tr>
@@ -89,14 +89,14 @@
       <tbody>
         {% for r in rows %}
           <tr>
-            <td class="stack-head" data-label="">{{ r.site.name }}</td>
+            <td class="stack-head" data-label=""><a href="{% url 'watcher:site_health' r.site.pk %}">{{ r.site.name }}</a>{% if r.degraded %} <span class="badge badge-up" title="{{ r.degraded }}">degraded</span>{% endif %}</td>
             <td data-label="Platform">{{ r.site.platform }}</td>
             <td data-label="Enabled">{% if r.site.enabled %}<span class="badge badge-new">on</span>{% else %}<span class="muted">off</span>{% endif %}</td>
             <td data-label="Paused">{% if r.health.paused %}<span class="badge badge-up">paused</span>{% else %}—{% endif %}</td>
             <td class="muted" data-label="Last run">{{ r.health.last_run_at|date:"d/m H:i"|default:"never" }}</td>
             <td class="muted" data-label="Last success">{{ r.health.last_success_at|date:"d/m H:i"|default:"never" }}</td>
             <td class="num" data-label="Active">{{ r.active }}</td><td class="num" data-label="Reserved">{{ r.reserved }}</td><td class="num" data-label="Delisted">{{ r.delisted }}</td>
-            <td class="actions nowrap" data-label="">
+            <td class="actions" data-label="">
               <form method="post" class="inline-form">
                 {% csrf_token %}
                 {% include "watcher/_sites_sort_fields.html" %}

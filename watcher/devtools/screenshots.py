@@ -29,6 +29,7 @@ PAGES = {
     "duplicates": "/duplicates/",
     "all": "/all/",
     "sites": "/sites/",
+    "site_health": "/sites/1/health/",  # demo site 1 (Hakim): surface coverage below its usual
     "runs": "/runs/",
     "listing": "/listing/2/",  # demo listing 7002: three prices over 12 days
     "candidates": "/candidates/",
@@ -46,7 +47,7 @@ THEMES = ("dark", "light")
 # Django's, so automated findings there are noise rather than actionable.
 UNAUDITED_PAGES = {"login", "admin"}
 # Pages that need demo rows to exist (they would 404 in the empty scenario).
-DEMO_ONLY_PAGES = {"listing"}
+DEMO_ONLY_PAGES = {"listing", "site_health"}
 
 # The web viewer (web/, served by the local Supabase emulator). Hash routes;
 # the ?p= query forces a real page load per capture.
@@ -54,6 +55,8 @@ WEB_PAGES = {
     "login": "/?p=login#/",
     "matches": "/?p=matches#/",
     "all": "/?p=all#/all",
+    "market": "/?p=market#/market",
+    "map": "/?p=map#/map",
     "searches": "/?p=searches#/searches",
     "welcome": "/?p=welcome#/welcome",
     "start": "/?p=start#/start",
@@ -63,6 +66,15 @@ WEB_PAGES = {
     "sites": "/?p=sites#/sites",
     "requests": "/?p=requests#/requests",
 }
+TILE_URL = "https://tile.openstreetmap.org/**"
+_BLANK_TILE = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
+
+
+def serve_blank_tile(route):
+    route.fulfill(status=200, content_type="image/png", body=_BLANK_TILE)
+
+
 TARGETS = ("local", "web")
 SCENARIOS = ("demo", "empty")
 
@@ -429,6 +441,8 @@ def _capture_combo(browser, base_url, state, out_dir, scenario, vp, theme, pages
         # The app's pre-paint script reads this key, so the theme applies
         # before first paint exactly as it does for a returning user.
         ctx.add_init_script(f"try{{localStorage.setItem('pw-theme','{theme}')}}catch(e){{}}")
+        if target.name == "web":
+            ctx.route(TILE_URL, serve_blank_tile)        # the map's tiles: no network in an audit
         page = ctx.new_page()
         errors = []
         page.on("console", lambda m, errors=errors: m.type == "error" and errors.append(m.text))

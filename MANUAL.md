@@ -452,6 +452,29 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
   You'll also have received a "PAUSED" health alert, and a "RESUMED" one when it
   recovers.
 
+- **A site paused with "N/N listings violate the normalized item contract"**: every
+  card lacks a field the contract requires (Issue #297: Cavallari's cards carry no
+  property type). The note's second coverage line ("all N parsed: coverage
+  price/area/location/type=...") shows which field is missing. The first line only
+  counts accepted listings, so it reads 0% everywhere when none pass. When the fix is a
+  reviewed patch to the site's config (`SPEC_PATCHES` in `watcher/platforms/site_specs.py`),
+  the next run proposes your stored config with the patch merged in (a repair is
+  tried at most every 3 days per site). It dry-runs it and applies it only if the
+  quality checks pass. The site then resumes on probation, and its
+  history is kept. To review it: the run output shows `[<site>] repair: ...`, and
+  `status` shows the site unpaused. To force it sooner:
+  `python manage.py run_watch --site <name>`. Don't use `--force-paused` before the
+  fix is merged: the same contract failure would pause it again.
+
+- **A site is "degraded"** (a badge on Sites, a `DEGRADED` health alert, a line in
+  `status`): its latest complete run read far fewer listings, or far fewer prices,
+  surfaces, locations or types, than its own recent runs. Every per-run check still
+  passed, so nothing was paused. Usually a selector stopped matching part of the
+  cards, or the catalog lost a section. Open the site's health page (click its name
+  on Sites) to see which number dropped and since when. Then compare a card on the
+  site with the same listing in the app. It clears by itself (a `RECOVERED` alert)
+  once a run is back to the site's usual numbers.
+
 - **A site is "stale"** (no `last_success` for >24h) — it's been failing or
   disabled. You'll get a health alert on the transition. Check `last_run` vs
   `last_success`: if runs are happening but not succeeding, look at
@@ -460,6 +483,12 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
 - **"FX rate unavailable" alert** — the blue/MEP rate source was unreachable; ARS
   listings are converting on a stale/last-known rate (USD listings are
   unaffected). It self-clears with a "restored" alert when the source returns.
+  The stale rate is the newest stored day in the daily FX table (`FxDaily`).
+  Each run stores that day's official, MEP and blue quotes there in one request.
+  The scheduled `cycle` fills in the history by itself: the first time, then once a
+  week for the days the laptop was off. That is 3 requests to a public API, and days
+  already stored are kept. To fill it now: `python manage.py fx_backfill`
+  (`--kinds blue`, `--since 2025-01-01`, `--dry-run`).
 
 - **No matches ever** — usually correct: the cheapest Villa Urquiza sale stock is
   currently above the 80k cap. Confirm with

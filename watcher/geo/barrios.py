@@ -24,7 +24,7 @@ OFFICIAL_BARRIOS = (
 )
 
 
-def fold(text):
+def fold(text: str | None) -> str:
     """Lower case, no accents, no punctuation, single spaces: the key aliases are looked up by."""
     text = "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c))
     text = re.sub(r"[^a-z0-9 ]+", " ", text.lower())
@@ -63,7 +63,7 @@ QUALIFIERS = {"capital federal", "caba", "c a b a", "ciudad autonoma de buenos a
 
 
 @lru_cache(maxsize=4096)
-def canonical_barrio(raw):
+def canonical_barrio(raw: str | None) -> str | None:
     """The official barrio ``raw`` names, or None when it names none (GBA, unknown, empty).
 
     Tries the whole text, then each comma part ("Villa Devoto, Capital Federal"; Tokko's
@@ -88,7 +88,7 @@ def canonical_barrio(raw):
     return None
 
 
-def same_barrio(a, b):
+def same_barrio(a: str | None, b: str | None) -> bool:
     """Two neighbourhood names that mean the same place (canonical when both are CABA barrios)."""
     ca, cb = canonical_barrio(a), canonical_barrio(b)
     if ca and cb:

@@ -122,6 +122,51 @@ def available():
     return True, ""
 
 
+_TEMPLATES = {}                   # template key -> data directory of a stopped, migrated cluster
+_TEMPLATE_LOCK = threading.Lock()
+
+
+def _migrations_fingerprint():
+    """Changes when a migration file is added or edited, so a long-lived process never reuses a stale
+    template (web_dev, a test session editing a migration)."""
+    h = hashlib.sha256()
+    for path in sorted(MIGRATIONS.glob("*.sql")):
+        h.update(path.name.encode())
+        h.update(path.read_bytes())
+    return h.hexdigest()
+
+
+def _copy_cluster(src, dest):
+    """Copy a stopped cluster's data directory, keeping owner and modes (postgres insists on both)."""
+    if os.name == "nt":
+        shutil.copytree(src, dest)
+    else:
+        subprocess.run(["cp", "-a", src, dest], check=True, capture_output=True)
+
+
+def _build_template(users):
+    """Initialize and migrate a cluster once, stop it cleanly and keep its data directory. Removed at
+    interpreter exit. Copying it (~0.1 s) replaces initdb + every migration (~1.3 s) per stack."""
+    import atexit
+
+    stack = LocalSupabase(users=users, serve_web=False)
+    stack._tmp = tempfile.mkdtemp(prefix="pw-supabase-template-")
+    try:
+        stack._start_postgres()
+        stack._bootstrap()
+        data = f"{stack._tmp}/data"
+        subprocess.run(stack._as_user([_tool("pg_ctl"), "-D", data, "-m", "fast", "-w", "stop"]),
+                       check=True, capture_output=True)
+        for proc in stack._procs:
+            proc.wait(timeout=10)
+        stack._procs = []
+    except BaseException:
+        stack.__exit__(None, None, None)
+        raise
+    atexit.register(shutil.rmtree, stack._tmp, ignore_errors=True)
+    return data
+
+
 class LocalSupabase:
     """Context manager: ``with LocalSupabase() as sb: sb.url, sb.anon_key ...``"""
 
@@ -149,8 +194,12 @@ class LocalSupabase:
             raise RuntimeError(reason)
         self._tmp = tempfile.mkdtemp(prefix="pw-supabase-")
         try:
-            self._start_postgres()
-            self._bootstrap()
+            template = self._template()
+            if template:
+                self._start_postgres(from_template=template)
+            else:
+                self._start_postgres()
+                self._bootstrap()
             self._start_postgrest()
             self._start_gateway()
         except BaseException:
@@ -174,7 +223,25 @@ class LocalSupabase:
         if self._tmp:
             shutil.rmtree(self._tmp, ignore_errors=True)
 
-    def _start_postgres(self):
+    # -- a migrated cluster, built once per process and copied (Issue #312) --------------------------
+    def _template_key(self):
+        """Clusters that differ only in data a test adds later share one migrated template. A stack
+        that seeds rows before or between migrations builds its own, as before."""
+        if self.pre_migration_sql or self.before_migration:
+            return None
+        return tuple(sorted(self.users)), _migrations_fingerprint()
+
+    def _template(self):
+        """The data directory of a stopped, migrated cluster with this stack's accounts, or None."""
+        key = self._template_key()
+        if key is None:
+            return None
+        with _TEMPLATE_LOCK:
+            if key not in _TEMPLATES:
+                _TEMPLATES[key] = _build_template(self.users)
+        return _TEMPLATES[key]
+
+    def _start_postgres(self, from_template=None):
         data = f"{self._tmp}/data"
         env = {**os.environ, "LC_ALL": "C" if os.name == "nt" else "C.UTF-8"}
         # initdb/postgres refuse to run as root; drop to "nobody" when needed.
@@ -182,10 +249,13 @@ class LocalSupabase:
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             self._run_as = "nobody"
             shutil.chown(self._tmp, user=self._run_as)
-        subprocess.run(self._as_user([_tool("initdb"), "-D", data, "-U", "postgres", "-A", "trust",
-                                      "-E", "UTF8", "--no-sync"]
-                                     + (["--locale=C"] if os.name == "nt" else [])),
-                       check=True, capture_output=True, env=env)
+        if from_template:
+            _copy_cluster(from_template, data)
+        else:
+            subprocess.run(self._as_user([_tool("initdb"), "-D", data, "-U", "postgres", "-A", "trust",
+                                          "-E", "UTF8", "--no-sync"]
+                                         + (["--locale=C"] if os.name == "nt" else [])),
+                           check=True, capture_output=True, env=env)
         sockets = [] if os.name == "nt" else ["-c", f"unix_socket_directories={self._tmp}"]
         proc = subprocess.Popen(
             self._as_user([_tool("postgres"), "-D", data, "-p", str(self._pg_port),
@@ -243,12 +313,12 @@ class LocalSupabase:
         self._procs.append(proc)
         self._wait_port(self._rest_port, proc, "postgrest")
         # PostgREST answers before its schema cache is loaded; wait for a 2xx.
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             try:
-                urllib.request.urlopen(f"http://127.0.0.1:{self._rest_port}/", timeout=2)
+                urllib.request.urlopen(f"http://127.0.0.1:{self._rest_port}/", timeout=5)
                 return
-            except (urllib.error.URLError, ConnectionError):
+            except OSError:            # URLError, ConnectionError and a socket TimeoutError under load are all OSError
                 time.sleep(0.2)
         raise RuntimeError("postgrest did not become ready")
 
@@ -262,7 +332,7 @@ class LocalSupabase:
         threading.Thread(target=self._httpd.serve_forever, daemon=True).start()
 
     @staticmethod
-    def _wait_port(port, proc, name, timeout=30):
+    def _wait_port(port, proc, name, timeout=90):     # a busy shared machine can take a minute to start Postgres
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if proc.poll() is not None:
@@ -466,6 +536,31 @@ DEMO_STRANGER = ("stranger@example.com", "pw")
 DEMO_NEWCOMER = ("nuevo@example.com", "nuevo-pass")
 
 
+_SQLITE_TEMPLATES = {}            # Django migrations fingerprint -> a migrated, empty SQLite file
+
+
+def _migrated_sqlite(run, dest):
+    """Put a freshly migrated, empty SQLite database at ``dest``: migrated once per process and
+    copied after that (~1.3 s saved per stack, Issue #312). Schema only, so nothing time-dependent
+    is reused; seed_demo still runs per stack."""
+    import atexit
+
+    h = hashlib.sha256()
+    for path in sorted((REPO / "watcher" / "migrations").glob("*.py")):
+        h.update(path.name.encode())
+        h.update(path.read_bytes())
+    key = h.hexdigest()
+    with _TEMPLATE_LOCK:
+        if key not in _SQLITE_TEMPLATES:
+            run("migrate", "-v0")
+            keep = Path(tempfile.mkdtemp(prefix="pw-sqlite-template-")) / "migrated.sqlite3"
+            shutil.copyfile(dest, keep)
+            atexit.register(shutil.rmtree, keep.parent, ignore_errors=True)
+            _SQLITE_TEMPLATES[key] = keep
+            return
+    shutil.copyfile(_SQLITE_TEMPLATES[key], dest)
+
+
 class DemoCloud:
     """LocalSupabase filled with the demo dataset through the real sync path.
 
@@ -492,8 +587,7 @@ class DemoCloud:
             def run(*args):
                 subprocess.run(manage + list(args), cwd=REPO, env=env, check=True,
                                capture_output=True, text=True)
-            run("migrate", "-v0")
-            run("seed_demo", *(["--empty"] if self.empty else []))
+            _migrated_sqlite(run, Path(env["PW_DB_PATH"]))
             if not self.empty:
                 # A pending and a processed web request for the Requests page;
                 # the push then adds the roster sweep's other needs-review
@@ -516,7 +610,14 @@ class DemoCloud:
                         "insert into search_criteria (user_id, name, neighborhoods, operation_type, "
                         "price_currency, price_max) values "
                         f"('{_uuid_for(DEMO_MEMBER[0])}', 'Ana: Coghlan', '{{Coghlan}}', 'sale', 'USD', 80000);")
-            run("cloud_sync", "--push")
+            # Seed the laptop DB and push it in one process: one Django start instead of two.
+            # (The rows above go straight to the emulator; seed_demo only writes the SQLite DB.)
+            seed = ", '--empty'" if self.empty else ""
+            subprocess.run([sys.executable, "-c",
+                            "import django, os; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings'); "
+                            "django.setup(); from django.core.management import call_command; "
+                            f"call_command('seed_demo'{seed}, verbosity=0); call_command('cloud_sync', '--push')"],
+                           cwd=REPO, env=env, check=True, capture_output=True, text=True)
             if not self.empty:
                 # All six feedback states, emulator only. Never sync these demo
                 # messages or fictitious issue snapshots to a real project.

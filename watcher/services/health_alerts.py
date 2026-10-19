@@ -15,6 +15,8 @@ from django.utils import timezone
 
 from ..models import Listing, Notification, Site, SiteHealth
 from ..notify import AlertItem, build_notifier
+from .drift import flagged_sites
+from .site_trends import degraded_sites
 
 
 @dataclass
@@ -55,7 +57,10 @@ def _checks(reports, fx, now):
         ))
 
     # Per enabled site: paused (parse anomaly) + staleness, from current DB state.
-    for s in Site.objects.filter(enabled=True).select_related("health"):
+    enabled = list(Site.objects.filter(enabled=True).select_related("health"))
+    degraded = degraded_sites(enabled)
+    drifted = flagged_sites(enabled)
+    for s in enabled:
         health = getattr(s, "health", None)
         paused = bool(health and health.paused)
         checks.append(_Check(
@@ -73,6 +78,17 @@ def _checks(reports, fx, now):
             AlertItem("stale", f"RECOVERED: {s.name} ran successfully", "", s.base_url),
         ))
 
+        # Quietly getting worse (Issue #225): below its own usual listings or field coverage.
+        issues = [] if paused else degraded.get(s.id, [])
+        checks.append(_Check(
+            Notification.Kind.DEGRADED, str(s.id), bool(issues),
+            AlertItem("degraded", f"DEGRADED: {s.name}", "; ".join(i.text() for i in issues), s.base_url),
+            AlertItem("degraded", f"RECOVERED: {s.name} back to its usual numbers", "", s.base_url),
+        ))
+
+        # The catalog page changed shape (Issue #250): a warning before any parser fails.
+        checks.append(_drift_check(s, drifted, paused))
+
     # FX availability (global). Unavailable = no rate, or a cached rate too old.
     fx_bad = fx is None or (
         getattr(fx, "stale", False)
@@ -87,11 +103,32 @@ def _checks(reports, fx, now):
     return checks
 
 
+def _drift_check(site, drifted, paused):
+    reason = drifted.get(site.id, "") if not paused else ""
+    return _Check(
+        Notification.Kind.DRIFT, str(site.id), bool(reason),
+        AlertItem("drift", f"STRUCTURE CHANGED: {site.name}", reason, site.base_url),
+        AlertItem("drift", f"RECOVERED: {site.name} page structure is back to normal", "", site.base_url),
+    )
+
+
+def run_drift_alerts(notifier=None):
+    """Only the structure-change alerts (what the canary crawl can learn between full runs). Returns count."""
+    enabled = list(Site.objects.filter(enabled=True).select_related("health"))
+    drifted = flagged_sites(enabled)
+    checks = [_drift_check(s, drifted, bool(getattr(s, "health", None) and s.health.paused)) for s in enabled]
+    return _emit(checks, notifier)
+
+
 def run_operational_alerts(reports, fx, notifier=None, *, now=None):
     """Emit health alerts on transition; clear + emit recovery once. Returns count."""
     now = now or timezone.now()
+    return _emit(_checks(reports, fx, now), notifier)
+
+
+def _emit(checks, notifier):
     events = []
-    for c in _checks(reports, fx, now):
+    for c in checks:
         exists = Notification.objects.filter(kind=c.kind, key=c.key).exists()
         if c.failing and not exists:
             events.append(c.fail_item)

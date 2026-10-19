@@ -38,7 +38,7 @@ VIEWER = "viewer@example.com"
 STRANGER = "stranger@example.com"
 ANA = "ana@example.com"
 TABLES = ("viewers, sites, listings, price_points, triage, runs, site_requests, sync_meta, "
-          "search_criteria, run_requests, user_state")
+          "search_criteria, run_requests, user_state, market_index, site_run_metrics")
 PORTAL_OWNER = "portal-owner@example.com"
 PORTAL_DIRECT = "portal-direct@example.com"
 PORTAL_GROUP = "portal-group@example.com"
@@ -81,13 +81,18 @@ create policy portal_apps_read on public.applications
 """
 
 
-@pytest.fixture(scope="module")
+# Session, not module (Issue #312): under check.sh's global random order a module fixture is torn
+# down and rebuilt every time the order leaves and re-enters this file. Each test still starts from
+# empty tables (``sb`` below truncates them).
+@pytest.fixture(scope="session")
 def stack():
     with cloudstack.LocalSupabase(users={VIEWER: "pw", STRANGER: "pw", ANA: "pw"}, serve_web=False) as sb:
         yield sb
 
 
-@pytest.fixture(scope="module")
+# Per test (Issue #312): these tests change grants and portal rows that the others read, so each gets
+# its own stack (module scope only hid that while random order rebuilt it between them).
+@pytest.fixture
 def shared_stack():
     users = {
         PORTAL_OWNER: "pw",
@@ -302,6 +307,124 @@ def test_push_carries_where_the_barrio_comes_from(sb, cloud, match_world):
     with _as(sb, VIEWER) as viewer:
         [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
     assert row["neighborhood_source"] == "inferred"
+
+
+def test_push_carries_the_coordinates_and_listings_near_finds_by_distance(sb, cloud, match_world):
+    """Issue #224: lat/lon reach the cloud; listings_near measures real distance, nearest first."""
+    # Plaza Italia, Palermo (-34.5809, -58.4204); the listing is ~220 m away, a second one ~2 km away.
+    Listing.objects.filter(pk=match_world.pk).update(lat=-34.5829, lon=-58.4204)
+    push(cloud)
+    far = match_world.id + 1000
+    sb.psql(f"insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, status, "
+            f"first_seen, lat, lon) values ({far}, (select min(id) from sites), 'far', 'Belgrano', 'Departamento', "
+            f"'Lejos 1', 'active', now(), -34.5629, -58.4604), "
+            f"({far + 1}, (select min(id) from sites), 'nocoords', 'X', 'Departamento', 'Sin 1', 'active', now(), null, null), "
+            f"({far + 2}, (select min(id) from sites), 'gone', 'X', 'Departamento', 'Gone 1', 'delisted', now(), -34.5810, -58.4204)")
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+        assert (row["lat"], row["lon"]) == (-34.5829, -58.4204)
+        near = viewer.post("/rpc/listings_near", json={"p_lat": -34.5809, "p_lon": -58.4204, "p_meters": 500}).json()
+        assert [r["id"] for r in near] == [match_world.id]                      # the far one, the unlocated and the delisted are out
+        assert 200 < near[0]["distance_m"] < 240
+        wide = viewer.post("/rpc/listings_near", json={"p_lat": -34.5809, "p_lon": -58.4204, "p_meters": 5000}).json()
+        assert [r["id"] for r in wide] == [match_world.id, far]                 # nearest first
+        assert 4000 < wide[1]["distance_m"] < 4500
+        assert len(viewer.post("/rpc/listings_near", json={"p_lat": -34.5809, "p_lon": -58.4204,
+                                                           "p_meters": 5000, "p_limit": 1}).json()) == 1
+    anon = httpx.post(f"{sb.url}/rest/v1/rpc/listings_near", json={"p_lat": 0, "p_lon": 0},
+                      headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403)
+
+
+def test_site_run_metrics_reach_admins_only(sb, cloud, match_world):
+    """Issue #225: per-site run metrics are operations data: the owner (admin) reads them, a member does not."""
+    from watcher.models import SiteRun, WatchRun
+
+    run = WatchRun.objects.create(status=WatchRun.Status.OK)
+    SiteRun.objects.create(
+        run=run, site=match_world.site, site_name="Hakim", outcome=SiteRun.Outcome.OK, pages_fetched=3,
+        requests_attempted=4, retry_count=1, duration_seconds=12.345, seen=40, new_count=2, price_changes=1,
+        quality_verdict="suspect",
+        quality_metrics={"valid_count": 38, "price_coverage": 0.9, "area_coverage": 0.8, "location_coverage": 1.0,
+                         "type_coverage": 0.95, "http_errors": 2})
+    push(cloud)
+    sb.psql(f"insert into viewers values ('{ANA}') on conflict do nothing;")
+    # sb truncates site_run_metrics per test, just like the other session-stack tables.
+    mine = {"site_name": "eq.Hakim", "duration_s": "eq.12.35", "valid": "eq.38"}
+    with _as(sb, VIEWER) as owner:
+        [row] = owner.get("/site_run_metrics", params=mine).json()
+    assert (row["site_name"], row["outcome"], row["verdict"]) == ("Hakim", "ok", "suspect")
+    assert (row["pages"], row["requests"], row["retries"], row["http_errors"], row["seen"], row["valid"]) == (3, 4, 1, 2, 40, 38)
+    assert float(row["duration_s"]) == 12.35 and float(row["price_cov"]) == 0.9 and float(row["type_cov"]) == 0.95
+    with _as(sb, ANA) as member:
+        assert member.get("/site_run_metrics", params=mine).json() == []
+    with _as(sb, STRANGER) as stranger:
+        assert stranger.get("/site_run_metrics", params=mine).json() == []
+    push(cloud)                                                          # idempotent
+    assert sb.psql("select count(*) from site_run_metrics where site_name = 'Hakim' and duration_s = 12.35 "
+                   "and valid = 38") == "1"
+
+
+def test_a_project_without_the_site_metrics_table_still_syncs_the_rest(match_world):
+    from watcher.cloud.sync import SyncReport, _push_site_run_metrics
+    from watcher.models import SiteRun, WatchRun
+
+    SiteRun.objects.create(run=WatchRun.objects.create(status=WatchRun.Status.OK), site=match_world.site,
+                           site_name="Hakim", outcome=SiteRun.Outcome.OK)
+    # Schema mutation needs its own cluster: the session fixture is reused by other tests.
+    with cloudstack.LocalSupabase(users={VIEWER: "pw", STRANGER: "pw", ANA: "pw"}, serve_web=False) as isolated:
+        isolated.psql("alter table public.site_run_metrics rename to site_run_metrics_later;")
+        report = SyncReport()
+        with CloudClient(isolated.url, isolated.service_key) as client:
+            assert _push_site_run_metrics(client, report) == 0
+        assert any("20261018000000_site_run_metrics.sql" in w for w in report.warnings)
+
+
+def test_push_carries_agency_behaviour_and_drops_agencies_that_fell_under_the_minimum(sb, cloud, match_world, monkeypatch):
+    """Issue #235: the per-agency price behaviour reaches the cloud; viewers read it, anon cannot."""
+    rows = [{"agency": "Hakim", "listings": 20, "cut_share": 0.5, "first_cut_days_median": 20.0,
+             "total_move_pct_median": -5.0},
+            {"agency": "Old", "listings": 12, "cut_share": 0.1, "first_cut_days_median": None,
+             "total_move_pct_median": None}]
+    monkeypatch.setattr("watcher.market.agency.agency_behavior", lambda now=None: rows)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        got = {r["agency"]: r for r in viewer.get("/agency_behavior").json()}
+        assert set(got) == {"Hakim", "Old"} and got["Hakim"]["first_cut_days_median"] == 20
+        assert got["Old"]["total_move_pct_median"] is None
+    rows.pop()                                                       # "Old" dropped under the minimum
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        assert [r["agency"] for r in viewer.get("/agency_behavior").json()] == ["Hakim"]
+    with _as(sb, STRANGER) as stranger:
+        assert stranger.get("/agency_behavior").json() == []
+    anon = httpx.get(f"{sb.url}/rest/v1/agency_behavior", headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403) or anon.json() == []
+
+
+def test_push_carries_what_is_near_a_listing(sb, cloud, match_world):
+    """Issue #236: the nearest subte/tren/metrobús/park columns reach the cloud; a listing with none has nulls."""
+    from watcher.models import ListingPlaces
+
+    ListingPlaces.objects.create(listing=match_world, lat=-34.5809, lon=-58.4204, subte_m=93, subte_name="Plaza Italia (D)",
+                                 tren_m=628, tren_name="Palermo", metrobus_m=671, park_m=13, park_name="Hudson", park_ha=1.0)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert (row["subte_m"], row["subte_name"], row["tren_m"], row["metrobus_m"]) == (93, "Plaza Italia (D)", 628, 671)
+    assert (row["park_m"], row["park_name"], row["park_ha"]) == (13, "Hudson", 1.0)
+    ListingPlaces.objects.all().delete()
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert row["subte_m"] is None and row["park_name"] == ""
+
+
+def test_a_person_who_is_not_a_viewer_finds_nothing_near(sb, cloud, match_world):
+    Listing.objects.filter(pk=match_world.pk).update(lat=-34.5829, lon=-58.4204)
+    push(cloud)
+    with _as(sb, STRANGER) as s:
+        assert s.post("/rpc/listings_near", json={"p_lat": -34.5809, "p_lon": -58.4204, "p_meters": 500}).json() == []
 
 
 def test_price_points_are_incremental(sb, cloud, match_world):
@@ -2162,3 +2285,72 @@ def test_feedback_uses_existing_portal_app_grants(shared_stack):
         assert member.post("/rpc/feedback_quota", json={}).status_code == 403
         assert member.get("/feedback").json() == []
     sb.psql(f"insert into public.user_app_access values('{app_id}','{uid}');")
+
+
+def test_flags_only_push_just_the_floor_and_only_under_it(sb, cloud, match_world):
+    """Option B (2026-10-14): a calibrated but imprecise model never puts a price in the cloud; the floor
+    goes up only for a listing asking less (it asks USD 60,000)."""
+    flags = ValuationRun.objects.create(rows=500, passed=False, flags_shown=True, note="MAPE 23%")
+    ListingValuation.objects.create(listing=match_world, run=flags, estimate_usd=70000, low_usd=62000,
+                                    high_usd=80000)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert (row["estimate_low_usd"], row["estimate_usd"], row["estimate_high_usd"]) == (62000, None, None)
+
+    ListingValuation.objects.filter(listing=match_world).update(low_usd=55000)     # now inside: nothing
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        [row] = viewer.get("/listings", params={"id": f"eq.{match_world.id}"}).json()
+    assert (row["estimate_low_usd"], row["estimate_usd"], row["estimate_high_usd"]) == (None, None, None)
+
+
+def test_the_market_index_reaches_viewers_only(sb, cloud):
+    """Issue #234: the weekly index per barrio is pushed for the Mercado page; RLS keeps it to viewers."""
+    from watcher.models import MarketIndex
+
+    end = timezone.now().replace(microsecond=0)
+    MarketIndex.objects.create(week_end=end, barrio="Villa Urquiza", kind="", active=42, usd_m2_median=2620.5,
+                               usd_m2_p25=2300, usd_m2_p75=2900, new=3, removed=2, cut_share=0.31,
+                               dom_median_days=74)
+    MarketIndex.objects.create(week_end=end, barrio="Saavedra", kind="", active=7)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        rows = viewer.get("/market_index", params={"order": "barrio.asc"}).json()
+    assert [(r["barrio"], r["active"], r["new_units"]) for r in rows] == [("Saavedra", 7, 0), ("Villa Urquiza", 42, 3)]
+    assert float(rows[1]["usd_m2_median"]) == 2620.5 and rows[0]["usd_m2_median"] is None
+    with _as(sb, STRANGER) as stranger:
+        assert stranger.get("/market_index").json() == []
+    push(cloud)                                             # idempotent: same weeks, same rows
+    assert sb.psql("select count(*) from market_index") == "2"
+
+
+def test_the_market_index_carries_room_bands_and_the_median_cut(sb, cloud):
+    """Issue #234: a room band is its own segment ("rooms:2") and the cut size reaches the cloud."""
+    from watcher.models import MarketIndex
+
+    end = timezone.now().replace(microsecond=0)
+    MarketIndex.objects.create(week_end=end, barrio="Villa Urquiza", kind="", active=42, cut_share=0.4,
+                               cut_median_pct=-6.5)
+    MarketIndex.objects.create(week_end=end, barrio="Villa Urquiza", kind="rooms:2", active=17)
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        rows = {r["kind"]: r for r in viewer.get("/market_index", params={"barrio": "eq.Villa Urquiza"}).json()}
+    assert set(rows) == {"", "rooms:2"}
+    assert float(rows[""]["cut_median_pct"]) == -6.5 and rows["rooms:2"]["cut_median_pct"] is None
+
+
+def test_a_project_without_the_market_table_still_syncs_the_rest(sb, cloud, match_world):
+    """Before the owner applies the migration the push says so and everything else still goes up."""
+    from watcher.cloud.sync import SyncReport, _push_market_index
+    from watcher.models import MarketIndex
+
+    MarketIndex.objects.create(week_end=timezone.now(), barrio="Villa Urquiza", kind="", active=42)
+    sb.psql("alter table public.market_index rename to market_index_later;")
+    try:
+        report = SyncReport()
+        assert _push_market_index(cloud, report) == 0
+        assert "apply supabase/migrations/20261015000000_market_index.sql" in report.warnings[0]
+        assert push(cloud).pushed["listings"] >= 1          # the rest of the push is untouched
+    finally:
+        sb.psql("alter table public.market_index_later rename to market_index;")

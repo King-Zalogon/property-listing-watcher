@@ -9,7 +9,7 @@ Windows in the project's own `.venv` (README "Setup"; `_env_locate.bat` falls ba
 ## Commands
 
 ```bash
-python -m pytest -q                    # full suite (~20s, offline fixtures)
+python -m pytest -q                    # full suite (~9 min with the emulator + browser tests; offline)
 ruff check .                           # lint (config in pyproject.toml); --fix for autofixes
 python manage.py screenshot_ui         # UI screenshots + audit -> screenshots/report.md
 python manage.py screenshot_ui --target web   # same for the web viewer (needs the emulator)
@@ -18,13 +18,19 @@ python manage.py run_watch --site X    # live crawl (hits real sites; avoid in d
 python manage.py cycle                 # scheduled job: pull triage, site requests, crawl, push
 python manage.py cloud_check           # diagnose the Supabase config
 python manage.py geocode_listings      # coordinates from Georef (live, laptop only; cached, resumable)
+python manage.py fx_backfill           # official/MEP/blue history into FxDaily (live, laptop only; idempotent)
+python manage.py place_distances       # nearest subte/train/metrobús/park per located listing (offline)
 python manage.py value_listings        # train + backtest the valuation model, store estimates (offline)
+python manage.py market_index          # weekly market index per barrio from stored listings (offline)
+python manage.py canary                # one catalog page per site, structure check between full runs (live, read-only)
+python manage.py replay_snapshot SITE  # re-run a site's adapter on its stored raw pages (offline; --kind failed|good)
+python manage.py record_contract SITE --name N   # golden contract from a site's snapshot (offline); check_contracts verifies all
 python manage.py synth_eval            # unknown-site config synthesizer vs known adapters (offline)
 scripts/check.sh                       # the merge gate: lint, tests, strict screenshots (--fast skips screenshots)
 scripts\check.ps1                      # same on native Windows (one-time: scripts\setup-local-stack.ps1, docs/DEV_SETUP.md)
 ```
 
-Never run `run_watch`, `sync_agencies`, `add_site`, `geocode_listings` or `seed_demo --force`
+Never run `run_watch`, `sync_agencies`, `add_site`, `geocode_listings`, `fx_backfill` or `seed_demo --force`
 against real sites or the real `db.sqlite3` just to test something. Use the
 fixtures in `watcher/tests/fixtures/` and the throwaway demo DB
 (`PW_DB_PATH=... python manage.py seed_demo`).
@@ -56,7 +62,12 @@ Read-only means:
 
 ## Layout
 
-- `watcher/fetch/`: robots-aware, rate-limited httpx client (`Fetcher`, `SiteClient`).
+- `watcher/fetch/`: robots-aware, rate-limited httpx client (`Fetcher`, `SiteClient`); `politeness.py` adds per-host
+  Crawl-delay and adaptive backoff; compliance register + `takedown_site`: `docs/CRAWL_ETIQUETTE.md` (Issue #251); `shape.py` fingerprints the catalog page
+  for drift detection (`services/drift.py`, `docs/DRIFT.md`, Issue #250); `snapshots.py` keeps scrubbed raw pages of the last
+  good/failed crawl per site (local, git-ignored) and `replay_snapshot` re-runs the adapter on them offline (`docs/SNAPSHOTS.md`, Issue #223).
+  `contracts.py`: golden contracts, i.e. saved pages + the parse they must keep giving (`record_contract`, `check_contracts`,
+  `watcher/tests/contracts/`; Issue #250).
 - `watcher/platforms/`: one adapter per platform (`tokko`, `pixel`, `xintel`,
   `generic` config-driven), all yielding `ParsedListing`.
 - `watcher/identity/`: which listings publish the same unit (Fellegi-Sunter scoring,
@@ -65,10 +76,20 @@ Read-only means:
   gazetteer that infers a missing barrio from other listings (`gazetteer`, `infer_barrios [--eval]`),
   and coordinates from Georef, the public national address API (`geocode`: cached per address in
   `Geocode`, only unambiguous matches in the published barrio's comuna; `geocode_listings` on the
-  laptop, a few per `cycle`; Issue #224).
+  laptop, a few per `cycle`; the coordinates are pushed to the cloud and `listings_near(lat, lon, meters)` answers by
+  distance, no PostGIS; Issue #224). `places.py` + `data/places.json` (GCBA open data, CC-BY-2.5-AR, `data/SOURCES.md`):
+  nearest subte/tren/metrobús/park per located listing (`place_distances`, daily step in `cycle`; Issue #236).
 - `watcher/valuation/`: hedonic gradient-boosting price estimate with split-conformal intervals,
   temporal backtest and a quality gate (`value_listings`, offline only; model card in
   `docs/valuation/MODEL_CARD.md`; Issue #233).
+- `watcher/services/lifecycle.py`: the append-only `ListingEvent` log (first seen, price cuts/raises, status, relists, m2/rooms/barrio
+  changes) written by ingest; `lifecycle_facts` reads it; `rebuild_listing_events` backfills it from observations (Issue #244).
+- `watcher/market/`: the private market index per barrio (`index.py`: weekly USD/m² median and
+  quartiles, inventory, new, removed, price-cut share, Kaplan–Meier days on market; per Property,
+  sale homes in CABA, per barrio, barrio × kind and barrio × room band (`rooms:N`), median cut size, medians only from `MIN_N` units; `market_index`, and daily in `cycle`;
+  pushed to the cloud `market_index` table for the viewer's Mercado page; Issue #234). `agency.py`: how each
+  agency usually behaves on price (share cut, median days to the first cut, median total move; from the event log, min 10
+  listings), pushed to `agency_behavior` for the Negociación card (Issue #235).
 - `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
   crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
   (price change, delisting), `matching`, `dedup`, `alerts`, `push_alerts` (Telegram/ntfy, Issue #239), `health_alerts`,
@@ -179,6 +200,21 @@ Things only the user can do (accounts, secrets, deploy settings) go in
   `screenshot_ui --strict` runs in `scripts/check.sh`.
 - Demo data (`watcher/devtools/demo_data.py`) should show every UI state; extend
   it when adding one.
+- Viewer architecture (Issue #226): `web/app.js` dispatches routes; `runtime.js` owns
+  navigation sequences, `shell.js` owns login/badges, `views/` owns each page, and
+  listing/navigation state modules hold reusable rules. Optional views and Leaflet
+  load on demand. `npm ci` installs development checks; `npm run check` runs lint,
+  format, checkJs, unit tests and asset budgets without a production build.
+- Viewer logic (Issue #226): pure functions in `web/*.js` have Node unit tests in `watcher/tests/js/`
+  (`npm test`; pytest runs them through `test_web_logic.py`). A rule that exists
+  in both JS and Python (page window, axis ticks, agency URL form, negotiation facts) gets a parity test there.
+- Logs (Issue #225): `watcher/logs.py` writes JSON lines to `logs/watcher.jsonl` with `run_id` and `site` on each record;
+  emit with `logs.event(name, **fields)`, tag a block with `logs.bind(site=...)`. Counts and names only, never listing text.
+- `node --check web/*.js` is not a real syntax check for the viewer (it passes an ES module with a syntax error on
+  current Node); `test_web_syntax.py` parses each file as a module. Run health + stale-sync banner: `docs/OBSERVABILITY.md` (Issue #225).
+- Map page (Issue #227): Leaflet 1.9.4 is vendored in `web/vendor/leaflet/` (unmodified; `test_vendored_web.py` checks its
+  hashes); the tiles come from OpenStreetMap, the only third-party origin the CSP allows (`img-src`). Tests and screenshots
+  answer tile requests with a blank PNG (`screenshots.serve_blank_tile`): nothing in the gate touches the network.
 - New migrations: `python manage.py makemigrations watcher` and commit them.
 - Dependencies: edit `requirements*.txt`, then re-lock with the `uv pip compile` commands in
   the README (keep the `.lock` files in sync). Install from the `.lock` files.

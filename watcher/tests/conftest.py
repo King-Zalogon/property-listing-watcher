@@ -72,9 +72,12 @@ def match_world(db):
 
 
 @pytest.fixture(autouse=True)
-def _no_geocoding_in_cycle(settings):
-    """cycle geocodes new addresses live (Issue #224): never from a test; test_geocode opts in."""
-    settings.WATCHER = {**settings.WATCHER, "GEOCODE_PER_CYCLE": 0}
+def _no_geocoding_in_cycle(settings, tmp_path):
+    """cycle geocodes new addresses and refills the FX history live (Issues #224, #244), and retrains
+    the valuation (#233): never from a test; test_geocode, test_currency and test_valuation opt in."""
+    settings.WATCHER = {**settings.WATCHER, "GEOCODE_PER_CYCLE": 0, "FX_BACKFILL_EVERY_DAYS": 0,
+                        "VALUATION_EVERY_DAYS": 0, "MARKET_INDEX_EVERY_DAYS": 0,
+                        "SNAPSHOT_DIR": str(tmp_path / "snapshots")}      # crawl snapshots (Issue #223) never land in the repo
 
 
 @pytest.fixture(autouse=True)

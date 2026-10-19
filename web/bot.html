@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>PropertyWatcher bot</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="theme.js"></script>
+</head>
+<body>
+  <main id="main" class="card">
+    <h1>PropertyWatcher</h1>
+
+    <h2>Qué es</h2>
+    <p>PropertyWatcher es un programa personal, sin fines comerciales, que revisa unas pocas veces por día el
+      listado público de propiedades de algunas inmobiliarias argentinas para avisarle a su dueño y a un grupo
+      chico de amigos cuando aparece algo que coincide con lo que buscan.</p>
+
+    <h2>Cómo se porta</h2>
+    <ul>
+      <li>Lee <code>robots.txt</code> en cada corrida y respeta lo que prohíbe y el <code>Crawl-delay</code> que pida.</li>
+      <li>Hace una sola consulta a la vez, con al menos 5 segundos entre pedidos, y espera más si el sitio responde lento
+        o con errores (429, 5xx, <code>Retry-After</code>).</li>
+      <li>Solo lee páginas públicas (GET). No inicia sesión, no envía formularios y no evita captchas ni bloqueos.</li>
+      <li>Se identifica con un User-Agent que incluye un correo de contacto.</li>
+    </ul>
+
+    <h2>Qué guarda</h2>
+    <p>Datos del aviso: precio, superficie, ambientes, barrio y dirección aproximada, y el enlace al aviso original.
+      No guarda descripciones, fotos ni datos de contacto de personas.</p>
+
+    <h2>Si querés que pare</h2>
+    <p>Escribí al correo que figura en el User-Agent del bot. El sitio se desactiva y se borra todo lo que se guardó
+      de él, normalmente en pocos días. También alcanza con cerrar el acceso en tu <code>robots.txt</code>.</p>
+
+    <hr>
+
+    <h2>English</h2>
+    <p>PropertyWatcher is a small, non-commercial personal tool that reads the public listing pages of a few Argentine
+      real-estate agencies a few times a day. It honours <code>robots.txt</code> and <code>Crawl-delay</code>, makes one
+      request at a time at least 5 seconds apart (slower when a site struggles), only reads public pages, and stores
+      listing facts and links only (no descriptions, photos or personal contact data). To stop it, write to the e-mail
+      in its User-Agent: the site is disabled and everything stored from it is deleted.</p>
+  </main>
+</body>
+</html>
