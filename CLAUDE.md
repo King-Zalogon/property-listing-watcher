@@ -200,8 +200,13 @@ Things only the user can do (accounts, secrets, deploy settings) go in
   `screenshot_ui --strict` runs in `scripts/check.sh`.
 - Demo data (`watcher/devtools/demo_data.py`) should show every UI state; extend
   it when adding one.
+- Viewer architecture (Issue #226): `web/app.js` dispatches routes; `runtime.js` owns
+  navigation sequences, `shell.js` owns login/badges, `views/` owns each page, and
+  listing/navigation state modules hold reusable rules. Optional views and Leaflet
+  load on demand. `npm ci` installs development checks; `npm run check` runs lint,
+  format, checkJs, unit tests and asset budgets without a production build.
 - Viewer logic (Issue #226): pure functions in `web/*.js` have Node unit tests in `watcher/tests/js/`
-  (`node --test watcher/tests/js/`; pytest runs them through `test_web_logic.py`). A rule that exists
+  (`npm test`; pytest runs them through `test_web_logic.py`). A rule that exists
   in both JS and Python (page window, axis ticks, agency URL form, negotiation facts) gets a parity test there.
 - Logs (Issue #225): `watcher/logs.py` writes JSON lines to `logs/watcher.jsonl` with `run_id` and `site` on each record;
   emit with `logs.event(name, **fields)`, tag a block with `logs.bind(site=...)`. Counts and names only, never listing text.

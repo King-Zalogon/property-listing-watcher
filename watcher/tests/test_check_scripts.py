@@ -26,13 +26,17 @@ def test_both_require_the_emulator_and_check_migrations_and_js():
     for text in (SH, PS1):
         assert "PW_REQUIRE_CLOUDSTACK" in text
         assert "makemigrations --check --dry-run" in text
-        assert "node --check" in text and "ruff check ." in text
+        assert "npm run check" in text and "ruff check ." in text
 
 
-def test_check_ps1_lists_the_web_files_with_a_wildcard_path():
-    # Get-ChildItem's -Include filters nothing unless the path ends in a wildcard (or -Recurse is set).
-    line = next(line for line in PS1.splitlines() if "Get-ChildItem" in line and "-Include" in line)
-    assert "web\\*" in line or "-Recurse" in line
+def test_web_gate_recursively_checks_owned_modules():
+    import json
+    root = SCRIPTS.parent
+    scripts = json.loads((root / "package.json").read_text())["scripts"]
+    assert "eslint web" in scripts["lint"]
+    assert "tsc -p jsconfig.json" in scripts["types"]
+    for command in ("lint", "format:check", "types", "test", "budgets"):
+        assert f"npm run {command}" in scripts["check"] or (command == "test" and "npm test" in scripts["check"])
 
 
 def test_both_take_the_same_screenshots():

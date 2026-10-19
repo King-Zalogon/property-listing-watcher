@@ -1,0 +1,32 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {parseLocationHash, visitTransition, VISIT_GAP_MS} from '../../../web/navigation-state.js';
+import {groupByProperty, sortRows} from '../../../web/listing-state.js';
+test('routes preserve filters, encoded text and an empty default', () => {
+  assert.equal(parseLocationHash('').path, '/');
+  const route = parseLocationHash('#/all?hood=Villa%20Urquiza&sort=price');
+  assert.equal(route.path, '/all');
+  assert.equal(route.params.get('hood'), 'Villa Urquiza');
+  assert.equal(route.params.get('sort'), 'price');
+});
+test('missing sort values stay last in both directions without mutating rows', () => {
+  const rows = [{id:1, usd_price:null}, {id:2, usd_price:80}, {id:3, usd_price:20}];
+  assert.deepEqual(sortRows(rows, 'price', 'asc').map(r=>r.id), [3,2,1]);
+  assert.deepEqual(sortRows(rows, 'price', 'desc').map(r=>r.id), [2,3,1]);
+  assert.deepEqual(rows.map(r=>r.id), [1,2,3]);
+});
+test('property identity keeps unknown units apart and chooses the cheapest publication', () => {
+  const rows = [{id:1, property_id:9, usd_price:100}, {id:2, property_id:9, usd_price:80}, {id:3}, {id:4}];
+  const groups = groupByProperty(rows);
+  assert.equal(groups.length, 3);
+  assert.equal(groups[0].lead.id, 2);
+  assert.deepEqual(groups[0].others.map(r=>r.id), [1]);
+});
+test('visits preserve the previous baseline until the exact gap is exceeded', () => {
+  const now = Date.parse('2026-10-18T12:00:00Z');
+  assert.deepEqual(visitTransition(null, now), {baseline:null, patch:{previous_visit_at:null,last_visit_at:new Date(now).toISOString()}});
+  const state = {last_visit_at:new Date(now-VISIT_GAP_MS).toISOString(), previous_visit_at:'2026-10-17T12:00:00.000Z'};
+  assert.equal(visitTransition(state, now).baseline.toISOString(), state.previous_visit_at);
+  assert.equal(visitTransition(state, now+1).baseline.toISOString(), state.last_visit_at);
+  assert.equal(visitTransition({last_visit_at:new Date(now).toISOString()}, now).patch, null);
+});

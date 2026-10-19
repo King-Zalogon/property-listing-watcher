@@ -75,3 +75,6 @@ crawl.lock
 
 # Structured JSON logs (Issue #225): local, never committed.
 /logs/
+/node_modules
+
+/.reports/

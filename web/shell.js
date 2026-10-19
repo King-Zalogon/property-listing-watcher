@@ -1,0 +1,218 @@
+import { api, currentUserId, isSignedIn, signIn, signOut } from "./api.js";
+import { t } from "./i18n.js";
+import { el, mount, num } from "./ui.js";
+import { main, topbar, route } from "./runtime.js";
+
+export const ZALONLINE_WORKSPACE_URL = "https://zalonline.vercel.app/";
+
+export function workspaceLink() {
+  return el(
+    "div",
+    { class: "workspace-return" },
+    el("a", { class: "btn", href: ZALONLINE_WORKSPACE_URL }, t("nav.back")),
+  );
+}
+
+// ---- new matches badge (Issue #164) ---------------------------------------------------------
+
+export const EMPTY_BADGE = { at: 0, count: 0, user: null };
+
+export let newBadgeCache = EMPTY_BADGE;
+
+export let newBadgeSeq = 0;
+
+// The number of new matches since the previous visit, on the Matches tab. Cheap (one count in the database) and
+// cached for 30 s per signed-in person; `force` after the Matches page has just moved the baseline. Only the latest
+// request may write the badge, so a slower one computed from the old baseline can't win (Issue #210).
+export async function renderNewBadge(force = false) {
+  const slot = document.getElementById("nav-new");
+  if (!slot) return;
+  if (!isSignedIn()) {
+    slot.hidden = true;
+    return;
+  }
+  const user = currentUserId();
+  if (
+    force ||
+    newBadgeCache.user !== user ||
+    Date.now() - newBadgeCache.at > 30000
+  ) {
+    const seq = ++newBadgeSeq;
+    /** @type {number} */
+    let count;
+    try {
+      const state = await api.userState();
+      const baseline =
+        state && state.previous_visit_at
+          ? new Date(state.previous_visit_at)
+          : null;
+      count = await api.newMatchesSince(baseline);
+    } catch {
+      count = 0;
+    }
+    if (seq !== newBadgeSeq) return; // a newer request owns the badge
+    newBadgeCache = { at: Date.now(), count, user };
+  }
+  const n = newBadgeCache.count;
+  slot.hidden = n <= 0;
+  slot.textContent = n > 0 ? String(n) : "";
+  slot.title = n > 0 ? t("matches.new_since_visit", { count: num(n) }) : "";
+}
+
+// ---- version ------------------------------------------------------------------------
+
+export const versionText = (v) =>
+  v
+    ? `v${v.version}${v.commit ? ` (${v.commit}${v.branch && v.branch !== "main" ? `, ${v.branch}` : ""})` : ""}`
+    : t("version.unknown");
+
+// "Viewer v0.5.0 (64ad320) · laptop v0.5.0 (64ad320)", with a warning when the two differ (Issue #180).
+export let syncVersionCache = { at: 0, value: null };
+
+export async function renderVersion() {
+  const slot = document.getElementById("app-version");
+  if (!slot) return;
+  const viewer = api.buildVersion();
+  let laptop = null;
+  if (isSignedIn()) {
+    if (Date.now() - syncVersionCache.at > 30000) {
+      // not on every navigation
+      syncVersionCache = {
+        at: Date.now(),
+        value: await api.syncVersion().catch(() => null),
+      };
+    }
+    laptop = syncVersionCache.value;
+  }
+  const mine = viewer && viewer.version ? viewer : null;
+  const parts = [`${t("version.viewer")} ${versionText(mine)}`];
+  if (laptop)
+    parts.push(
+      `${t(laptop.where === "hosted" ? "version.hosted" : "version.laptop")} ${versionText(laptop)}`,
+    );
+  const differ =
+    mine &&
+    laptop &&
+    (mine.version !== laptop.version ||
+      (mine.commit && laptop.commit && mine.commit !== laptop.commit));
+  slot.textContent =
+    parts.join(" · ") + (differ ? ` · ⚠ ${t("version.differs")}` : "");
+  slot.classList.toggle("warn", Boolean(differ));
+}
+
+// ---- sign in ------------------------------------------------------------------
+
+export function renderUnconfigured() {
+  topbar.hidden = true;
+  document.body.removeAttribute("data-loading");
+  mount(
+    main,
+    el(
+      "div",
+      { class: "login card" },
+      el("h1", {}, t("app.not_configured")),
+      el("p", { class: "muted" }, t("app.config_help")),
+      workspaceLink(),
+    ),
+  );
+}
+
+export function renderLogin(message) {
+  topbar.hidden = true;
+  document.body.removeAttribute("data-loading");
+  const error = el(
+    "div",
+    { class: "banner bad", role: "alert", hidden: !message },
+    message || "",
+  );
+  const email = el("input", {
+    type: "email",
+    name: "email",
+    autocomplete: "username",
+    required: true,
+    id: "email",
+  });
+  const password = el("input", {
+    type: "password",
+    name: "password",
+    autocomplete: "current-password",
+    required: true,
+    id: "password",
+  });
+  const submit = el(
+    "button",
+    { class: "btn btn-primary", type: "submit" },
+    t("app.sign_in"),
+  );
+  const form = el(
+    "form",
+    {
+      class: "login card",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        submit.disabled = true;
+        error.hidden = true;
+        try {
+          await signIn(email.value.trim(), password.value);
+          route();
+        } catch (err) {
+          error.textContent = err.message;
+          error.hidden = false;
+          submit.disabled = false;
+        }
+      },
+    },
+    el("h1", {}, "🏠 Property Watcher"),
+    el("p", { class: "muted" }, t("app.sign_in_help")),
+    error,
+    el(
+      "label",
+      { class: "field", for: "email" },
+      el("span", {}, t("app.email")),
+      email,
+    ),
+    el(
+      "label",
+      { class: "field", for: "password" },
+      el("span", {}, t("app.password")),
+      password,
+    ),
+    submit,
+    workspaceLink(),
+  );
+  mount(main, form);
+  email.focus();
+}
+
+document.getElementById("sign-out").addEventListener("click", async () => {
+  await signOut();
+  newBadgeCache = EMPTY_BADGE; // never show the next person this one's count (Issue #210)
+  newBadgeSeq += 1;
+  history.replaceState(null, "", "#/");
+  route();
+});
+
+document.getElementById("theme-toggle").addEventListener("click", () => {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  const next = cur === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  try {
+    localStorage.setItem("pw-theme", next);
+  } catch {
+    /* ignore */
+  }
+});
+
+// ---- shared bits ----------------------------------------------------------------
+
+export function triageOf(listing) {
+  return listing.triage || { seen: false, dismissed_at: null, note: "" };
+}
+
+export const listText = (values) => (values || []).join(", ");
+
+export const listValue = (text) =>
+  text
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);

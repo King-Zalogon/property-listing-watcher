@@ -1,0 +1,485 @@
+import { healthLabel, siteHealth, sparkline } from "../health.js";
+import { api, currentUserId } from "../api.js";
+import { getLocale, t } from "../i18n.js";
+import { ago, el, fmtDate, num, safeUrl, toast } from "../ui.js";
+import { parseHash, routeSeq, paintRoute, route } from "../runtime.js";
+import { freshnessLine } from "../listing-ui.js";
+
+// ---- sites & runs -----------------------------------------------------------------
+
+// "Run now": leaves a request the laptop's poller picks up. The card says whether the laptop is
+// alive (it stamps a check-in each poll), the state of the open request and the last result, and
+// refreshes itself while a request is open.
+export const LAPTOP_QUIET_MINUTES = 20;
+
+export let runCardTimer = null;
+
+export function laptopLine(seen) {
+  if (!seen) {
+    return { text: t("run.never_seen"), warn: true };
+  }
+  const minutes = (Date.now() - new Date(seen).getTime()) / 60000;
+  const text = t("run.last_seen", { when: ago(seen) });
+  return minutes > LAPTOP_QUIET_MINUTES
+    ? { text: `${text} ${t("run.asleep")}`, warn: true }
+    : { text, warn: false };
+}
+
+export const RUN_GAP_MINUTES = 5;
+
+// the database refuses a new request sooner than this after the last (Issue #165)
+
+// Who asked: "you" or "another admin" (the id of the person is never shown).
+export function runAsker(req) {
+  if (!req || !req.requested_by) return "";
+  return t(
+    req.requested_by === currentUserId()
+      ? "run.requested_by_you"
+      : "run.requested_by_admin",
+  );
+}
+
+export function runStateLine(req) {
+  if (!req) return t("run.none");
+  if (req.status === "pending")
+    return t("run.pending", { asker: runAsker(req) });
+  if (req.status === "running")
+    return t("run.running", {
+      when: ago(req.started_at),
+      asker: runAsker(req),
+    });
+  const when = ago(req.finished_at || req.updated_at);
+  return req.status === "done"
+    ? t("run.done", {
+        when,
+        asker: runAsker(req),
+        result: req.result || t("run.done_default"),
+      })
+    : t("run.failed", {
+        when,
+        asker: runAsker(req),
+        result: req.result || t("run.failed_default"),
+      });
+}
+
+// When a new run may be asked for again: RUN_GAP_MINUTES after the last one was asked for or finished, or after
+// the last cancelled request was asked for (a cancel doesn't reset the gap, Issue #213). As in the database.
+export function nextRunAt(req, cancelledAt = null) {
+  const times = [cancelledAt ? new Date(cancelledAt).getTime() : 0];
+  if (req)
+    times.push(
+      new Date(req.requested_at).getTime(),
+      req.finished_at ? new Date(req.finished_at).getTime() : 0,
+    );
+  const next = Math.max(...times) + RUN_GAP_MINUTES * 60000;
+  return Math.max(...times) > 0 && next > Date.now() ? new Date(next) : null;
+}
+
+export async function runNowCard() {
+  const [req, seen, cancelledAt] = await Promise.all([
+    api.lastRunRequest(),
+    api.laptopLastSeen(),
+    api.lastCancelledRunAt().catch(() => null),
+  ]);
+  const open = req && (req.status === "pending" || req.status === "running");
+  // A cycle can outlast the 5-minute poll, which then skips its check-ins: while a run is in
+  // progress the laptop is obviously alive, so don't warn that it went quiet.
+  const laptop =
+    req && req.status === "running"
+      ? { text: t("run.working"), warn: false }
+      : laptopLine(seen);
+  const waitUntil = open ? null : nextRunAt(req, cancelledAt);
+  const button = el(
+    "button",
+    {
+      class: "btn btn-primary",
+      type: "button",
+      disabled: Boolean(open || waitUntil),
+      onclick: async () => {
+        button.disabled = true;
+        try {
+          await api.requestRun();
+          toast(t("run.request_success"));
+        } catch (err) {
+          toast(
+            err.status === 409
+              ? t("run.already_open")
+              : /less than 5 minutes/.test(err.message)
+                ? t("run.too_soon")
+                : t("run.could_not_request", { message: err.message }),
+          );
+        }
+        route();
+      },
+    },
+    t(open ? "run.requested" : "run.request"),
+  );
+  const state = el(
+    "p",
+    { class: "run-status", role: "status" },
+    runStateLine(req),
+  );
+  const cancel =
+    req && req.status === "pending"
+      ? el(
+          "button",
+          {
+            class: "btn btn-small",
+            type: "button",
+            onclick: async () => {
+              try {
+                await api.cancelRunRequest(req.id);
+                route();
+              } catch (err) {
+                toast(t("run.could_not_cancel", { message: err.message }));
+              }
+            },
+          },
+          t("run.cancel"),
+        )
+      : null;
+  clearTimeout(runCardTimer);
+  if (open) {
+    runCardTimer = setTimeout(() => {
+      if (parseHash().path === "/sites") route();
+    }, 10000);
+  } else if (waitUntil) {
+    // re-enable the button by itself when the gap ends (Issue #213)
+    runCardTimer = setTimeout(
+      () => {
+        if (parseHash().path === "/sites") route();
+      },
+      waitUntil.getTime() - Date.now() + 1000,
+    );
+  }
+  return el(
+    "section",
+    { class: "card run-now" },
+    el("h2", {}, t("run.title")),
+    el("p", { class: "muted" }, t("run.explanation")),
+    el("div", { class: `banner ${laptop.warn ? "warn" : "ok"}` }, laptop.text),
+    state,
+    waitUntil
+      ? el(
+          "p",
+          { class: "muted kind", id: "next-run" },
+          t("run.next_at", {
+            time: waitUntil.toLocaleTimeString(getLocale(), {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+          }),
+        )
+      : null,
+    el("div", { class: "run-actions" }, button, cancel),
+  );
+}
+
+// A site's name and address as links to the agency's own page (Issue #184). Only http(s) URLs become links.
+export function siteLinks(site) {
+  const href = safeUrl(site.base_url);
+  const host = (site.base_url || "")
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
+  const link = (text) =>
+    href
+      ? el(
+          "a",
+          {
+            href,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            title: t("sites.open_host", { host }),
+          },
+          text,
+        )
+      : text;
+  const sameAsName =
+    host.replace(/^www\./, "") === (site.name || "").replace(/^www\./, "");
+  return el(
+    "div",
+    {},
+    link(site.name),
+    host && !sameAsName ? el("div", { class: "kind" }, link(host)) : null,
+  );
+}
+
+export async function renderSites() {
+  const seq = routeSeq;
+  // Members see the list of sites and when the laptop last synced; the Run now card, the paused-site
+  // banners and the run history are the admin's (Issue #184), and are not even requested for members.
+  const admin = await api.isAdmin();
+  const [sites, fresh, runs, proposals, runCard, metrics] = await Promise.all([
+    api.sites(),
+    freshnessLine(),
+    admin ? api.runs() : [],
+    admin ? api.proposals() : [],
+    admin ? runNowCard() : null,
+    admin ? api.siteRunMetrics() : [],
+  ]);
+  const paused = sites.filter((s) => s.paused);
+  const health = siteHealth(metrics);
+  const healthCell = (s) => {
+    const h = health.get(s.name);
+    if (!h) return el("span", { class: "muted" }, "—");
+    const chart = sparkline(h.seen);
+    const price = h.price.filter((v) => v !== null).slice(-1)[0];
+    const label = healthLabel(h.last);
+    return el(
+      "div",
+      { class: "site-health" },
+      el(
+        "span",
+        {
+          class: `badge ${label.tone === "ok" ? "badge-ok" : label.tone === "warn" ? "badge-warn" : "badge-bad"}`,
+        },
+        t(label.key),
+      ),
+      chart
+        ? el(
+            "span",
+            {
+              class: "spark",
+              role: "img",
+              "aria-label": t("health.spark", {
+                n: num(h.runs),
+                last: num(h.last.seen),
+              }),
+            },
+            chart,
+          )
+        : null,
+      price !== undefined
+        ? el(
+            "span",
+            { class: "muted kind" },
+            t("health.price", { pct: `${num(Math.round(price * 100))}%` }),
+          )
+        : null,
+    );
+  };
+  paintRoute(
+    seq,
+    el("h1", {}, t("sites.title")),
+    fresh,
+    runCard,
+    admin
+      ? paused.map((s) =>
+          pausedBanner(
+            s,
+            proposals.find((p) => p.site_id === s.id),
+          ),
+        )
+      : null,
+    el(
+      "div",
+      { class: "table-wrap" },
+      el(
+        "table",
+        { class: "stack", id: "sites-table" },
+        el(
+          "thead",
+          {},
+          el(
+            "tr",
+            {},
+            [
+              "sites.site",
+              "sites.platform",
+              "sites.status",
+              "sites.last_run",
+              "sites.last_success",
+              ...(admin ? ["health.column"] : []),
+            ].map((k) => el("th", {}, t(k))),
+          ),
+        ),
+        el(
+          "tbody",
+          {},
+          sites.map((s) =>
+            el(
+              "tr",
+              {},
+              el("td", { "data-label": t("sites.site") }, siteLinks(s)),
+              el(
+                "td",
+                { "data-label": t("sites.platform") },
+                s.platform || "—",
+              ),
+              el(
+                "td",
+                { "data-label": t("sites.status") },
+                s.paused
+                  ? el("span", { class: "badge badge-bad" }, t("sites.paused"))
+                  : s.enabled
+                    ? el("span", { class: "badge badge-ok" }, t("sites.on"))
+                    : el(
+                        "span",
+                        { class: "badge badge-muted" },
+                        t("sites.off"),
+                      ),
+              ),
+              el(
+                "td",
+                { "data-label": t("sites.last_run") },
+                ago(s.last_run_at),
+              ),
+              el(
+                "td",
+                { "data-label": t("sites.last_success") },
+                ago(s.last_success_at),
+              ),
+              admin
+                ? el("td", { "data-label": t("health.column") }, healthCell(s))
+                : null,
+            ),
+          ),
+        ),
+      ),
+    ),
+    admin ? el("h2", {}, t("sites.recent_runs")) : null,
+    admin
+      ? runs.length
+        ? el(
+            "div",
+            { class: "table-wrap" },
+            el(
+              "table",
+              { class: "stack" },
+              el(
+                "thead",
+                {},
+                el(
+                  "tr",
+                  {},
+                  [
+                    "sites.started",
+                    "sites.trigger",
+                    "sites.status",
+                    "sites.summary",
+                  ].map((k) => el("th", {}, t(k))),
+                ),
+              ),
+              el(
+                "tbody",
+                {},
+                runs.map((r) =>
+                  el(
+                    "tr",
+                    {},
+                    el(
+                      "td",
+                      { "data-label": t("sites.started") },
+                      `${fmtDate(r.started_at, true)} · ${ago(r.started_at)}`,
+                    ),
+                    el(
+                      "td",
+                      { "data-label": t("sites.trigger") },
+                      t(`sites.trigger.${r.trigger}`),
+                    ),
+                    el(
+                      "td",
+                      { "data-label": t("sites.status") },
+                      el(
+                        "span",
+                        {
+                          class: `badge ${r.status === "ok" ? "badge-ok" : r.status === "failed" ? "badge-bad" : "badge-warn"}`,
+                        },
+                        t(`sites.run_status.${r.status}`),
+                      ),
+                    ),
+                    el("td", { "data-label": t("sites.summary") }, r.summary),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : el("p", { class: "empty" }, t("sites.no_runs"))
+      : null,
+  );
+}
+
+// A paused site's banner: what the laptop's generated replacement config
+// found, with Apply / Dismiss (recorded here, carried out by the laptop).
+export function pausedBanner(site, p) {
+  const banner = el(
+    "div",
+    { class: "banner bad" },
+    el(
+      "div",
+      {},
+      t("sites.paused_notice", { site: site.name, note: site.note || "" }),
+    ),
+  );
+  if (!p) {
+    banner.append(
+      el("div", { class: "banner-detail" }, t("sites.replacement_wait")),
+    );
+    return banner;
+  }
+  const known = p.known
+    ? t("sites.including_known", {
+        found: num(p.found_again),
+        known: num(p.known),
+      })
+    : "";
+  const incomplete = p.complete ? "" : t("sites.incomplete");
+  banner.append(
+    el(
+      "div",
+      { class: "banner-detail" },
+      t(
+        p.listings === 1
+          ? "sites.replacement_found_one"
+          : "sites.replacement_found_many",
+        {
+          listings: num(p.listings),
+          priced: num(p.with_price),
+          known,
+          incomplete,
+        },
+      ),
+    ),
+  );
+  const act = (label, decision, cls = "btn btn-small") =>
+    el(
+      "button",
+      {
+        class: cls,
+        type: "button",
+        onclick: async () => {
+          try {
+            await api.decideProposal(p.id, decision);
+            route();
+          } catch (err) {
+            toast(t("matches.could_not_save", { message: err.message }));
+          }
+        },
+      },
+      label,
+    );
+  banner.append(
+    p.decision
+      ? el(
+          "div",
+          { class: "request-decision" },
+          el(
+            "span",
+            {},
+            t("sites.decision_done", {
+              decision: t(
+                p.decision === "apply" ? "sites.apply" : "sites.dismiss",
+              ),
+            }),
+          ),
+          act(t("sites.undo"), null),
+        )
+      : el(
+          "div",
+          { class: "request-decision" },
+          act(t("sites.apply"), "apply", "btn btn-small btn-primary"),
+          act(t("sites.dismiss"), "dismiss"),
+        ),
+  );
+  return banner;
+}

@@ -1,4 +1,4 @@
-// Unit tests for the viewer's pure logic (Issue #226): `node --test watcher/tests/js/`. No npm, no DOM.
+// Unit tests for the viewer's pure logic (Issue #226): `npm test`. No DOM or network.
 // watcher/tests/test_web_logic.py runs this file as part of pytest, and also checks these rules
 // against their Python twins.
 import { test } from "node:test";

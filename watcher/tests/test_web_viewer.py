@@ -306,15 +306,19 @@ def test_every_page_with_data_warns_when_the_laptop_has_not_synced_for_over_a_da
     expect(page.locator("#stale-sync")).to_be_visible()
 
 
-def test_the_map_draws_the_located_listings_coloured_by_verdict_and_links_to_each(page, cloud):
+@pytest.mark.parametrize("theme,background", [("dark", "rgb(30, 38, 48)"), ("light", "rgb(240, 242, 245)")])
+def test_the_map_draws_the_located_listings_coloured_by_verdict_and_links_to_each(page, cloud, theme, background):
     """Issue #227: demo 7001 and 7002 have a point; 7002 asks above the model's range, 7001 inside it."""
     _sign_in(page)
     page.wait_for_selector("article.match")
+    page.evaluate("theme => { localStorage.setItem('pw-theme', theme); "
+                  "document.documentElement.setAttribute('data-theme', theme); }", theme)
     page.goto(cloud.url + "/#/all")
     page.locator("#all-map-link").click()
     expect(page.locator("h1")).to_have_text("Map")
     expect(page.locator("#map-count")).to_contain_text("2 listings with a known location")
     expect(page.locator("#map.leaflet-container")).to_be_visible()
+    expect(page.locator("#map")).to_have_css("background-color", background)
     markers = page.locator("#map path.leaflet-interactive")
     expect(markers).to_have_count(2)
     expect(page.locator(".map-legend")).to_contain_text("Within expected (")
@@ -1111,9 +1115,10 @@ def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
     expect(page.locator("section.run-now")).to_contain_text("The laptop stopped")
     page.get_by_role("button", name="Run now").click()
     page.get_by_role("button", name="Cancel").click()
-    assert _clock_sql(cloud, "select count(*) from run_requests where status = 'pending'") == "0"
-    # A cancel doesn't reset the 5-minute gap (Issue #213): the card says when the next run can be asked for.
+    # The click starts an async DELETE; wait for the completed render before querying the database.
     expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")
+    assert _clock_sql(cloud, "select count(*) from run_requests where status = 'pending'") == "0"
+    # A cancel doesn't reset the 5-minute gap (Issue #213).
     expect(page.locator("section.run-now").get_by_role("button", name="Run now")).to_be_disabled()
 
 

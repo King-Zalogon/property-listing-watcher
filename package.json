@@ -1,0 +1,29 @@
+{
+  "name": "property-watcher-checks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint web --max-warnings 0",
+    "format:check": "prettier --check \"web/**/*.js\" \"web/*.mjs\"",
+    "types": "tsc -p jsconfig.json",
+    "test": "node scripts/web-tests.mjs",
+    "budgets": "node scripts/web-budgets.mjs",
+    "check": "npm run lint && npm run format:check && npm run types && npm test && npm run budgets"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/leaflet": "1.9.22",
+    "@types/node": "26.6.5",
+    "chrome-launcher": "1.2.2",
+    "eslint": "10.13.0",
+    "eslint-plugin-unused-imports": "4.4.1",
+    "globals": "17.13.0",
+    "lighthouse": "13.5.0",
+    "prettier": "3.9.10",
+    "puppeteer-core": "25.14.0",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=22.16"
+  }
+}

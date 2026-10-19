@@ -90,3 +90,31 @@ def test_negotiation_facts_are_the_same_rule_in_js_and_python():
         assert (got["cuts"], got["raises"], got["daysSinceLastCut"], got["daysToFirstCut"], got["currency"]) == \
             (py.cuts, py.raises, py.days_since_last_cut, py.days_to_first_cut, py.currency), h
         assert got["totalPct"] == pytest.approx(py.total_pct), h
+
+
+def test_all_match_sort_keys_and_directions_agree_with_python():
+    """#226: the module extraction exposes sorts for parity, including missing values and ties."""
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from watcher.services.matching import SORTS, sort_matches
+
+    rows = []
+    for i, (price, area, name) in enumerate([(80, 40, "Álamo"), (20, 80, "zeta"), (None, None, ""),
+                                           (80, 40, "ALAMO"), (0, 50, "Ñandu")], 1):
+        rows.append({"id": i, "usd_price": price, "cost_per_m2": price, "vs_area_pct": price,
+                     "m2": area, "rooms": area, "neighborhood": name, "address_block": name,
+                     "site": {"name": name}, "first_seen": f"2026-10-{i:02d}T12:00:00Z"})
+    matches = [SimpleNamespace(**{**r, "first_seen": datetime.fromisoformat(r["first_seen"]),
+                 "listing": SimpleNamespace(neighborhood=r["neighborhood"], address_block=r["address_block"],
+                                            site=SimpleNamespace(**r["site"])),
+                 "observation": SimpleNamespace(match_m2=r["m2"], rooms=r["rooms"])}) for r in rows]
+    js = _js("import {SORTS,sortRows} from './web/listing-state.js';"
+             f"const rows={json.dumps(rows)};"
+             "console.log(JSON.stringify({keys:Object.keys(SORTS), orders:Object.fromEntries("
+             "Object.keys(SORTS).map(key=>[key,Object.fromEntries(['asc','desc'].map(dir=>"
+             "[dir,sortRows(rows,key,dir).map(r=>r.id)]))]))}));")
+    assert set(js["keys"]) == set(SORTS)
+    for key in SORTS:
+        for direction in ("asc", "desc"):
+            assert js["orders"][key][direction] == [m.id for m in sort_matches(matches, key, direction)], (key, direction)

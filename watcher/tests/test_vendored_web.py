@@ -22,4 +22,9 @@ def test_leaflet_files_match_the_hashes_the_readme_records():
 def test_leaflet_keeps_its_licence_and_the_pages_load_it_from_this_origin():
     assert "BSD 2-Clause" in (VENDOR / "LICENSE").read_text(encoding="utf-8")
     html = (VENDOR.parents[1] / "index.html").read_text(encoding="utf-8")
-    assert 'src="vendor/leaflet/leaflet.js"' in html and 'href="vendor/leaflet/leaflet.css"' in html
+    # #226 keeps the same vendored files but loads them only when Map is visited.
+    assert 'src="vendor/leaflet/leaflet.js"' not in html
+    view = (VENDOR.parents[1] / "views" / "map.js").read_text(encoding="utf-8")
+    assert re.search(r'new URL\(\s*"../vendor/leaflet/leaflet.js",\s*import.meta.url,?\s*\)', view)
+    assert re.search(r'new URL\(\s*"../vendor/leaflet/leaflet.css",\s*import.meta.url,?\s*\)', view)
+    assert "await loadLeaflet()" in view
