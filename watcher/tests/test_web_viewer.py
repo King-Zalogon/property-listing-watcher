@@ -1332,3 +1332,48 @@ def test_feedback_allowance_resets_after_session_refresh(page, cloud):
     expect(page.locator(".feedback-quota")).to_have_text("0 of 10 messages sent today")
     page.locator("#feedback-message").fill("A new day has a new allowance")
     expect(page.get_by_role("button", name="Send feedback", exact=True)).to_be_enabled()
+
+
+def test_sign_out_does_not_queue_a_second_navigation(page):
+    """#271: a pending logout hashchange must not replace the next person's login form."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.evaluate("""() => {
+      window.logoutNavigations = [];
+      addEventListener('hashchange', () => window.logoutNavigations.push(location.hash));
+      document.querySelector('#sign-out').click();
+    }""")
+    page.wait_for_selector("#email")
+    # A MessageChannel task drains the queued hashchange without an arbitrary sleep.
+    page.evaluate("""() => new Promise(resolve => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => { channel.port1.close(); channel.port2.close(); resolve(); };
+      channel.port2.postMessage(null);
+    })""")
+    assert page.evaluate("window.logoutNavigations") == []
+    page.evaluate("history.replaceState(null, '', '#/account')")
+    _sign_in(page, *cloudstack.DEMO_MEMBER)
+    expect(page.locator("#pref-digest")).to_be_visible()
+
+
+def test_old_unauthorized_response_cannot_sign_out_the_next_person(page, cloud):
+    """#271: delay a request owned by the old session until the new account is rendered."""
+    pending = []
+    page.route("**/rest/v1/search_criteria?*", lambda route: pending.append(route))
+    page.evaluate("history.replaceState(null, '', '#/searches')")
+    with page.expect_request("**/rest/v1/search_criteria?*"):
+        _sign_in(page)
+    expect(page.locator(".topbar")).to_be_visible()
+    page.locator("#sign-out").click()
+    page.wait_for_selector("#email")
+    page.evaluate("history.replaceState(null, '', '#/account')")
+    _sign_in(page, *cloudstack.DEMO_MEMBER)
+    expect(page.locator("#pref-digest")).to_be_visible()
+    assert pending  # the original request remains held while the next person signs in
+    for request in pending:
+        request.fulfill(status=401, content_type="application/json", body='{"message":"old token expired"}')
+    # A round trip to the server forces the stale response through the JS promise queue.
+    page.evaluate("() => fetch('/config.js').then(r => r.text())")
+    expect(page.locator("#pref-digest")).to_be_visible()
+    page.reload()
+    expect(page.locator("#pref-digest")).to_be_visible()

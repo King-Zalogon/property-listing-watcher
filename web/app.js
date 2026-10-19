@@ -100,6 +100,7 @@ async function route() {
     else if (path === "/requests") await renderRequests();
     else await renderMatches(params);
   } catch (err) {
+    if (seq !== routeSeq) return; // an obsolete request cannot replace the current page/session
     if (err instanceof ApiError && err.status === 401) return renderLogin(t("app.session_ended"));
     paintRoute(seq, el("h1", {}, t("app.error")),
       el("div", { class: "banner bad", role: "alert" }, err.message || String(err)),
@@ -208,8 +209,9 @@ document.getElementById("sign-out").addEventListener("click", async () => {
   await signOut();
   newBadgeCache = EMPTY_BADGE;                        // never show the next person this one's count (Issue #210)
   newBadgeSeq += 1;
-  location.hash = "#/";
-  renderLogin();
+  // replaceState emits no hashchange: exactly one render owns the new login form.
+  history.replaceState(null, "", "#/");
+  route();
 });
 
 document.getElementById("theme-toggle").addEventListener("click", () => {

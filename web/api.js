@@ -119,7 +119,8 @@ export async function rest(path, { method = "GET", body, prefer, timeoutMs = 0 }
     signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
   });
   if (resp.status === 401) {
-    saveSession(null);
+    // A response sent with an older token must not erase a newer sign-in/refresh.
+    if (memorySession?.access_token === token) saveSession(null);
     throw new ApiError("Session expired", 401);
   }
   if (!resp.ok) {
