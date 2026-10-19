@@ -18,6 +18,9 @@ fail() { echo "session-start: $* FAILED" >&2; failed=1; }
 pip install -q --ignore-installed packaging -r requirements-dev.lock \
   || fail "pip install -r requirements-dev.lock"
 
+# Locked development-only web checks (#226); production remains a static no-build app.
+npm ci --no-audit --no-fund || fail "npm ci"
+
 # PostgREST for the local Supabase emulator (cloud tests, web viewer dev).
 scripts/get-postgrest.sh >/dev/null || fail "scripts/get-postgrest.sh"
 [ -x .tools/postgrest ] || fail ".tools/postgrest missing (emulator tests will skip or fail)"

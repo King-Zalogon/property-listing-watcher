@@ -300,3 +300,9 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
 /* Run health on the admin Sites page (Issue #225). */
 .site-health { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2); }
 .spark { font-family:ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing:1px; color:var(--text-1); }
+/* Reserve the initial shell while its ES modules and data load (#226). */
+body[data-loading] .topbar[hidden] { display:flex !important; visibility:hidden; }
+main:has(> .loading) { min-height:calc(100vh - 160px); }
+@media (max-width:640px) {
+  body[data-loading] .topbar[hidden] { display:grid !important; }
+}

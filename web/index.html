@@ -6,14 +6,25 @@
   <meta name="color-scheme" content="dark light">
   <title>Property Watcher</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%A0%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="styles.css">
   <script src="theme.js"></script>
-  <script src="config.js"></script>
-  <script src="vendor/leaflet/leaflet.js"></script>
+  <script defer src="config.js"></script>
+  <link rel="modulepreload" href="api.js">
+  <link rel="modulepreload" href="app.js">
+  <link rel="modulepreload" href="health.js">
+  <link rel="modulepreload" href="i18n.js">
+  <link rel="modulepreload" href="listing-state.js">
+  <link rel="modulepreload" href="listing-ui.js">
+  <link rel="modulepreload" href="navigation-state.js">
+  <link rel="modulepreload" href="onboarding.js">
+  <link rel="modulepreload" href="runtime.js">
+  <link rel="modulepreload" href="shell.js">
+  <link rel="modulepreload" href="ui.js">
+  <link rel="modulepreload" href="views/matches.js">
+  <link rel="modulepreload" href="visits.js">
   <script type="module" src="app.js"></script>
 </head>
-<body>
+<body data-loading>
   <a class="skip-link" href="#main" data-i18n="app.skip">Skip to main content</a>
   <header class="topbar" hidden>
     <a class="brand" href="#/">🏠 Property Watcher</a>

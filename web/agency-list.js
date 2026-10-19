@@ -13,7 +13,13 @@ export function normalizeAgencyUrl(value) {
 
   try {
     const parsed = new URL(candidate);
-    if (!/^https?:$/.test(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) return "";
+    if (
+      !/^https?:$/.test(parsed.protocol) ||
+      !parsed.hostname ||
+      parsed.username ||
+      parsed.password
+    )
+      return "";
     const hostname = parsed.hostname.toLowerCase().replace(/^www\./, "");
     const port = parsed.port ? `:${parsed.port}` : "";
     const path = parsed.pathname.replace(/\/+$/, "");
@@ -29,7 +35,9 @@ export function parseAgencyList(text) {
   let invalid = 0;
   let duplicates = 0;
 
-  for (const line of String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/)) {
+  for (const line of String(text || "")
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)) {
     const value = line.trim();
     if (!value || value.startsWith("#")) continue;
     const url = normalizeAgencyUrl(value);
@@ -42,6 +50,8 @@ export function parseAgencyList(text) {
 }
 
 export function missingAgencyUrls(urls, siteUrls, requestUrls) {
-  const known = new Set([...siteUrls, ...requestUrls].map(normalizeAgencyUrl).filter(Boolean));
+  const known = new Set(
+    [...siteUrls, ...requestUrls].map(normalizeAgencyUrl).filter(Boolean),
+  );
   return urls.filter((url) => !known.has(normalizeAgencyUrl(url)));
 }

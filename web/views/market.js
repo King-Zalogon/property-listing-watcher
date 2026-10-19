@@ -1,0 +1,156 @@
+import { api } from "../api.js";
+import { marketTable } from "../market.js";
+import { t } from "../i18n.js";
+import { el, fmtDate, num, pct } from "../ui.js";
+import { routeSeq, paintRoute } from "../runtime.js";
+import { freshnessLine } from "../listing-ui.js";
+
+// ---- market (Issue #234) ------------------------------------------------------------
+
+export const ROOM_BANDS = ["", "rooms:1", "rooms:2", "rooms:3", "rooms:4+"];
+
+export async function renderMarket(params = new URLSearchParams()) {
+  const seq = routeSeq;
+  const kind = ROOM_BANDS.includes(`rooms:${params.get("rooms")}`)
+    ? `rooms:${params.get("rooms")}`
+    : "";
+  const [rows, fresh] = await Promise.all([
+    api.marketIndex(kind),
+    freshnessLine(),
+  ]);
+  const table = marketTable(rows, 4, kind);
+  const rooms = el(
+    "select",
+    { id: "market-rooms", "aria-label": t("market.rooms") },
+    ROOM_BANDS.map((band) =>
+      el(
+        "option",
+        { value: band.replace("rooms:", ""), selected: band === kind },
+        band
+          ? t("market.rooms_n", { n: band.replace("rooms:", "") })
+          : t("market.rooms_all"),
+      ),
+    ),
+  );
+  rooms.addEventListener("change", () => {
+    location.hash = rooms.value
+      ? `#/market?rooms=${encodeURIComponent(rooms.value)}`
+      : "#/market";
+  });
+  const dash = (v, fmt) =>
+    v === null || v === undefined
+      ? el("span", { class: "muted" }, "—")
+      : fmt(v);
+  const body = table.map((r) =>
+    el(
+      "tr",
+      {},
+      el("td", { class: "stack-head", "data-label": "" }, r.barrio),
+      el(
+        "td",
+        { class: "num", "data-label": t("market.active") },
+        num(r.active),
+      ),
+      el(
+        "td",
+        { class: "num", "data-label": t("market.median") },
+        dash(r.median, (v) => `USD ${num(v)}`),
+      ),
+      el(
+        "td",
+        { class: "num", "data-label": t("market.range") },
+        dash(r.p25, () => `${num(r.p25)}–${num(r.p75)}`),
+      ),
+      el(
+        "td",
+        { class: "num", "data-label": t("market.change") },
+        dash(r.changePct, (v) =>
+          el(
+            "span",
+            { class: `badge ${v < 0 ? "badge-down" : "badge-up"}` },
+            pct(v),
+          ),
+        ),
+      ),
+      el(
+        "td",
+        { class: "num", "data-label": t("market.new") },
+        num(r.newUnits),
+      ),
+      el(
+        "td",
+        { class: "num", "data-label": t("market.removed") },
+        num(r.removed),
+      ),
+      el(
+        "td",
+        { class: "num", "data-label": t("market.cuts") },
+        dash(r.cutShare, (v) =>
+          r.cutMedianPct === null
+            ? `${num(Math.round(v * 100))}%`
+            : t("market.cuts_with_size", {
+                share: `${num(Math.round(v * 100))}%`,
+                size: pct(r.cutMedianPct),
+              }),
+        ),
+      ),
+      el(
+        "td",
+        { class: "num", "data-label": t("market.dom") },
+        dash(r.domDays, (v) => t("market.days", { count: num(v) })),
+      ),
+    ),
+  );
+  paintRoute(
+    seq,
+    el("h1", {}, t("market.title")),
+    el("p", { class: "sub" }, t("market.sub")),
+    fresh,
+    el(
+      "label",
+      { class: "field inline", for: "market-rooms" },
+      el("span", {}, t("market.rooms")),
+      rooms,
+    ),
+    table.length
+      ? [
+          el(
+            "p",
+            { class: "muted kind" },
+            t("market.week", { date: fmtDate(table[0].weekEnd) }),
+          ),
+          el(
+            "div",
+            { class: "table-wrap" },
+            el(
+              "table",
+              { class: "stack", id: "market-table" },
+              el(
+                "thead",
+                {},
+                el(
+                  "tr",
+                  {},
+                  [
+                    "market.barrio",
+                    "market.active",
+                    "market.median",
+                    "market.range",
+                    "market.change",
+                    "market.new",
+                    "market.removed",
+                    "market.cuts",
+                    "market.dom",
+                  ].map((key, i) =>
+                    el("th", { class: i ? "num" : "", scope: "col" }, t(key)),
+                  ),
+                ),
+              ),
+              el("tbody", {}, body),
+            ),
+          ),
+          el("p", { class: "kind" }, t("market.legend")),
+        ]
+      : el("p", { class: "empty" }, t("market.empty")),
+  );
+}

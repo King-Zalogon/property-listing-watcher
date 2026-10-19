@@ -23,9 +23,20 @@ export function nearbyPlaces(listing) {
     out.push({
       mode,
       meters: Number(meters),
-      name: (mode === "park" ? listing.park_name : mode === "subte" ? listing.subte_name
-        : mode === "tren" ? listing.tren_name : "") || "",
-      ha: mode === "park" && listing.park_ha !== null && listing.park_ha !== undefined ? Number(listing.park_ha) : null,
+      name:
+        (mode === "park"
+          ? listing.park_name
+          : mode === "subte"
+            ? listing.subte_name
+            : mode === "tren"
+              ? listing.tren_name
+              : "") || "",
+      ha:
+        mode === "park" &&
+        listing.park_ha !== null &&
+        listing.park_ha !== undefined
+          ? Number(listing.park_ha)
+          : null,
     });
   }
   return out.sort((a, b) => a.meters - b.meters);

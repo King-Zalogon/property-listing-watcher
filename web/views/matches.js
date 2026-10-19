@@ -1,0 +1,321 @@
+import { api } from "../api.js";
+import { t } from "../i18n.js";
+import { welcomeCard } from "../onboarding.js";
+import { ago, el, fmtDate, num } from "../ui.js";
+import { setParams, routeSeq, paintRoute } from "../runtime.js";
+import { renderNewBadge, triageOf } from "../shell.js";
+import {
+  dealPosition,
+  isDismissed,
+  freshnessLine,
+  matchCard,
+} from "../listing-ui.js";
+import { trackVisit } from "../visits.js";
+import {
+  SORTS,
+  loadHideSeen,
+  saveHideSeen,
+  groupByProperty,
+  propertyCards,
+} from "../listing-state.js";
+
+export async function renderMatches(params) {
+  const seq = routeSeq;
+  const [rows, fresh, drops, baseline] = await Promise.all([
+    api.matches(),
+    freshnessLine(),
+    api.priceDrops(),
+    trackVisit(),
+  ]);
+  for (const r of rows) {
+    r.eff_dismissed = isDismissed(r, drops);
+    r.restored_by_drop = Boolean(triageOf(r).dismissed_at) && !r.eff_dismissed;
+  }
+  const show = params.get("show") || "open";
+  const sort = SORTS[params.get("sort")] ? params.get("sort") : "cost_m2";
+  // "Hide seen" is remembered per browser (Issue #46): an explicit 0/1 in the hash wins,
+  // otherwise the last choice from localStorage (default off).
+  const hideSeen = params.has("hide_seen")
+    ? params.get("hide_seen") === "1"
+    : loadHideSeen();
+  const search = params.get("search") || "";
+  const searches = [...new Set(rows.flatMap((r) => r.searches || []))].sort();
+
+  const scoped = rows.filter(
+    (r) => !search || (r.searches || []).includes(search),
+  );
+  const dismissed = scoped.filter((r) => r.eff_dismissed);
+  let visible =
+    show === "dismissed" ? dismissed : scoped.filter((r) => !r.eff_dismissed);
+  // New / price-dropped since the previous visit (open listings only), for the strip and "show only these".
+  const sinceNew = baseline
+    ? scoped.filter(
+        (r) => !r.eff_dismissed && new Date(r.first_seen) > baseline,
+      )
+    : [];
+  const sinceDrops = baseline
+    ? scoped.filter(
+        (r) =>
+          !r.eff_dismissed &&
+          !sinceNew.includes(r) &&
+          drops.get(r.id) &&
+          new Date(drops.get(r.id)) > baseline,
+      )
+    : [];
+  const changedOnly = params.get("changed") === "1";
+  if (changedOnly)
+    visible = visible.filter(
+      (r) => sinceNew.includes(r) || sinceDrops.includes(r),
+    );
+  // Below what the valuation expects (#233): an estimate's range or, with option B, just the flag.
+  const isBelow = (r) => ["below", "flag"].includes(dealPosition(r));
+  const belowCards = groupByProperty(visible.filter(isBelow)).length;
+  const belowOnly = params.get("deal") === "below";
+  if (belowOnly) visible = visible.filter(isBelow);
+  const dir =
+    params.get("dir") === "asc" || params.get("dir") === "desc"
+      ? params.get("dir")
+      : SORTS[sort][2];
+  // What the toggle would hide: cards whose lead is seen (ticking a card marks all its listings).
+  const seenCount = groupByProperty(visible).filter(
+    (g) => triageOf(g.lead).seen,
+  ).length;
+  const cards = propertyCards(
+    hideSeen ? visible.filter((r) => !triageOf(r).seen) : visible,
+    sort,
+    dir,
+  );
+  const openCards = groupByProperty(
+    scoped.filter((r) => !r.eff_dismissed),
+  ).length;
+  const dismissedCards = groupByProperty(dismissed).length;
+
+  const update = (k, v) => {
+    const p = new URLSearchParams(params);
+    if (v === null || v === "" || v === false) p.delete(k);
+    else p.set(k, v);
+    setParams(p);
+  };
+  const seg = (value, label) =>
+    el(
+      "button",
+      {
+        type: "button",
+        class: show === value ? "on" : "",
+        "aria-pressed": String(show === value),
+        onclick: () => update("show", value === "open" ? null : value),
+      },
+      label,
+    );
+  const setSort = (k) => {
+    // choosing a key resets to that key's default direction
+    const p = new URLSearchParams(params);
+    p.delete("dir");
+    if (k === "cost_m2") p.delete("sort");
+    else p.set("sort", k);
+    setParams(p);
+  };
+  const sortSelect = el(
+    "select",
+    {
+      onchange: (e) => setSort(e.target.value),
+      "aria-label": t("matches.sort"),
+    },
+    Object.entries(SORTS).map(([k, [label]]) =>
+      el("option", { value: k, selected: k === sort }, t(label)),
+    ),
+  );
+  const dirButton = el(
+    "button",
+    {
+      type: "button",
+      class: "btn sort-dir",
+      "data-dir": dir,
+      "aria-label": `${t("matches.sort_direction")}: ${t(dir === "asc" ? "matches.ascending" : "matches.descending")}. ${t("matches.reverse_hint")}`,
+      title: t(
+        dir === "asc"
+          ? "matches.reverse_ascending"
+          : "matches.reverse_descending",
+      ),
+      onclick: () => update("dir", dir === "asc" ? "desc" : "asc"),
+    },
+    dir === "asc" ? "▲" : "▼",
+  );
+  let seenN = seenCount; // ticking a card's box updates the count in place (no re-render)
+  const hideSeenBtn = el(
+    "button",
+    {
+      type: "button",
+      id: "hide-seen",
+      class: hideSeen ? "on" : "",
+      "aria-pressed": String(hideSeen),
+      title: hideSeen
+        ? t("matches.show_seen_title")
+        : t("matches.hide_seen_title"),
+      onclick: () => {
+        saveHideSeen(!hideSeen);
+        update("hide_seen", hideSeen ? "0" : "1");
+      },
+    },
+    t("matches.hide_seen", { count: num(seenN) }),
+  );
+  const onSeenChange = (delta) => {
+    seenN += delta;
+    hideSeenBtn.textContent = t("matches.hide_seen", { count: num(seenN) });
+  };
+  const filters = el(
+    "div",
+    { class: "filter-bar" },
+    el(
+      "div",
+      { class: "segmented", role: "group", "aria-label": t("matches.show") },
+      seg("open", t("matches.open", { count: num(openCards) })),
+      seg("dismissed", t("matches.dismissed", { count: num(dismissedCards) })),
+    ),
+    searches.length > 1
+      ? el(
+          "label",
+          { class: "inline-field" },
+          t("matches.search"),
+          el(
+            "select",
+            { onchange: (e) => update("search", e.target.value) },
+            el("option", { value: "" }, t("matches.all_searches")),
+            searches.map((s) =>
+              el("option", { value: s, selected: s === search }, s),
+            ),
+          ),
+        )
+      : null,
+    el("label", { class: "inline-field" }, t("matches.sort"), sortSelect),
+    dirButton,
+    el(
+      "div",
+      {
+        class: "segmented",
+        role: "group",
+        "aria-label": t("matches.seen_group"),
+      },
+      hideSeenBtn,
+      belowCards || belowOnly
+        ? el(
+            "button",
+            {
+              type: "button",
+              id: "below-only",
+              class: belowOnly ? "on" : "",
+              "aria-pressed": String(belowOnly),
+              title: t("matches.below_only_title"),
+              onclick: () => update("deal", belowOnly ? null : "below"),
+            },
+            t("matches.below_only", { count: num(belowCards) }),
+          )
+        : null,
+    ),
+  );
+
+  renderNewBadge(true);
+  const strip =
+    baseline && (sinceNew.length || sinceDrops.length)
+      ? el(
+          "div",
+          { class: "since-strip", id: "since-strip", role: "status" },
+          el(
+            "span",
+            {},
+            `${t("matches.since")} `,
+            el(
+              "span",
+              { class: "muted", title: fmtDate(baseline, true) },
+              `(${ago(baseline)})`,
+            ),
+            ": ",
+          ),
+          sinceNew.length
+            ? el("strong", {}, `${num(sinceNew.length)} ${t("matches.new")}`)
+            : null,
+          sinceNew.length && sinceDrops.length ? " · " : null,
+          sinceDrops.length
+            ? el(
+                "strong",
+                {},
+                `${num(sinceDrops.length)} ${t(sinceDrops.length === 1 ? "matches.price_drop_one" : "matches.price_drop_many")}`,
+              )
+            : null,
+          changedOnly
+            ? el(
+                "a",
+                {
+                  href: "#/",
+                  onclick: (e) => {
+                    e.preventDefault();
+                    update("changed", null);
+                  },
+                },
+                t("matches.show_all"),
+              )
+            : el(
+                "a",
+                {
+                  href: "#/",
+                  onclick: (e) => {
+                    e.preventDefault();
+                    update("changed", "1");
+                  },
+                },
+                t("matches.show_changed"),
+              ),
+        )
+      : baseline
+        ? el(
+            "p",
+            { class: "muted kind", id: "since-strip" },
+            t("matches.nothing_new", { when: ago(baseline) }),
+          )
+        : null;
+
+  const noSearches =
+    !rows.length && (await api.searches().catch(() => [null])).length === 0;
+  const list = cards.length
+    ? el(
+        "div",
+        { class: "matches" },
+        cards.map((g) =>
+          matchCard(g.lead, searches.length > 1, onSeenChange, g.others),
+        ),
+      )
+    : noSearches
+      ? welcomeCard()
+      : el(
+          "p",
+          { class: "empty" },
+          t(rows.length ? "matches.no_listings" : "matches.none_yet"),
+        );
+
+  paintRoute(
+    seq,
+    el("h1", {}, t("matches.title")),
+    el(
+      "p",
+      { class: "sub" },
+      t(rows.length === 1 ? "matches.summary_one" : "matches.summary_many", {
+        count: num(rows.length),
+        listing: t(
+          rows.length === 1 ? "matches.listing_one" : "matches.listing_many",
+        ),
+        dismissed: dismissed.length
+          ? t(
+              dismissed.length === 1
+                ? "matches.dismissed_count_one"
+                : "matches.dismissed_count_many",
+              { count: num(dismissed.length) },
+            )
+          : "",
+      }),
+    ),
+    fresh,
+    strip,
+    rows.length ? filters : null,
+    list,
+  );
+}
