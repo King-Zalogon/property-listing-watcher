@@ -20,3 +20,11 @@ ignore = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["watcher", "config"]
+
+# First strict domain slice (#240). Expand this explicit list as modules are typed;
+# never suppress errors in the checked files. Imports retain their inferred types.
+[tool.mypy]
+python_version = "3.11"
+strict = true
+follow_imports = "silent"
+files = ["watcher/platforms/base.py", "watcher/normalize.py", "watcher/geo/barrios.py"]

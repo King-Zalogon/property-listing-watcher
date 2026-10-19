@@ -5,6 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python -m ruff check .
+python -m mypy
 npm run check
 python manage.py makemigrations --check --dry-run
 echo "Random test order seed: ${PW_TEST_ORDER_SEED:-22101} (global)"

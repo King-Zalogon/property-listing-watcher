@@ -41,7 +41,7 @@ _OPERATION_MAP = {
 }
 
 
-def parse_price(text):
+def parse_price(text: str | None) -> tuple[Decimal | None, str]:
     """('USD218.000') -> (Decimal('218000'), 'USD'); '78,5K' -> (78500, '').
 
     Returns (None, cur) if no number. A trailing K is accepted for portal
@@ -52,6 +52,7 @@ def parse_price(text):
     """
     if not text:
         return None, ""
+    currency: str
     low = text.lower()
     if "usd" in low or "u$s" in low or "u$d" in low or "us$" in low:
         currency = Currency.USD
@@ -73,7 +74,7 @@ def parse_price(text):
         return None, currency
 
 
-def parse_m2(text):
+def parse_m2(text: str | None) -> Decimal | None:
     """('47.46 m2') -> Decimal('47.46'). Dot is the decimal separator here."""
     if not text:
         return None
@@ -93,7 +94,7 @@ def parse_m2(text):
         return None
 
 
-def compute_cost_per_m2(usd_price, m2):
+def compute_cost_per_m2(usd_price: Decimal | None, m2: Decimal | None) -> Decimal | None:
     """(usd_price, m2) -> Decimal|None: USD per m² of whichever surface ``m2``
     represents (Prompt #10b). Null if either input is missing or non-positive
     -- never divide by zero, never store a nonsense (negative/zero-denominator)
@@ -107,7 +108,7 @@ def compute_cost_per_m2(usd_price, m2):
     return (usd_price / m2).quantize(Decimal("0.01"))
 
 
-def parse_rooms(text):
+def parse_rooms(text: str | None) -> int | None:
     """Pure integer -> int, else None (expensas '$ 60.000' / 'Este' yield None)."""
     if not text:
         return None
@@ -115,7 +116,7 @@ def parse_rooms(text):
     return int(m.group(1)) if m else None
 
 
-def normalize_neighborhood(raw):
+def normalize_neighborhood(raw: str | None) -> str:
     """Map a Tokko location string to a canonical neighborhood.
 
     Tokko renders either '{neighborhood}, {province}' (e.g. 'Villa Devoto,
@@ -132,14 +133,14 @@ def normalize_neighborhood(raw):
     return parts[0] if parts else ""
 
 
-def normalize_operation(raw):
+def normalize_operation(raw: str | None) -> str:
     """'Venta' -> Operation.SALE; unknown -> '' ."""
     if not raw:
         return ""
     return _OPERATION_MAP.get(raw.strip().lower(), "")
 
 
-def _fold_accents(text):
+def _fold_accents(text: str) -> str:
     return "".join(
         c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)
     )
@@ -166,12 +167,12 @@ _CONNECTOR_TOKENS = {"al"}
 _INTERSECTION_TOKENS = {"y", "esq", "esquina"}
 
 
-def _is_name_token(t):
+def _is_name_token(t: str) -> bool:
     """A real street-name word: alphabetic, and not a connector or street-type."""
     return t.isalpha() and t not in _CONNECTOR_TOKENS and t not in _STREET_TYPE_TOKENS
 
 
-def _tokens(text):
+def _tokens(text: str) -> list[str]:
     return re.sub(r"[.,;:º°#]", " ", text).split()
 
 
@@ -181,14 +182,14 @@ _MONTH_TOKENS = {
 }
 
 
-def _is_year_in_street_name(tokens, i):
+def _is_year_in_street_name(tokens: list[str], i: int) -> bool:
     """True when tokens[i] is the year of a date-named street: "<month> de <year>"
     ("15 de Noviembre de 1889 2400", Issue #25). Deliberately that narrow: a bare
     4-digit number is far more often a real house number ("Mendoza 5235")."""
     return i >= 2 and tokens[i - 1] == "de" and tokens[i - 2] in _MONTH_TOKENS
 
 
-def key_has_house_block(key):
+def key_has_house_block(key: str | None) -> bool:
     """True when an ``address_block_key`` ends in a house-number block.
 
     The block is the key's last token, but only when it is a number that isn't
@@ -201,7 +202,7 @@ def key_has_house_block(key):
     return bool(tokens) and tokens[-1].isdigit() and not _is_year_in_street_name(tokens, len(tokens) - 1)
 
 
-def _house_number_index(tokens):
+def _house_number_index(tokens: list[str]) -> int | None:
     """Index of the house number: the first digit-run AFTER a real street-name
     word (skipping the year of a "<month> de <year>" street name), or None."""
     seen_name = False
@@ -214,7 +215,7 @@ def _house_number_index(tokens):
     return None
 
 
-def _primary_parts(s):
+def _primary_parts(s: str) -> list[str]:
     """The comma-separated parts of ``s`` that hold the street and house number.
 
     Usually just the first part: what follows a comma is a locality or postcode
@@ -237,12 +238,12 @@ def _primary_parts(s):
     return parts[:1]
 
 
-def _primary_segment(s):
+def _primary_segment(s: str) -> str:
     """``_primary_parts`` re-joined into one string ("vega  niceto  cnel al 5800 1")."""
     return " ".join(_primary_parts(s))
 
 
-def _prepare(raw):
+def _prepare(raw: str) -> str:
     """Fold ``raw`` and cut the trailing cross-street clause.
 
     Everything from "e/" (entre) or " entre " onward is secondary context
@@ -253,7 +254,7 @@ def _prepare(raw):
     return re.split(r"\be/|\bentre\b", s, maxsplit=1)[0]
 
 
-def address_block_key(raw):
+def address_block_key(raw: str | None) -> str:
     """Canonical cross-platform key for an address block.
 
     Accent-folds, drops a *known* leading street-type/honorific token and the
@@ -308,7 +309,7 @@ def address_block_key(raw):
     return street
 
 
-def exact_house_number(raw):
+def exact_house_number(raw: str | None) -> int | None:
     """The house number of ``raw`` as an int, only when it is precise; else None.
 
     Reads the same street/number parse as ``address_block_key`` so the two can't

@@ -8,6 +8,14 @@ completed (the gate for delisting, M1 Change #5).
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import Protocol
+
+
+class SiteLike(Protocol):
+    """Read-only site identity used at the adapter boundary."""
+
+    @property
+    def base_url(self) -> str: ...
 
 
 @dataclass
@@ -44,16 +52,16 @@ class ParsedListing:
     amenities: list[str] | None = None
     bathrooms: int | None = None
     main_photo_url: str = ""
-    attribute_sources: dict = field(default_factory=dict)
+    attribute_sources: dict[str, str] = field(default_factory=dict)
 
-    def has_core_fields(self):
+    def has_core_fields(self) -> bool:
         """Minimum needed to treat the card as a real, non-broken listing."""
         return bool(self.publication_id and self.canonical_url and self.operation_type)
 
 
 @dataclass
 class CrawlResult:
-    listings: list = field(default_factory=list)
+    listings: list[ParsedListing] = field(default_factory=list)
     complete: bool = False  # True only if enumeration reached the end cleanly
     pages_fetched: int = 0
     note: str = ""
@@ -67,14 +75,14 @@ class CrawlResult:
 class Adapter(ABC):
     platform = ""
 
-    def __init__(self, site, client):
+    def __init__(self, site: SiteLike, client: object) -> None:
         self.site = site
         self.client = client
 
     @abstractmethod
-    def parse_cards(self, html):
+    def parse_cards(self, html: str) -> list[ParsedListing]:
         """Pure: HTML -> list[ParsedListing]. No network."""
 
     @abstractmethod
-    def crawl(self):
+    def crawl(self) -> CrawlResult:
         """Walk the site and return a CrawlResult."""

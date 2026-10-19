@@ -13,6 +13,7 @@ function Step($Title, [scriptblock]$Cmd) {
 }
 
 Step "ruff" { python -m ruff check . }
+Step "mypy" { python -m mypy }
 Step "web checks" { npm run check }
 Step "makemigrations --check" { python manage.py makemigrations --check --dry-run }
 $env:PW_REQUIRE_CLOUDSTACK = "1"      # a missing emulator is a failure, not a skip
