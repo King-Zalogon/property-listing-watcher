@@ -425,6 +425,21 @@ def test_push_carries_the_latest_fx_quote_of_each_kind(sb, cloud, match_world):
     assert anon.status_code in (401, 403) or anon.json() == []
 
 
+def test_a_project_without_the_fx_table_still_syncs_the_rest(db):
+    from datetime import date
+
+    from watcher.cloud.sync import SyncReport, _push_fx
+    from watcher.models import FxDaily
+
+    FxDaily.objects.create(date=date(2026, 10, 23), kind="mep", buy=1210, sell=1230, source="dolarapi")
+    with cloudstack.LocalSupabase(users={VIEWER: "pw"}, serve_web=False) as isolated:
+        isolated.psql("alter table public.fx_latest rename to fx_latest_later;")
+        report = SyncReport()
+        with CloudClient(isolated.url, isolated.service_key) as client:
+            assert _push_fx(client, report) == 0
+        assert any("20261024000000_fx_latest.sql" in w for w in report.warnings)
+
+
 def test_push_carries_what_is_near_a_listing(sb, cloud, match_world):
     """Issue #236: the nearest subte/tren/metrobús/park columns reach the cloud; a listing with none has nulls."""
     from watcher.models import ListingPlaces
