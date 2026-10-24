@@ -583,6 +583,11 @@ const VIEWER_DICT = {
     "cost.loan":
       "Préstamo de {loan} ({pct}% del precio) a {years} años, TNA {tna}%.",
     "cost.payment": "Primera cuota: {usd} (≈ {ars}); en pesos sigue a la UVA.",
+    "cost.loan_uva":
+      "Préstamo de {loan} (≈ {uva} UVA; {pct}% del precio) a {years} años, TNA {tna}%.",
+    "cost.payment_uva":
+      "Primera cuota: {usd} (≈ {ars}, {uva} UVA); la cuota en UVA es fija y en pesos sigue a la UVA.",
+    "cost.caveat_uva": "UVA de ARS {uva} del {date} (BCRA).",
     "cost.payment_usd": "Primera cuota: {usd}; en pesos sigue a la UVA.",
     "cost.monthly": "Cuota más expensas: {ars} por mes.",
     "cost.cash": "Efectivo necesario (anticipo más gastos): {range}.",
@@ -1176,6 +1181,11 @@ const VIEWER_DICT = {
       "A {loan} loan ({pct}% of the price) over {years} years, {tna}% nominal rate.",
     "cost.payment":
       "First instalment: {usd} (≈ {ars}); in pesos it follows the UVA.",
+    "cost.loan_uva":
+      "A {loan} loan (≈ {uva} UVA; {pct}% of the price) over {years} years, {tna}% nominal rate.",
+    "cost.payment_uva":
+      "First instalment: {usd} (≈ {ars}, {uva} UVA); fixed in UVA, in pesos it follows the UVA.",
+    "cost.caveat_uva": "UVA at ARS {uva} on {date} (BCRA).",
     "cost.payment_usd": "First instalment: {usd}; in pesos it follows the UVA.",
     "cost.monthly": "Instalment plus expensas: {ars} a month.",
     "cost.cash": "Cash needed (down payment plus costs): {range}.",

@@ -34,7 +34,7 @@ import {
 export async function renderListing(id) {
   const seq = routeSeq;
   const [m, points] = await Promise.all([api.listing(id), api.pricePoints(id)]);
-  const [agency, marketRow, comparables, mep] = m
+  const [agency, marketRow, comparables, fx] = m
     ? await Promise.all([
         m.source_agency ? api.agencyBehavior(m.source_agency) : null,
         m.neighborhood && m.cost_per_m2
@@ -43,7 +43,7 @@ export async function renderListing(id) {
         m.neighborhood && m.rooms && m.m2 && m.cost_per_m2
           ? api.comparables(m)
           : null,
-        m.operation_type === "sale" && m.usd_price ? api.mepRate() : null,
+        m.operation_type === "sale" && m.usd_price ? api.fxLatest() : null,
       ])
     : [null, null, null, null];
   if (!m) {
@@ -224,7 +224,7 @@ export async function renderListing(id) {
     ),
     listingFactsSection(m),
     negotiationCard(m, pts, agency, marketRow),
-    costCard(m, mep),
+    costCard(m, fx),
     comparablesCard(m, comparables),
     placesCard(m),
     card,
@@ -491,9 +491,13 @@ function saveCostAssumptions(values) {
   }
 }
 
-export function costCard(m, mepRow) {
+export function costCard(m, fx) {
   if (m.operation_type !== "sale" || !(Number(m.usd_price) > 0)) return null;
+  const mepRow = fx && fx.mep,
+    uvaRow = fx && fx.uva;
   const rate = mepRow ? (Number(mepRow.buy) + Number(mepRow.sell)) / 2 : null;
+  const uvaArs = uvaRow ? Number(uvaRow.sell) : null;
+  const day = (row) => fmtDate(`${row.day}T12:00:00`); // a calendar day, not UTC midnight
   const body = el("div");
   const opts = { ...costAssumptions() };
   const field = (key, label, attrs) => {
@@ -538,6 +542,7 @@ export function costCard(m, mepRow) {
     const costs = closingCosts(m.usd_price, rate, p);
     const loan = mortgage(m.usd_price, rate, {
       ...p,
+      uvaArs,
       incomeArs: opts.incomeArs,
       expensasArs: m.expensas_ars,
     });
@@ -562,7 +567,8 @@ export function costCard(m, mepRow) {
         el(
           "li",
           {},
-          t("cost.loan", {
+          t(loan.loanUva === null ? "cost.loan" : "cost.loan_uva", {
+            uva: num(loan.loanUva),
             loan: usd(loan.loanUsd),
             pct: num(p.loanPct),
             years: num(p.years),
@@ -574,10 +580,14 @@ export function costCard(m, mepRow) {
           {},
           loan.paymentArs === null
             ? t("cost.payment_usd", { usd: usd(loan.paymentUsd) })
-            : t("cost.payment", {
-                usd: usd(loan.paymentUsd),
-                ars: ars(loan.paymentArs),
-              }),
+            : t(
+                loan.paymentUva === null ? "cost.payment" : "cost.payment_uva",
+                {
+                  usd: usd(loan.paymentUsd),
+                  ars: ars(loan.paymentArs),
+                  uva: dec(loan.paymentUva),
+                },
+              ),
         ),
         m.expensas_ars && loan.monthlyArs !== null
           ? el("li", {}, t("cost.monthly", { ars: ars(loan.monthlyArs) }))
@@ -650,11 +660,11 @@ export function costCard(m, mepRow) {
       "p",
       { class: "kind" },
       rate
-        ? t("cost.caveat_rate", {
-            rate: num(rate),
-            date: fmtDate(`${mepRow.day}T12:00:00`), // a calendar day, not UTC midnight
-          })
+        ? t("cost.caveat_rate", { rate: num(rate), date: day(mepRow) })
         : t("cost.caveat_no_rate"),
+      rate && uvaArs
+        ? ` ${t("cost.caveat_uva", { uva: dec(uvaArs), date: day(uvaRow) })}`
+        : null,
     ),
   );
 }

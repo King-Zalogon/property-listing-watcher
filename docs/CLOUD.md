@@ -76,7 +76,10 @@
   notary) to the price and simulates a UVA mortgage (French system; first instalment, cash up front, income check).
   Pesos use the newest MEP quote the laptop pushes to `fx_latest` (one row per kind; viewers read it). Apply
   `supabase/migrations/20261024000000_fx_latest.sql` in the SQL Editor; until then the card shows USD only. The
-  assumptions a person edits are kept in that browser (`localStorage`), never in the database.
+  assumptions a person edits are kept in that browser (`localStorage`), never in the database. The loan and the
+  first instalment are also counted in UVA, with the newest value `cycle` fetches from the BCRA once a day
+  (`UvaDaily`, after the crawl; an unreachable source is a warning) and pushes as the `uva` row of `fx_latest`
+  (apply `20261025000000_fx_latest_uva.sql`; until then the UVA is left out with a note and the dollar still syncs).
 - **Since your last visit** (Issue #159): per person, in `user_state` (`last_visit_at`, and `previous_visit_at` = the
   baseline: when the previous visit began; a load within 30 minutes of the last is the same visit). The Matches page
   counts the open matches that are new or whose price dropped after the baseline (`my_price_drops()`, from the price
