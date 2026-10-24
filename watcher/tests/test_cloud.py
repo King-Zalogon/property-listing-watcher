@@ -413,7 +413,7 @@ def test_push_carries_the_latest_fx_quote_of_each_kind(sb, cloud, match_world):
     FxDaily.objects.create(date=date(2026, 10, 23), kind="oficial", buy=990, sell=1030, source="dolarapi")
     push(cloud)
     with _as(sb, VIEWER) as viewer:
-        got = {r["kind"]: r for r in viewer.get("/fx_latest").json()}
+        got = {r["kind"]: r for r in viewer.get("/fx_latest").json() if r["kind"] != "uva"}   # UVA: its own test
     assert set(got) == {"mep", "oficial"}
     assert got["mep"]["day"] == "2026-10-23" and float(got["mep"]["sell"]) == 1230
     FxDaily.objects.create(date=date(2026, 10, 24), kind="mep", buy=1220, sell=1240, source="dolarapi")
@@ -440,6 +440,7 @@ def test_the_uva_rides_in_fx_latest_and_a_project_without_its_migration_still_ge
     with _as(sb, VIEWER) as viewer:
         got = {r["kind"]: r for r in viewer.get("/fx_latest").json()}
     assert got["uva"]["day"] == "2026-10-24" and float(got["uva"]["sell"]) == 1632.65 and "mep" in got
+    sb.psql("delete from fx_latest where kind = 'uva'")                  # the shared stack: leave no UVA behind
     with cloudstack.LocalSupabase(users={VIEWER: "pw"}, serve_web=False) as isolated:
         isolated.psql("alter table public.fx_latest drop constraint fx_latest_kind_check;"
                       "alter table public.fx_latest add constraint fx_latest_kind_check "
