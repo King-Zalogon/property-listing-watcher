@@ -464,6 +464,28 @@ def test_the_negotiation_card_places_the_price_in_the_barrio_and_states_the_agen
     cloud.psql("delete from agency_behavior")
 
 
+def test_the_listing_page_states_the_total_cost_and_the_assumptions_are_editable(page, cloud):
+    """Issue #237: demo 7002 (USD 78,500) with the demo MEP quote; changing an assumption repaints and is kept."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/2")
+    card = page.locator("section.cost")
+    expect(card.locator("h2")).to_have_text("Total cost")
+    expect(card).to_contain_text("Price plus buying costs: USD 83,")
+    expect(card).to_contain_text("Stamp tax (buyer's half): USD 1,060.")
+    expect(card).to_contain_text("A USD 58,875 loan (75% of the price) over 20 years, 4.5% nominal rate.")
+    expect(card).to_contain_text(re.compile(r"First instalment: USD 372 \(≈ ARS 4\d\d,\d{3}\)"))
+    expect(card).to_contain_text("MEP dollar of 1,225")
+    card.locator("summary").click()
+    page.fill("#cost-years", "30")
+    expect(card).to_contain_text("over 30 years")
+    page.fill("#cost-incomeArs", "1000000")
+    expect(card.locator("li.warn")).to_contain_text("more than a bank usually accepts")
+    page.reload()
+    expect(page.locator("section.cost")).to_contain_text("over 30 years")          # kept in this browser
+    page.evaluate("localStorage.removeItem('pw-cost')")
+
+
 def test_the_listing_page_says_what_is_near_and_a_listing_without_a_location_has_no_card(page, cloud):
     """Issue #236: demo 7002 sits by Plaza Italia (line D); the card is straight-line facts with the licence."""
     _sign_in(page)
