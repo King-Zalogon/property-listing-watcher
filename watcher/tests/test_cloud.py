@@ -402,6 +402,44 @@ def test_push_carries_agency_behaviour_and_drops_agencies_that_fell_under_the_mi
     assert anon.status_code in (401, 403) or anon.json() == []
 
 
+def test_push_carries_the_latest_fx_quote_of_each_kind(sb, cloud, match_world):
+    """Issue #237: the cost card's pesos come from the laptop's newest quote per kind; viewers read it, anon cannot."""
+    from datetime import date
+
+    from watcher.models import FxDaily
+
+    FxDaily.objects.create(date=date(2026, 10, 20), kind="mep", buy=1180, sell=1200, source="old")
+    FxDaily.objects.create(date=date(2026, 10, 23), kind="mep", buy=1210, sell=1230, source="dolarapi")
+    FxDaily.objects.create(date=date(2026, 10, 23), kind="oficial", buy=990, sell=1030, source="dolarapi")
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        got = {r["kind"]: r for r in viewer.get("/fx_latest").json()}
+    assert set(got) == {"mep", "oficial"}
+    assert got["mep"]["day"] == "2026-10-23" and float(got["mep"]["sell"]) == 1230
+    FxDaily.objects.create(date=date(2026, 10, 24), kind="mep", buy=1220, sell=1240, source="dolarapi")
+    push(cloud)                                                          # one row per kind, replaced
+    assert sb.psql("select count(*) || ' ' || max(day) from fx_latest where kind = 'mep'") == "1 2026-10-24"
+    with _as(sb, STRANGER) as stranger:
+        assert stranger.get("/fx_latest").json() == []
+    anon = httpx.get(f"{sb.url}/rest/v1/fx_latest", headers={"apikey": sb.anon_key})
+    assert anon.status_code in (401, 403) or anon.json() == []
+
+
+def test_a_project_without_the_fx_table_still_syncs_the_rest(db):
+    from datetime import date
+
+    from watcher.cloud.sync import SyncReport, _push_fx
+    from watcher.models import FxDaily
+
+    FxDaily.objects.create(date=date(2026, 10, 23), kind="mep", buy=1210, sell=1230, source="dolarapi")
+    with cloudstack.LocalSupabase(users={VIEWER: "pw"}, serve_web=False) as isolated:
+        isolated.psql("alter table public.fx_latest rename to fx_latest_later;")
+        report = SyncReport()
+        with CloudClient(isolated.url, isolated.service_key) as client:
+            assert _push_fx(client, report) == 0
+        assert any("20261024000000_fx_latest.sql" in w for w in report.warnings)
+
+
 def test_push_carries_what_is_near_a_listing(sb, cloud, match_world):
     """Issue #236: the nearest subte/tren/metrobús/park columns reach the cloud; a listing with none has nulls."""
     from watcher.models import ListingPlaces

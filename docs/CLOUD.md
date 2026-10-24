@@ -72,6 +72,11 @@
 - **Sites & runs page** (Issue #184): everyone sees the list of sites (name and address link to the agency) and when
   the laptop last synced; the Run now card, the paused-site banners and the run history are shown to admins only
   (and are not even requested for members). This is hiding in the page, not a database restriction.
+- **Total cost** (Issue #237): the listing page adds the buyer's CABA closing costs (stamp tax, agency commission,
+  notary) to the price and simulates a UVA mortgage (French system; first instalment, cash up front, income check).
+  Pesos use the newest MEP quote the laptop pushes to `fx_latest` (one row per kind; viewers read it). Apply
+  `supabase/migrations/20261024000000_fx_latest.sql` in the SQL Editor; until then the card shows USD only. The
+  assumptions a person edits are kept in that browser (`localStorage`), never in the database.
 - **Since your last visit** (Issue #159): per person, in `user_state` (`last_visit_at`, and `previous_visit_at` = the
   baseline: when the previous visit began; a load within 30 minutes of the last is the same visit). The Matches page
   counts the open matches that are new or whose price dropped after the baseline (`my_price_drops()`, from the price

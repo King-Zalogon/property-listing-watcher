@@ -190,6 +190,13 @@ td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
 .search-form { margin:var(--space-4) 0; }
 .search-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(11rem, 1fr)); gap:0 var(--space-4); }
 .search-grid .wide { grid-column:1 / -1; }
+.cost .cost-total { font-size:1.05rem; font-weight:600; margin:0 0 var(--space-2); }
+.cost h3 { font-size:.95rem; margin:var(--space-4) 0 var(--space-2); }
+.cost li.ok { color:var(--ok-ink); }
+.cost li.warn { color:var(--warn-ink); font-weight:600; }
+.cost-assumptions { margin-top:var(--space-3); }
+.cost-assumptions input[type=checkbox] { width:24px; height:24px; flex:none; }
+.cost-assumptions summary { cursor:pointer; min-height:32px; padding:var(--space-1) 0; width:fit-content; }
 label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(--space-3) 0; }
 .search-actions { display:flex; gap:var(--space-2); flex-wrap:wrap; margin-top:var(--space-3); }
 .request-decision { display:flex; gap:var(--space-2); align-items:center; flex-wrap:wrap; justify-content:flex-end; }

@@ -574,6 +574,36 @@ const VIEWER_DICT = {
     "listing.change_short": "Cambio",
     "listing.first_point": "primera publicación",
     "listing.no_history": "Todavía no hay historial de precios.",
+    "cost.title": "Costo total",
+    "cost.total": "Precio más gastos de compra: {range}.",
+    "cost.stamp": "Sellos (mitad comprador): {range}.",
+    "cost.commission": "Comisión inmobiliaria con IVA (3–4%): {range}.",
+    "cost.notary": "Escribano, certificados e inscripción (1,5–3%): {range}.",
+    "cost.loan_title": "Crédito UVA",
+    "cost.loan":
+      "Préstamo de {loan} ({pct}% del precio) a {years} años, TNA {tna}%.",
+    "cost.payment": "Primera cuota: {usd} (≈ {ars}); en pesos sigue a la UVA.",
+    "cost.payment_usd": "Primera cuota: {usd}; en pesos sigue a la UVA.",
+    "cost.monthly": "Cuota más expensas: {ars} por mes.",
+    "cost.cash": "Efectivo necesario (anticipo más gastos): {range}.",
+    "cost.min_income":
+      "Ingreso que pide el banco (cuota hasta el {ratio}%): {ars}.",
+    "cost.income_ok": "Con tu ingreso, la cuota es el {share}%: entra.",
+    "cost.income_over":
+      "Con tu ingreso, la cuota es el {share}%: supera lo que suele aceptar un banco.",
+    "cost.credit_yes": "La publicación lo marca apto crédito.",
+    "cost.credit_no": "La publicación dice que no es apto crédito.",
+    "cost.assumptions": "Ajustar supuestos",
+    "cost.field.loan_pct": "Préstamo (% del precio)",
+    "cost.field.years": "Plazo (años)",
+    "cost.field.tna": "TNA (%)",
+    "cost.field.income": "Ingreso mensual del hogar (ARS)",
+    "cost.field.single_home":
+      "Es mi vivienda única (exenta de sellos hasta el tope)",
+    "cost.caveat_rate":
+      "Estimación, no una oferta. Pesos al dólar MEP de {rate} del {date}. Sellos: Código Fiscal CABA (2,7% hasta ARS 226,1 M, 3,5% arriba); comisión: tope del 4% para el comprador (Ley 2340).",
+    "cost.caveat_no_rate":
+      "Estimación, no una oferta. Sin cotización del dólar todavía: los sellos van de exento a la alícuota más alta. Comisión: tope del 4% para el comprador (Ley 2340).",
     "places.title": "Cerca de acá",
     "places.subte": "Subte {name}: a {dist}.",
     "places.subte_plain": "Subte: a {dist}.",
@@ -1136,6 +1166,37 @@ const VIEWER_DICT = {
     "listing.change_short": "Change",
     "listing.first_point": "first seen",
     "listing.no_history": "No price history yet.",
+    "cost.title": "Total cost",
+    "cost.total": "Price plus buying costs: {range}.",
+    "cost.stamp": "Stamp tax (buyer's half): {range}.",
+    "cost.commission": "Agency commission incl. VAT (3–4%): {range}.",
+    "cost.notary": "Notary, certificates and registration (1.5–3%): {range}.",
+    "cost.loan_title": "UVA mortgage",
+    "cost.loan":
+      "A {loan} loan ({pct}% of the price) over {years} years, {tna}% nominal rate.",
+    "cost.payment":
+      "First instalment: {usd} (≈ {ars}); in pesos it follows the UVA.",
+    "cost.payment_usd": "First instalment: {usd}; in pesos it follows the UVA.",
+    "cost.monthly": "Instalment plus expensas: {ars} a month.",
+    "cost.cash": "Cash needed (down payment plus costs): {range}.",
+    "cost.min_income":
+      "Income a bank asks for (instalment up to {ratio}%): {ars}.",
+    "cost.income_ok": "With your income, the instalment is {share}%: it fits.",
+    "cost.income_over":
+      "With your income, the instalment is {share}%: more than a bank usually accepts.",
+    "cost.credit_yes": "The listing says it qualifies for a mortgage.",
+    "cost.credit_no": "The listing says it does not qualify for a mortgage.",
+    "cost.assumptions": "Adjust assumptions",
+    "cost.field.loan_pct": "Loan (% of price)",
+    "cost.field.years": "Term (years)",
+    "cost.field.tna": "Nominal rate (%)",
+    "cost.field.income": "Monthly household income (ARS)",
+    "cost.field.single_home":
+      "It is my only home (stamp tax exempt up to the threshold)",
+    "cost.caveat_rate":
+      "An estimate, not an offer. Pesos at the MEP dollar of {rate} on {date}. Stamp tax: CABA tax code (2.7% up to ARS 226.1M, 3.5% above); commission: 4% cap for the buyer (Ley 2340).",
+    "cost.caveat_no_rate":
+      "An estimate, not an offer. No dollar quote yet: the stamp tax spans from exempt to the higher rate. Commission: 4% cap for the buyer (Ley 2340).",
     "places.title": "Nearby",
     "places.subte": "Subte {name}: {dist} away.",
     "places.subte_plain": "Subte: {dist} away.",

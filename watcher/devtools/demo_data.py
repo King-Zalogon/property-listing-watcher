@@ -119,6 +119,7 @@ def build_demo_data():
         page_url="https://elitepropiedades.com.ar/venta/")
 
     _demo_market(now)
+    _demo_fx(now)
 
     SearchCriteria.objects.create(
         name="Villa Urquiza — venta USD 45–80k", neighborhoods=["Villa Urquiza"],
@@ -262,6 +263,14 @@ def _demo_market(now):
                 week_end=end, barrio=barrio, kind="", active=active + i if med else active, usd_m2_median=med,
                 usd_m2_p25=med * 0.88 if med else None, usd_m2_p75=med * 1.12 if med else None,
                 new=2 + i % 3, removed=1 + i % 2, cut_share=cuts, dom_median_days=dom)
+
+
+def _demo_fx(now):
+    """Today's MEP and official quotes (Issue #237): the cost card shows pesos from the MEP one."""
+    from ..models import FxDaily
+
+    FxDaily.objects.create(date=now.date(), kind="mep", buy=1215, sell=1235, source="demo")
+    FxDaily.objects.create(date=now.date(), kind="oficial", buy=995, sell=1035, source="demo")
 
 
 def _demo_runs(sites, now):

@@ -314,6 +314,32 @@ def _push_agency_behavior(client, report):
         return 0
 
 
+def fx_rows():
+    """The latest stored quote of each kind (Issue #237) as cloud rows."""
+    from ..models import FxDaily
+
+    now, rows = timezone.now(), []
+    for kind in FxDaily.Kind.values:
+        fx = FxDaily.objects.filter(kind=kind).order_by("-date").first()
+        if fx:
+            rows.append(_row(kind=kind, day=fx.date.isoformat(), buy=fx.buy, sell=fx.sell, source=fx.source,
+                             synced_at=now))
+    return rows
+
+
+def _push_fx(client, report):
+    """Upsert the latest quotes; a project without the table (migration 20261024000000) gets a note."""
+    rows = fx_rows()
+    if not rows:
+        return 0
+    try:
+        return client.upsert("fx_latest", rows, on_conflict="kind")
+    except CloudError as exc:
+        report.warnings.append("FX quotes not pushed: apply supabase/migrations/20261024000000_fx_latest.sql "
+                               f"in the SQL Editor ({str(exc)[:120]})")
+        return 0
+
+
 def price_point_rows(since):
     """Change points for listings observed since ``since`` (all when None)."""
     obs = Observation.objects.all()
@@ -471,6 +497,7 @@ def push(client, report=None):
     report.pushed["market_index"] = _push_market_index(client, report)
     report.pushed["agency_behavior"] = _push_agency_behavior(client, report)
     report.pushed["site_run_metrics"] = _push_site_run_metrics(client, report)
+    report.pushed["fx_latest"] = _push_fx(client, report)
     owner = owner_id(client, report)
     if owner:
         # The database needs to know who runs the laptop: that person is an admin (Issue #162).
