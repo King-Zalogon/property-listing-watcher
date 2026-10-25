@@ -413,7 +413,7 @@ def test_push_carries_the_latest_fx_quote_of_each_kind(sb, cloud, match_world):
     FxDaily.objects.create(date=date(2026, 10, 23), kind="oficial", buy=990, sell=1030, source="dolarapi")
     push(cloud)
     with _as(sb, VIEWER) as viewer:
-        got = {r["kind"]: r for r in viewer.get("/fx_latest").json()}
+        got = {r["kind"]: r for r in viewer.get("/fx_latest").json() if r["kind"] != "uva"}   # UVA: its own test
     assert set(got) == {"mep", "oficial"}
     assert got["mep"]["day"] == "2026-10-23" and float(got["mep"]["sell"]) == 1230
     FxDaily.objects.create(date=date(2026, 10, 24), kind="mep", buy=1220, sell=1240, source="dolarapi")
@@ -423,6 +423,33 @@ def test_push_carries_the_latest_fx_quote_of_each_kind(sb, cloud, match_world):
         assert stranger.get("/fx_latest").json() == []
     anon = httpx.get(f"{sb.url}/rest/v1/fx_latest", headers={"apikey": sb.anon_key})
     assert anon.status_code in (401, 403) or anon.json() == []
+
+
+def test_the_uva_rides_in_fx_latest_and_a_project_without_its_migration_still_gets_the_dollar(sb, cloud, db):
+    """Issue #237: the newest UVA value is the 'uva' row; before 20261025000000 the check refuses that kind,
+    and only the UVA is lost (with a note)."""
+    from datetime import date
+
+    from watcher.cloud.sync import SyncReport, _push_fx
+    from watcher.models import FxDaily, UvaDaily
+
+    FxDaily.objects.create(date=date(2026, 10, 23), kind="mep", buy=1210, sell=1230, source="dolarapi")
+    UvaDaily.objects.create(date=date(2026, 10, 22), value="1630.12")
+    UvaDaily.objects.create(date=date(2026, 10, 24), value="1632.65")
+    push(cloud)
+    with _as(sb, VIEWER) as viewer:
+        got = {r["kind"]: r for r in viewer.get("/fx_latest").json()}
+    assert got["uva"]["day"] == "2026-10-24" and float(got["uva"]["sell"]) == 1632.65 and "mep" in got
+    sb.psql("delete from fx_latest where kind = 'uva'")                  # the shared stack: leave no UVA behind
+    with cloudstack.LocalSupabase(users={VIEWER: "pw"}, serve_web=False) as isolated:
+        isolated.psql("alter table public.fx_latest drop constraint fx_latest_kind_check;"
+                      "alter table public.fx_latest add constraint fx_latest_kind_check "
+                      "check (kind in ('oficial', 'mep', 'blue'));")
+        report = SyncReport()
+        with CloudClient(isolated.url, isolated.service_key) as client:
+            assert _push_fx(client, report) == 1
+        assert isolated.psql("select string_agg(kind, ',') from fx_latest") == "mep"
+        assert any("20261025000000_fx_latest_uva.sql" in w for w in report.warnings)
 
 
 def test_a_project_without_the_fx_table_still_syncs_the_rest(db):

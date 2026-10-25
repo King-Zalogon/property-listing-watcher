@@ -9,7 +9,8 @@
 // - Notary (escribano) fees, certificates and registration: typically 1.5-3% of the price, IVA included.
 // A UVA mortgage is a French-system loan whose capital is counted in UVA: the instalment is constant in UVA and
 // its pesos follow the index. At today's UVA and dollar the first instalment is the same French payment, so it is
-// computed in USD and shown in pesos at the MEP rate when the laptop has pushed one.
+// computed in USD and shown in pesos at the MEP rate, and in UVA at the BCRA's newest value, when the laptop has
+// pushed them.
 
 export const COST_DEFAULTS = Object.freeze({
   stampLowPct: 2.7, // Sellos CABA up to the threshold
@@ -116,6 +117,8 @@ export function mortgage(priceUsd, arsPerUsd, opts = {}) {
   // In whole pesos, as a bank's simulator shows it; the income figures follow from that rounded instalment.
   const paymentArs =
     rate && paymentUsd !== null ? Math.round(paymentUsd * rate) : null;
+  // In UVA (the unit the loan is actually counted in), with the newest UVA value; null without one.
+  const uva = rate && Number(opts.uvaArs) > 0 ? Number(opts.uvaArs) : null;
   const expensas =
     Number(opts.expensasArs) > 0 ? Number(opts.expensasArs) : null;
   const income = Number(opts.incomeArs) > 0 ? Number(opts.incomeArs) : null;
@@ -124,6 +127,9 @@ export function mortgage(priceUsd, arsPerUsd, opts = {}) {
     months,
     paymentUsd: paymentUsd === null ? null : round2(paymentUsd),
     paymentArs,
+    loanUva: uva ? Math.round((loanUsd * rate) / uva) : null,
+    paymentUva:
+      uva && paymentUsd !== null ? round2((paymentUsd * rate) / uva) : null,
     monthlyArs:
       paymentArs === null ? null : Math.round(paymentArs + (expensas || 0)),
     cashLowUsd: round2(price - loanUsd + costs.costsLow),

@@ -25,7 +25,7 @@ from watcher.cloud.state import StateLease, publish_snapshot, restore_snapshot
 from watcher.cloud.sync import SyncReport, pull, push
 from watcher.market import index as market
 from watcher.models import WatchRun
-from watcher.services import crawl_lock, preflight
+from watcher.services import crawl_lock, preflight, uva
 from watcher.services.currency import backfill, backfill_due, mark_backfilled
 from watcher.valuation.service import valuation_due
 
@@ -175,6 +175,8 @@ class Command(BaseCommand):
                         self._step("geocode", failures, self._geocode)
             if not opts["no_crawl"] and backfill_due():
                 self._step("fx history", failures, self._fx_history)
+            if not opts["no_crawl"] and uva.due():
+                self._step("uva", failures, self._uva)
         except crawl_lock.CrawlBusy as exc:
             self.stdout.write(self.style.WARNING(f"{exc} Skipping site requests and crawl this cycle."))
 
@@ -206,6 +208,18 @@ class Command(BaseCommand):
         added = sum(n for *_, n in backfill())
         mark_backfilled()
         return f"{added} day(s) of official/MEP/blue quotes added"
+
+    def _uva(self):
+        """The UVA index for the viewer's mortgage simulator (Issue #237): one request to the BCRA, once a day,
+        after the crawl and never during it. The UVA is optional (the card falls back to USD and pesos), so an
+        unreachable source is a warning, not a failed cycle; it is not marked, so the next cycle asks again."""
+        try:
+            days, added = uva.refresh()
+        except Exception as exc:
+            logs.event("uva_unavailable", error=f"{type(exc).__name__}: {exc}"[:300])
+            return f"UVA not refreshed ({type(exc).__name__}: {str(exc)[:120]}); the stored value stays in use"
+        uva.mark_refreshed()
+        return f"{added} new UVA day(s) ({days} in the response)"
 
     def _geocode(self):
         """A few new addresses per cycle (Issue #224); the backfill is geocode_listings."""

@@ -327,17 +327,36 @@ def fx_rows():
     return rows
 
 
+def uva_row():
+    """The newest UVA value (Issue #237) as an fx_latest row (ARS per UVA in both buy and sell), or None."""
+    from ..models import UvaDaily
+
+    u = UvaDaily.objects.order_by("-date").first()
+    if u is None:
+        return None
+    return _row(kind="uva", day=u.date.isoformat(), buy=u.value, sell=u.value, source=u.source,
+                synced_at=timezone.now())
+
+
 def _push_fx(client, report):
-    """Upsert the latest quotes; a project without the table (migration 20261024000000) gets a note."""
+    """Upsert the latest quotes, then the UVA in its own call: a project that has fx_latest but not yet the
+    migration that admits 'uva' (20261025000000) still gets the dollar. A missing table or kind is a note."""
+    written = 0
     rows = fx_rows()
-    if not rows:
-        return 0
     try:
-        return client.upsert("fx_latest", rows, on_conflict="kind")
+        written += client.upsert("fx_latest", rows, on_conflict="kind") if rows else 0
     except CloudError as exc:
         report.warnings.append("FX quotes not pushed: apply supabase/migrations/20261024000000_fx_latest.sql "
                                f"in the SQL Editor ({str(exc)[:120]})")
         return 0
+    row = uva_row()
+    if row:
+        try:
+            written += client.upsert("fx_latest", [row], on_conflict="kind")
+        except CloudError as exc:
+            report.warnings.append("UVA not pushed: apply supabase/migrations/20261025000000_fx_latest_uva.sql "
+                                   f"in the SQL Editor ({str(exc)[:120]})")
+    return written
 
 
 def price_point_rows(since):

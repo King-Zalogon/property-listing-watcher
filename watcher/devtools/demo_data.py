@@ -266,11 +266,13 @@ def _demo_market(now):
 
 
 def _demo_fx(now):
-    """Today's MEP and official quotes (Issue #237): the cost card shows pesos from the MEP one."""
-    from ..models import FxDaily
+    """Today's MEP and official quotes and the UVA (Issue #237): the cost card shows pesos from the MEP one and
+    counts the loan in UVA."""
+    from ..models import FxDaily, UvaDaily
 
     FxDaily.objects.create(date=now.date(), kind="mep", buy=1215, sell=1235, source="demo")
     FxDaily.objects.create(date=now.date(), kind="oficial", buy=995, sell=1035, source="demo")
+    UvaDaily.objects.create(date=now.date(), value=1632.65, source="demo")
 
 
 def _demo_runs(sites, now):

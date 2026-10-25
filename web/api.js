@@ -275,10 +275,11 @@ export const api = {
   },
   // How an agency usually behaves on price (Issue #235) and where a barrio's USD/m2 sits this week. Both are
   // optional: null when the laptop has not pushed them (or the migration is not applied yet).
-  // The latest MEP quote the laptop pushed (Issue #237): pesos on the cost card. Null when none (or no table yet).
-  mepRate: async () => {
-    const rows = await rest("/fx_latest?kind=eq.mep").catch(() => []);
-    return rows[0] || null;
+  // The latest MEP quote and UVA value the laptop pushed (Issue #237), as { mep, uva }: pesos and UVA on the
+  // cost card. Either is missing when not pushed yet (or the table is not there).
+  fxLatest: async () => {
+    const rows = await rest("/fx_latest?kind=in.(mep,uva)").catch(() => []);
+    return Object.fromEntries(rows.map((r) => [r.kind, r]));
   },
   agencyBehavior: async (agency) => {
     const rows = await rest(

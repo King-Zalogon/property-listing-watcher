@@ -616,3 +616,17 @@ test("mortgage: cash up front, the monthly outlay with expensas, and the income 
 function stampDefaults() {
   return { ...COST_DEFAULTS };
 }
+
+test("mortgage in UVA: the loan and a fixed instalment counted in UVA, only with a dollar rate and a UVA value", () => {
+  // calcularsueldo.com.ar again: 45,652.13 UVA at TNA 8.5% over 30 years -> 351.03 UVA a month.
+  const sim = mortgage(45652.13, 1000, {
+    loanPct: 100,
+    years: 30,
+    tnaPct: 8.5,
+    uvaArs: 1000,
+  });
+  assert.equal(sim.loanUva, 45652);
+  assert.equal(sim.paymentUva, 351.03);
+  assert.equal(mortgage(45652.13, null, { uvaArs: 1000 }).loanUva, null);
+  assert.equal(mortgage(45652.13, 1000, {}).paymentUva, null);
+});
