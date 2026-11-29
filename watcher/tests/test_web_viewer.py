@@ -841,7 +841,11 @@ def test_the_viewer_is_translated_across_sections_in_spanish(new_context, cloud)
     ctx, pg = _fresh_spanish_page(new_context, cloud, *cloudstack.DEMO_VIEWER)
     pg.wait_for_selector("article.match")
     expect(pg.locator("header.topbar a[data-nav=matches]")).to_contain_text("Coincidencias")
-    assert pg.locator("header.topbar").get_by_role("link", name="Volver a Zalonline").count() == 1
+    pg.locator("#menu-btn").click()
+    expect(pg.locator("#menu-btn")).to_have_text("Menú")
+    expect(pg.locator("header.topbar").get_by_role("menuitem", name="Volver a Zalonline")).to_have_count(1)
+    expect(pg.get_by_role("menuitem", name="Cerrar sesión")).to_be_visible()
+    pg.keyboard.press("Escape")
     expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "EN — Cambiar idioma")
     expect(pg.locator("footer [data-i18n='footer.copy']")).to_contain_text("Visor privado")
     assert pg.locator("#app-version").count() == 1
