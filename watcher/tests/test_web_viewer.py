@@ -1097,7 +1097,7 @@ def test_sites_page_shows_the_laptop_and_the_last_run(page, cloud):
     card = page.locator("section.run-now")
     expect(card).to_contain_text("Laptop last checked in")
     expect(card).to_contain_text("Last run finished")
-    expect(card).to_contain_text("Hakim: 40 listings checked, 2 new, 1 price changes")
+    expect(card).to_contain_text("Hakim: 40 listings checked, 2 new, 1 price change")
     expect(card.get_by_role("button", name="Run now")).to_be_enabled()
 
 
