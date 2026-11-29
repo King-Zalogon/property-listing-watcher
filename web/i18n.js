@@ -328,6 +328,7 @@ const VIEWER_DICT = {
     "nav.sites": "Sitios y corridas",
     "nav.requests": "Proponer un sitio",
     "nav.account": "Cuenta",
+    "nav.menu": "Menú",
     "nav.main": "Navegación principal",
     "nav.lang_title": "Cambiar idioma",
     "nav.toggle_theme": "Cambiar entre tema claro y oscuro",
@@ -386,7 +387,8 @@ const VIEWER_DICT = {
     "matches.show_seen_title":
       "Mostrando solo las publicaciones no vistas. Activá para volver a mostrar las vistas.",
     "matches.since": "Desde tu última visita",
-    "matches.new": "nuevas",
+    "matches.new_one": "nueva",
+    "matches.new_many": "nuevas",
     "matches.price_drop_one": "baja de precio",
     "matches.price_drop_many": "bajas de precio",
     "matches.show_all": "mostrar todas las coincidencias",
@@ -836,7 +838,8 @@ const VIEWER_DICT = {
     "footer.copy":
       "Visor privado · los datos se sincronizan desde la computadora · los enlaces abren las publicaciones originales.",
     "common.no_address": "Sin dirección",
-    "matches.new_since_visit": "{count} nuevas desde tu última visita",
+    "matches.new_since_visit_one": "{count} nueva desde tu última visita",
+    "matches.new_since_visit_many": "{count} nuevas desde tu última visita",
     "matches.reverse_hint": "Cambiar el sentido del orden",
     "matches.listing_one": "publicación",
     "matches.listing_many": "publicaciones",
@@ -866,7 +869,13 @@ const VIEWER_DICT = {
     "time.never": "nunca",
     "time.now": "ahora",
     "msg.checked":
-      "{site}: {seen} publicaciones revisadas, {new} nuevas, {changes} cambios de precio",
+      "{site}: {seen} {seen_word}, {new} {new_word}, {changes} {changes_word}",
+    "msg.checked.seen_one": "publicación revisada",
+    "msg.checked.seen_many": "publicaciones revisadas",
+    "msg.checked.new_one": "nueva",
+    "msg.checked.new_many": "nuevas",
+    "msg.checked.changes_one": "cambio de precio",
+    "msg.checked.changes_many": "cambios de precio",
     "msg.skipped": "{site}: omitido (ya estaba pausado)",
     "msg.anomaly": "{site}: anomalía al leer publicaciones, pausado",
     "msg.failed": "{site}: falló ({error})",
@@ -954,6 +963,7 @@ const VIEWER_DICT = {
     "nav.sites": "Sites & runs",
     "nav.requests": "Add a site",
     "nav.account": "Account",
+    "nav.menu": "Menu",
     "nav.main": "Main navigation",
     "nav.lang_title": "Change language",
     "nav.toggle_theme": "Toggle light / dark theme",
@@ -1008,7 +1018,8 @@ const VIEWER_DICT = {
     "matches.show_seen_title":
       "Showing only unseen listings. Click to show seen ones again.",
     "matches.since": "Since your last visit",
-    "matches.new": "new",
+    "matches.new_one": "new",
+    "matches.new_many": "new",
     "matches.price_drop_one": "price drop",
     "matches.price_drop_many": "price drops",
     "matches.show_all": "show all matches",
@@ -1445,7 +1456,8 @@ const VIEWER_DICT = {
     "footer.copy":
       "Private viewer · data is synced from the laptop · links open the original listings.",
     "common.no_address": "No address",
-    "matches.new_since_visit": "{count} new since your last visit",
+    "matches.new_since_visit_one": "{count} new since your last visit",
+    "matches.new_since_visit_many": "{count} new since your last visit",
     "matches.reverse_hint": "Change sort direction",
     "matches.listing_one": "listing",
     "matches.listing_many": "listings",
@@ -1475,7 +1487,13 @@ const VIEWER_DICT = {
     "time.never": "never",
     "time.now": "just now",
     "msg.checked":
-      "{site}: {seen} listings checked, {new} new, {changes} price changes",
+      "{site}: {seen} {seen_word}, {new} {new_word}, {changes} {changes_word}",
+    "msg.checked.seen_one": "listing checked",
+    "msg.checked.seen_many": "listings checked",
+    "msg.checked.new_one": "new",
+    "msg.checked.new_many": "new",
+    "msg.checked.changes_one": "price change",
+    "msg.checked.changes_many": "price changes",
     "msg.skipped": "{site}: skipped (already paused)",
     "msg.anomaly": "{site}: parse anomaly, paused",
     "msg.failed": "{site}: failed ({error})",
@@ -1555,8 +1573,24 @@ const STORED_MESSAGES = [
   ],
 ];
 
+/**
+ * Pick the singular (`<key>_one`, count 1) or plural (`<key>_many`, any other count, 0 included) form.
+ * Spanish and English share this rule; extra `vars` fill the placeholders and `{count}` is always set.
+ * @param {string} key
+ * @param {number} count
+ * @param {Record<string, string | number>} [vars]
+ * @param {string} [lang]
+ */
+export function tn(key, count, vars = {}, lang = getLang()) {
+  return t(
+    count === 1 ? `${key}_one` : `${key}_many`,
+    { count, ...vars },
+    lang,
+  );
+}
+
 export function localizeStored(text, lang = getLang()) {
-  if (!text || lang === "en") return text || "";
+  if (!text) return "";
   return text
     .split(" | ")
     .map((part) => {
@@ -1567,14 +1601,26 @@ export function localizeStored(text, lang = getLang()) {
         body = body.slice(0, -" (incomplete)".length);
       }
       for (const [re, key, names] of STORED_MESSAGES) {
+        // English is stored as is, except the counts line, which gets its singular forms.
+        if (lang === "en" && key !== "msg.checked") continue;
         const m = body.match(re);
         if (!m) continue;
         const vars = {};
         names.forEach((n, i) => (vars[n] = m[i + 1]));
+        if (key === "msg.checked") {
+          for (const n of ["seen", "new", "changes"])
+            vars[`${n}_word`] = tn(
+              `msg.checked.${n}`,
+              Number(vars[n]),
+              {},
+              lang,
+            );
+        }
         return (
           t(key, vars, lang) + (incomplete ? t("msg.incomplete", {}, lang) : "")
         );
       }
+      if (lang === "en") return part;
       const np = part.match(
         /^(\d+) of (\d+) cards had a price\W+selector drift\?( Paused until reviewed\.)?$/,
       );

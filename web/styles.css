@@ -49,6 +49,17 @@ textarea:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--accen
 .topbar nav a:hover { background:var(--bg-2); color:var(--text-0); text-decoration:none; }
 .topbar nav a.active { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
 .topbar-end { display:flex; gap:var(--space-2); align-items:center; }
+.menu { position:relative; }
+.menu-btn::after { content:"\25BE"; margin-left:var(--space-1); }
+.menu-btn.active { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
+.menu-list { position:absolute; right:0; top:calc(100% + var(--space-1)); min-width:10rem; display:flex; flex-direction:column;
+             background:var(--bg-1); border:1px solid var(--border-strong); border-radius:var(--radius); box-shadow:var(--shadow);
+             padding:var(--space-1); z-index:30; }
+.menu-list[hidden] { display:none; }
+.menu-list a { color:var(--text-1); padding:var(--space-2) var(--space-3); border-radius:var(--radius); min-height:40px;
+               display:flex; align-items:center; }
+.menu-list a:hover, .menu-list a:focus-visible { background:var(--bg-2); color:var(--text-0); text-decoration:none; }
+.menu-list a.active { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
 
 main { max-width:1180px; margin:var(--space-6) auto; padding:0 var(--space-6); outline:none; }
 .app-version { margin:var(--space-1) 0 0; }

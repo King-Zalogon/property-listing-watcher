@@ -1219,10 +1219,43 @@ def test_a_member_deletes_her_data_from_the_account_page_and_the_owner_is_sent_t
 # -- #303: authenticated feedback, drafts and server-derived quota ---------------
 
 
+def _menu_open(page, name):
+    """Open the header menu (Feedback and Account live in it) and follow one of its items."""
+    page.locator("#menu-btn").click()
+    page.locator(f"#menu-list [data-nav={name}]").click()
+
+
+def test_header_menu_keyboard_escape_returns_focus_and_marks_current_page(page, cloud):
+    _sign_in(page)
+    button, menu = page.locator("#menu-btn"), page.locator("#menu-list")
+    expect(button).to_have_attribute("aria-expanded", "false")
+    expect(button).to_be_visible()
+    expect(menu).to_be_hidden()
+    expect(page.locator("header.topbar nav [data-nav=feedback]")).to_have_count(0)
+    button.focus()
+    page.keyboard.press("ArrowDown")
+    expect(button).to_have_attribute("aria-expanded", "true")
+    expect(page.locator("#menu-list [data-nav=feedback]")).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    expect(page.locator("#menu-list [data-nav=account]")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+    expect(button).to_be_focused()
+    expect(button).to_have_attribute("aria-expanded", "false")
+    button.click()
+    page.locator("#menu-list [data-nav=account]").click()
+    expect(menu).to_be_hidden()
+    expect(page.locator("#menu-list [data-nav=account]")).to_have_attribute("aria-current", "page")
+    expect(button).to_have_class(re.compile(r"\bactive\b"))
+    button.click()
+    page.locator("h1").first.click()  # a click elsewhere closes it too
+    expect(menu).to_be_hidden()
+
+
 def _feedback_open(page, cloud):
     cloud.psql("truncate public.feedback, pw_feedback.quota cascade;")
     _sign_in(page)
-    page.locator("[data-nav=feedback]").click()
+    _menu_open(page, "feedback")
     expect(page.locator("#feedback-form-title")).to_be_visible()
     expect(page.locator(".feedback-quota")).to_have_text("0 of 10 messages sent today")
 
@@ -1284,8 +1317,8 @@ def test_feedback_browser_quota_race_preserves_text_and_load_failure_retry(page,
     expect(page.get_by_role("button", name="Send feedback", exact=True)).to_be_disabled()
     assert page.locator(".feedback-item").count() == 0
     page.route("**/rest/v1/rpc/feedback_quota", lambda route: route.abort())
-    page.locator("[data-nav=account]").click()
-    page.locator("[data-nav=feedback]").click()
+    _menu_open(page, "account")
+    _menu_open(page, "feedback")
     expect(page.locator("[role=alert]")).to_contain_text("could not load")
     expect(page.locator("#feedback-message")).to_have_value("Send tomorrow")
     page.unroute("**/rest/v1/rpc/feedback_quota")
@@ -1295,11 +1328,11 @@ def test_feedback_browser_quota_race_preserves_text_and_load_failure_retry(page,
 
 def test_feedback_browser_member_cannot_see_owner_messages_or_draft(open_as, cloud):
     owner = open_as(EMAIL, PASSWORD)
-    owner.locator("[data-nav=feedback]").click()
+    _menu_open(owner, "feedback")
     expect(owner.locator(".feedback-item")).to_have_count(6)
     owner.locator("#feedback-message").fill("Private unsent owner draft")
     member = open_as(*cloudstack.DEMO_MEMBER)
-    member.locator("[data-nav=feedback]").click()
+    _menu_open(member, "feedback")
     expect(member.locator(".feedback-item")).to_have_count(0)
     expect(member.locator("#feedback-message")).to_have_value("")
     expect(member.locator(".feedback-quota")).to_have_text("0 of 10 messages sent today")
@@ -1344,7 +1377,7 @@ def test_feedback_allowance_resets_after_session_refresh(page, cloud):
 
     page.route("**/rest/v1/rpc/feedback_quota", quota_response)
     _sign_in(page)
-    page.locator("[data-nav=feedback]").click()
+    _menu_open(page, "feedback")
     expect(page.locator(".feedback-quota")).to_have_text("You have sent all 10 messages today")
     # Exercise a real auth refresh before the scheduled allowance reset.
     page.evaluate("""async () => {

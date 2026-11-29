@@ -83,6 +83,13 @@ async function renderRoute() {
       }
     } else a.removeAttribute("aria-current");
   });
+  // The menu button is lit while one of its pages is open.
+  document
+    .getElementById("menu-btn")
+    .classList.toggle(
+      "active",
+      section === "feedback" || section === "account",
+    );
   try {
     if (path.startsWith("/listing/"))
       await loadView(

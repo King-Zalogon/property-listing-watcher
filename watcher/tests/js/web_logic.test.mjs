@@ -638,7 +638,7 @@ test("stored run summaries are localized without a doubled 'hace'", async () => 
       "Hakim: 40 listings checked, 2 new, 1 price changes (incomplete)",
       "es",
     ),
-    "Hakim: 40 publicaciones revisadas, 2 nuevas, 1 cambios de precio (incompleto)",
+    "Hakim: 40 publicaciones revisadas, 2 nuevas, 1 cambio de precio (incompleto)",
   );
   assert.match(
     localizeStored(
@@ -655,4 +655,43 @@ test("stored run summaries are localized without a doubled 'hace'", async () => 
     );
     assert.ok(!/hace \{when\}/.test(t(k, {}, "es")), k);
   }
+});
+
+test("plural helper picks singular only for exactly 1 (0, 1, 2) in ES and EN", async () => {
+  const { tn } = await import("../../../web/i18n.js");
+  for (const [lang, one, many] of [
+    ["es", "1 nueva desde tu última visita", "nuevas desde tu última visita"],
+    ["en", "1 new since your last visit", "new since your last visit"],
+  ]) {
+    assert.equal(tn("matches.new_since_visit", 1, {}, lang), one);
+    assert.equal(tn("matches.new_since_visit", 0, {}, lang), `0 ${many}`);
+    assert.equal(tn("matches.new_since_visit", 2, {}, lang), `2 ${many}`);
+  }
+  assert.equal(tn("listing.price_change", 1, {}, "es"), "1 cambio de precio");
+  assert.equal(tn("listing.price_change", 0, {}, "es"), "0 cambios de precio");
+  assert.equal(tn("listing.price_change", 2, {}, "en"), "2 price changes");
+  assert.equal(tn("listing.price_change", 1, {}, "en"), "1 price change");
+});
+
+test("stored run summary uses singular forms for 1 in ES and EN", async () => {
+  const { localizeStored } = await import("../../../web/i18n.js");
+  const line = (a, b, c) =>
+    `Hakim: ${a} listings checked, ${b} new, ${c} price changes`;
+  assert.equal(
+    localizeStored(line(1, 1, 1), "es"),
+    "Hakim: 1 publicación revisada, 1 nueva, 1 cambio de precio",
+  );
+  assert.equal(
+    localizeStored(line(0, 0, 0), "es"),
+    "Hakim: 0 publicaciones revisadas, 0 nuevas, 0 cambios de precio",
+  );
+  assert.equal(localizeStored(line(2, 2, 2), "en"), line(2, 2, 2));
+  assert.equal(
+    localizeStored(line(1, 1, 1), "en"),
+    "Hakim: 1 listing checked, 1 new, 1 price change",
+  );
+  assert.equal(
+    localizeStored(line(0, 0, 0) + " (incomplete)", "en"),
+    line(0, 0, 0) + " (incomplete)",
+  );
 });

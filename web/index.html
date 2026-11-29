@@ -34,10 +34,15 @@
       <a href="#/searches" data-nav="searches" data-i18n="nav.searches">Searches</a>
       <a href="#/sites" data-nav="sites" data-i18n="nav.sites">Sites &amp; runs</a>
       <a href="#/requests" data-nav="requests" data-i18n="nav.requests">Add a site</a>
-      <a href="#/feedback" data-nav="feedback" data-i18n="nav.feedback">Feedback</a>
-      <a href="#/account" data-nav="account" data-i18n="nav.account">Account</a>
     </nav>
     <div class="topbar-end">
+      <div class="menu" id="user-menu">
+        <button class="btn btn-small menu-btn" type="button" id="menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-list" data-i18n="nav.menu">Menu</button>
+        <div class="menu-list" id="menu-list" role="menu" aria-labelledby="menu-btn" hidden>
+          <a role="menuitem" href="#/feedback" data-nav="feedback" data-i18n="nav.feedback">Feedback</a>
+          <a role="menuitem" href="#/account" data-nav="account" data-i18n="nav.account">Account</a>
+        </div>
+      </div>
       <button class="btn btn-small btn-primary" type="button" id="run-request" data-i18n="run.request" hidden>Run now</button>
       <button class="btn btn-small" type="button" id="lang-toggle" aria-label="EN — Cambiar idioma" title="Cambiar idioma" data-i18n-title="nav.lang_title">EN</button>
       <button class="icon-btn" type="button" id="theme-toggle" aria-label="Toggle light / dark theme" title="Light / dark" data-i18n-aria="nav.toggle_theme" data-i18n-title="nav.theme_title">🌓</button>
