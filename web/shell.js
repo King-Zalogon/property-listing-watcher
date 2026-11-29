@@ -1,6 +1,7 @@
 import { api, currentUserId, isSignedIn, signIn, signOut } from "./api.js";
 import { t } from "./i18n.js";
-import { el, mount, num } from "./ui.js";
+import { el, mount, num, toast } from "./ui.js";
+import { runBlock, runErrorMessage } from "./run-request.js";
 import { main, topbar, route } from "./runtime.js";
 
 export const ZALONLINE_WORKSPACE_URL = "https://zalonline.vercel.app/";
@@ -58,6 +59,53 @@ export async function renderNewBadge(force = false) {
   slot.textContent = n > 0 ? String(n) : "";
   slot.title = n > 0 ? t("matches.new_since_visit", { count: num(n) }) : "";
 }
+
+// ---- run request (header button, admins only) -------------------------------------------------
+
+/** @type {{user: string | null, admin: boolean}} */
+let adminCache = { user: null, admin: false };
+
+// Show the header's "run now" button to admins only (the database enforces it; this hides the control).
+export async function renderRunButton() {
+  const button = document.getElementById("run-request");
+  if (!button) return;
+  if (!isSignedIn()) {
+    button.hidden = true;
+    return;
+  }
+  const user = currentUserId();
+  if (adminCache.user !== user) {
+    const admin = await api.isAdmin().catch(() => false);
+    if (user !== currentUserId()) return; // signed out or switched while asking
+    adminCache = { user, admin };
+  }
+  button.hidden = !adminCache.admin;
+}
+
+const runButton = document.getElementById("run-request");
+if (runButton)
+  runButton.addEventListener("click", async () => {
+    runButton.toggleAttribute("disabled", true);
+    try {
+      const [req, cancelledAt] = await Promise.all([
+        api.lastRunRequest(),
+        api.lastCancelledRunAt().catch(() => null),
+      ]);
+      const block = runBlock(req, cancelledAt);
+      if (block) {
+        toast(t(block === "open" ? "run.already_open" : "run.too_soon"));
+      } else {
+        await api.requestRun();
+        toast(t("run.request_success"));
+      }
+    } catch (err) {
+      const [key, values] = runErrorMessage(err);
+      toast(t(key, values));
+    } finally {
+      runButton.removeAttribute("disabled");
+    }
+    if (location.hash === "#/sites") route(); // the card shows the new request
+  });
 
 // ---- version ------------------------------------------------------------------------
 
@@ -188,6 +236,8 @@ document.getElementById("sign-out").addEventListener("click", async () => {
   await signOut();
   newBadgeCache = EMPTY_BADGE; // never show the next person this one's count (Issue #210)
   newBadgeSeq += 1;
+  adminCache = { user: null, admin: false };
+  renderRunButton();
   history.replaceState(null, "", "#/");
   route();
 });

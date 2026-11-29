@@ -14,6 +14,7 @@ import {
 } from "./runtime.js";
 import {
   renderNewBadge,
+  renderRunButton,
   renderVersion,
   renderUnconfigured,
   renderLogin,
@@ -63,6 +64,7 @@ async function renderRoute() {
   document.documentElement.lang = getLang();
   renderVersion();
   renderNewBadge();
+  renderRunButton();
   if (!isConfigured()) return renderUnconfigured();
   if (!isSignedIn()) return renderLogin();
   topbar.hidden = false;
