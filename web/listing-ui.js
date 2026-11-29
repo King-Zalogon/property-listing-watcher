@@ -265,6 +265,9 @@ export function matchCard(
   dismissBtn.addEventListener("click", async () => {
     dismissBtn.disabled = true;
     try {
+      // Undo puts back each member's own previous value (not "now"), so the price-drop revival
+      // comparison against dismissed_at is unchanged.
+      const before = members.map((x) => triageOf(x).dismissed_at || null);
       const at = dismissed ? null : new Date().toISOString();
       await Promise.all(
         members.map((x) => saveTriage(x, { dismissed_at: at })),
@@ -273,9 +276,8 @@ export function matchCard(
         label: t("matches.undo"),
         run: async () => {
           try {
-            const back = dismissed ? new Date().toISOString() : null;
             await Promise.all(
-              members.map((x) => saveTriage(x, { dismissed_at: back })),
+              members.map((x, i) => saveTriage(x, { dismissed_at: before[i] })),
             );
           } catch (err) {
             toast(t("matches.could_not_save", { message: err.message }));

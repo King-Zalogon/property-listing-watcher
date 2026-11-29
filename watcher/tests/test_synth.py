@@ -156,6 +156,8 @@ def test_generic_crawl_stops_when_pages_repeat():
     ('<a rel="next" href="/venta/?page=3">x</a>', {"type": "query", "param": "page"}),
     ('<a href="/venta/page/3/">Siguiente</a>', {"type": "page_path", "pattern": "page/{n}/"}),
     ('<a href="/venta/?pagina=3">Siguiente &raquo;</a>', {"type": "query", "param": "pagina"}),
+    ('<a href="/venta/?tipo=2&op=1&page=3&order=asc">Siguiente</a>', {"type": "query", "param": "page"}),
+    ('<a href="/venta/?zp=3&sp=4">Siguiente</a>', {"type": "none"}),
     ('<a href="/venta/?page=3">3</a>', {"type": "none"}),
 ])
 def test_detect_pagination_from_next_links_on_later_pages(html, expected):

@@ -58,13 +58,17 @@ document.addEventListener(
     const a = /** @type {HTMLElement} */ (e.target)?.closest?.(
       'a[href^="#/listing/"]',
     );
+    if (!a) return;
     const hash = rememberableList(location.hash || "#/");
-    if (!a || !hash) return;
     try {
-      sessionStorage.setItem(
-        LIST_KEY,
-        JSON.stringify({ hash, scroll: window.scrollY, pending: false }),
-      );
+      // Opened from a non-list route (dashboard, changes, ...): forget any older list so the
+      // back link does not point at an unrelated one.
+      if (hash)
+        sessionStorage.setItem(
+          LIST_KEY,
+          JSON.stringify({ hash, scroll: window.scrollY, pending: false }),
+        );
+      else sessionStorage.removeItem(LIST_KEY);
     } catch {
       /* storage unavailable: the back link falls back to "#/" */
     }

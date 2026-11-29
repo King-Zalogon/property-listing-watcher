@@ -112,3 +112,11 @@ def test_parse_price_argentine_and_portal_formats(text, amount, currency):
     from watcher.normalize import parse_price
 
     assert parse_price(text) == (Decimal(amount), currency)
+
+
+@pytest.mark.parametrize("text", ["$ 85 m", "USD 90 m", "USD 90 m2"])
+def test_parse_price_lowercase_m_is_not_millions(text):
+    from watcher.normalize import parse_price
+
+    amount, _ = parse_price(text)
+    assert amount is not None and amount < 1000

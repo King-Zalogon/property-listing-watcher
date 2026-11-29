@@ -69,7 +69,8 @@ def parse_price(text: str | None) -> tuple[Decimal | None, str]:
         return None, currency
     tail = text[m.end():]
     mult = 1
-    if re.match(r"\s*(millones|mill\b|mm\b|m\b)", tail, re.I):
+    # Bare lowercase "m" is meters in free text; only an uppercase "M" counts as millions.
+    if re.match(r"\s*(millones|mill\b|mm\b)", tail, re.I) or re.match(r"\s*M\b", tail):
         mult = 1_000_000
     elif re.match(r"\s*[kK]\b", tail):
         mult = 1000
