@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseLocationHash, visitTransition, VISIT_GAP_MS} from '../../../web/navigation-state.js';
+import {parseLocationHash, rememberableList, visitTransition, VISIT_GAP_MS} from '../../../web/navigation-state.js';
 import {groupByProperty, sortRows} from '../../../web/listing-state.js';
 test('routes preserve filters, encoded text and an empty default', () => {
   assert.equal(parseLocationHash('').path, '/');
@@ -29,4 +29,12 @@ test('visits preserve the previous baseline until the exact gap is exceeded', ()
   assert.equal(visitTransition(state, now).baseline.toISOString(), state.previous_visit_at);
   assert.equal(visitTransition(state, now+1).baseline.toISOString(), state.last_visit_at);
   assert.equal(visitTransition({last_visit_at:new Date(now).toISOString()}, now).patch, null);
+});
+
+test('only list routes are remembered for the listing back link, filters intact', () => {
+  assert.equal(rememberableList('#/?show=dismissed&sort=price'), '#/?show=dismissed&sort=price');
+  assert.equal(rememberableList('#/all?hood=Palermo'), '#/all?hood=Palermo');
+  assert.equal(rememberableList(''), '#/');
+  assert.equal(rememberableList('#/listing/5'), null);
+  assert.equal(rememberableList('#/account'), null);
 });

@@ -334,6 +334,15 @@ const VIEWER_DICT = {
     "nav.theme_title": "Tema claro / oscuro",
     "nav.sign_out": "Cerrar sesión",
     "nav.back": "Volver a Zalonline",
+    "shortcuts.title": "Atajos de teclado",
+    "shortcuts.help": "Mostrar esta ayuda",
+    "shortcuts.go_matches": "Ir a Coincidencias",
+    "shortcuts.go_all": "Ir a Todos los avisos",
+    "shortcuts.go_market": "Ir a Mercado",
+    "shortcuts.go_searches": "Ir a Búsquedas",
+    "shortcuts.go_sites": "Ir a Sitios y corridas",
+    "shortcuts.go_account": "Ir a Cuenta",
+    "shortcuts.close": "Cerrar",
     "app.loading": "Cargando…",
     "app.not_configured": "Sin configurar",
     "app.config_help":
@@ -393,6 +402,7 @@ const VIEWER_DICT = {
     "matches.restore_button": "↺ Restaurar",
     "matches.dismiss_button": "✕ Descartar",
     "matches.restored": "Restaurada.",
+    "matches.undo": "Deshacer",
     "matches.dismissed_toast":
       "Descartada. Vuelve a aparecer si baja el precio.",
     "matches.saved": "Guardado.",
@@ -574,6 +584,41 @@ const VIEWER_DICT = {
     "listing.change_short": "Cambio",
     "listing.first_point": "primera publicación",
     "listing.no_history": "Todavía no hay historial de precios.",
+    "cost.title": "Costo total",
+    "cost.total": "Precio más gastos de compra: {range}.",
+    "cost.stamp": "Sellos (mitad comprador): {range}.",
+    "cost.commission": "Comisión inmobiliaria con IVA (3–4%): {range}.",
+    "cost.notary": "Escribano, certificados e inscripción (1,5–3%): {range}.",
+    "cost.loan_title": "Crédito UVA",
+    "cost.loan":
+      "Préstamo de {loan} ({pct}% del precio) a {years} años, TNA {tna}%.",
+    "cost.payment": "Primera cuota: {usd} (≈ {ars}); en pesos sigue a la UVA.",
+    "cost.loan_uva":
+      "Préstamo de {loan} (≈ {uva} UVA; {pct}% del precio) a {years} años, TNA {tna}%.",
+    "cost.payment_uva":
+      "Primera cuota: {usd} (≈ {ars}, {uva} UVA); la cuota en UVA es fija y en pesos sigue a la UVA.",
+    "cost.caveat_uva": "UVA de ARS {uva} del {date} (BCRA).",
+    "cost.payment_usd": "Primera cuota: {usd}; en pesos sigue a la UVA.",
+    "cost.monthly": "Cuota más expensas: {ars} por mes.",
+    "cost.cash": "Efectivo necesario (anticipo más gastos): {range}.",
+    "cost.min_income":
+      "Ingreso que pide el banco (cuota hasta el {ratio}%): {ars}.",
+    "cost.income_ok": "Con tu ingreso, la cuota es el {share}%: entra.",
+    "cost.income_over":
+      "Con tu ingreso, la cuota es el {share}%: supera lo que suele aceptar un banco.",
+    "cost.credit_yes": "La publicación lo marca apto crédito.",
+    "cost.credit_no": "La publicación dice que no es apto crédito.",
+    "cost.assumptions": "Ajustar supuestos",
+    "cost.field.loan_pct": "Préstamo (% del precio)",
+    "cost.field.years": "Plazo (años)",
+    "cost.field.tna": "TNA (%)",
+    "cost.field.income": "Ingreso mensual del hogar (ARS)",
+    "cost.field.single_home":
+      "Es mi vivienda única (exenta de sellos hasta el tope)",
+    "cost.caveat_rate":
+      "Estimación, no una oferta. Pesos al dólar MEP de {rate} del {date}. Sellos: Código Fiscal CABA (2,7% hasta ARS 226,1 M, 3,5% arriba); comisión: tope del 4% para el comprador (Ley 2340).",
+    "cost.caveat_no_rate":
+      "Estimación, no una oferta. Sin cotización del dólar todavía: los sellos van de exento a la alícuota más alta. Comisión: tope del 4% para el comprador (Ley 2340).",
     "places.title": "Cerca de acá",
     "places.subte": "Subte {name}: a {dist}.",
     "places.subte_plain": "Subte: a {dist}.",
@@ -656,7 +701,7 @@ const VIEWER_DICT = {
       "Pedile a tu computadora que haga una corrida completa: aplique tus cambios de búsqueda, revise los sitios propuestos, rastree y publique los resultados acá. La corrida actualiza los datos de todos; por eso solo pueden pedirla los administradores y deben pasar 5 minutos entre corridas.",
     "run.never_seen":
       "La computadora nunca consultó si había pedidos de corrida. Configurá el proceso programado (scheduled_poll.bat; consultá el manual).",
-    "run.last_seen": "La computadora consultó hace {when}.",
+    "run.last_seen": "La computadora consultó {when}.",
     "run.asleep":
       "Puede estar apagada o suspendida; el pedido queda pendiente hasta que vuelva.",
     "run.working": "La computadora está procesando el pedido.",
@@ -664,9 +709,9 @@ const VIEWER_DICT = {
     "run.requested_by_you": " (pedido por vos)",
     "run.requested_by_admin": " (pedido por otro administrador)",
     "run.pending": "Pedido{asker}. Esperando que la computadora lo procese…",
-    "run.running": "En curso en la computadora desde hace {when}{asker}…",
-    "run.done": "Última corrida terminada hace {when}{asker}: {result}",
-    "run.failed": "Última corrida fallida hace {when}{asker}: {result}",
+    "run.running": "En curso en la computadora desde {when}{asker}…",
+    "run.done": "Última corrida terminada {when}{asker}: {result}",
+    "run.failed": "Última corrida fallida {when}{asker}: {result}",
     "run.request": "Pedir una corrida",
     "run.requested": "Corrida pedida",
     "run.cancel": "Cancelar",
@@ -820,6 +865,18 @@ const VIEWER_DICT = {
     "requests.line_many": "líneas",
     "time.never": "nunca",
     "time.now": "ahora",
+    "msg.checked":
+      "{site}: {seen} publicaciones revisadas, {new} nuevas, {changes} cambios de precio",
+    "msg.skipped": "{site}: omitido (ya estaba pausado)",
+    "msg.anomaly": "{site}: anomalía al leer publicaciones, pausado",
+    "msg.failed": "{site}: falló ({error})",
+    "msg.timed_out": "{site}: tiempo agotado a los {secs}s (sin bajas)",
+    "msg.incomplete": " (incompleto)",
+    "msg.run_failed": "La corrida falló: {error}",
+    "msg.no_sites": "Corrida completada (sin sitios activos).",
+    "msg.no_price":
+      "{without} de {total} tarjetas sin precio: ¿cambió el sitio?",
+    "msg.paused_review": " En pausa hasta revisarlo.",
     "time.minutes": "hace {count} min",
     "time.hours": "hace {count} h",
     "time.days_one": "hace {count} día",
@@ -903,6 +960,15 @@ const VIEWER_DICT = {
     "nav.theme_title": "Light / dark",
     "nav.sign_out": "Sign out",
     "nav.back": "Back to Zalonline",
+    "shortcuts.title": "Keyboard shortcuts",
+    "shortcuts.help": "Show this help",
+    "shortcuts.go_matches": "Go to Matches",
+    "shortcuts.go_all": "Go to All listings",
+    "shortcuts.go_market": "Go to Market",
+    "shortcuts.go_searches": "Go to Searches",
+    "shortcuts.go_sites": "Go to Sites & runs",
+    "shortcuts.go_account": "Go to Account",
+    "shortcuts.close": "Close",
     "app.loading": "Loading…",
     "app.not_configured": "Not configured",
     "app.config_help":
@@ -958,6 +1024,7 @@ const VIEWER_DICT = {
     "matches.restore_button": "↺ Restore",
     "matches.dismiss_button": "✕ Dismiss",
     "matches.restored": "Restored.",
+    "matches.undo": "Undo",
     "matches.dismissed_toast": "Dismissed. It comes back if the price drops.",
     "matches.saved": "Saved.",
     "matches.could_not_save": "Couldn't save: {message}",
@@ -1136,6 +1203,42 @@ const VIEWER_DICT = {
     "listing.change_short": "Change",
     "listing.first_point": "first seen",
     "listing.no_history": "No price history yet.",
+    "cost.title": "Total cost",
+    "cost.total": "Price plus buying costs: {range}.",
+    "cost.stamp": "Stamp tax (buyer's half): {range}.",
+    "cost.commission": "Agency commission incl. VAT (3–4%): {range}.",
+    "cost.notary": "Notary, certificates and registration (1.5–3%): {range}.",
+    "cost.loan_title": "UVA mortgage",
+    "cost.loan":
+      "A {loan} loan ({pct}% of the price) over {years} years, {tna}% nominal rate.",
+    "cost.payment":
+      "First instalment: {usd} (≈ {ars}); in pesos it follows the UVA.",
+    "cost.loan_uva":
+      "A {loan} loan (≈ {uva} UVA; {pct}% of the price) over {years} years, {tna}% nominal rate.",
+    "cost.payment_uva":
+      "First instalment: {usd} (≈ {ars}, {uva} UVA); fixed in UVA, in pesos it follows the UVA.",
+    "cost.caveat_uva": "UVA at ARS {uva} on {date} (BCRA).",
+    "cost.payment_usd": "First instalment: {usd}; in pesos it follows the UVA.",
+    "cost.monthly": "Instalment plus expensas: {ars} a month.",
+    "cost.cash": "Cash needed (down payment plus costs): {range}.",
+    "cost.min_income":
+      "Income a bank asks for (instalment up to {ratio}%): {ars}.",
+    "cost.income_ok": "With your income, the instalment is {share}%: it fits.",
+    "cost.income_over":
+      "With your income, the instalment is {share}%: more than a bank usually accepts.",
+    "cost.credit_yes": "The listing says it qualifies for a mortgage.",
+    "cost.credit_no": "The listing says it does not qualify for a mortgage.",
+    "cost.assumptions": "Adjust assumptions",
+    "cost.field.loan_pct": "Loan (% of price)",
+    "cost.field.years": "Term (years)",
+    "cost.field.tna": "Nominal rate (%)",
+    "cost.field.income": "Monthly household income (ARS)",
+    "cost.field.single_home":
+      "It is my only home (stamp tax exempt up to the threshold)",
+    "cost.caveat_rate":
+      "An estimate, not an offer. Pesos at the MEP dollar of {rate} on {date}. Stamp tax: CABA tax code (2.7% up to ARS 226.1M, 3.5% above); commission: 4% cap for the buyer (Ley 2340).",
+    "cost.caveat_no_rate":
+      "An estimate, not an offer. No dollar quote yet: the stamp tax spans from exempt to the higher rate. Commission: 4% cap for the buyer (Ley 2340).",
     "places.title": "Nearby",
     "places.subte": "Subte {name}: {dist} away.",
     "places.subte_plain": "Subte: {dist} away.",
@@ -1371,6 +1474,18 @@ const VIEWER_DICT = {
     "requests.line_many": "lines",
     "time.never": "never",
     "time.now": "just now",
+    "msg.checked":
+      "{site}: {seen} listings checked, {new} new, {changes} price changes",
+    "msg.skipped": "{site}: skipped (already paused)",
+    "msg.anomaly": "{site}: parse anomaly, paused",
+    "msg.failed": "{site}: failed ({error})",
+    "msg.timed_out": "{site}: timed out after {secs}s (delisting skipped)",
+    "msg.incomplete": " (incomplete)",
+    "msg.run_failed": "Run failed: {error}",
+    "msg.no_sites": "Run completed (no enabled sites).",
+    "msg.no_price":
+      "{without} of {total} cards had no price: did the site change?",
+    "msg.paused_review": " Paused until reviewed.",
     "time.minutes": "{count} min ago",
     "time.hours": "{count} h ago",
     "time.days_one": "{count} day ago",
@@ -1417,4 +1532,59 @@ export function t(key, vars = {}, lang = getLang()) {
   return text.replace(/\{(\w+)\}/g, (_, name) =>
     vars[name] === undefined ? `{${name}}` : String(vars[name]),
   );
+}
+
+// Run summaries and parser notes are stored in English by the laptop (data contract unchanged);
+// the viewer rewrites the known shapes into the user's language and leaves anything else as is.
+/** @type {[RegExp, string, string[]][]} */
+const STORED_MESSAGES = [
+  [/^Run failed: (.*)$/s, "msg.run_failed", ["error"]],
+  [/^Run completed \(no enabled sites\)\.$/, "msg.no_sites", []],
+  [/^(.+?): skipped \(already paused\)$/, "msg.skipped", ["site"]],
+  [/^(.+?): parse anomaly, paused$/, "msg.anomaly", ["site"]],
+  [/^(.+?): failed \((.*)\)$/s, "msg.failed", ["site", "error"]],
+  [
+    /^(.+?): timed out after (\d+)s \(delisting skipped\)$/,
+    "msg.timed_out",
+    ["site", "secs"],
+  ],
+  [
+    /^(.+?): (\d+) listings checked, (\d+) new, (\d+) price changes$/,
+    "msg.checked",
+    ["site", "seen", "new", "changes"],
+  ],
+];
+
+export function localizeStored(text, lang = getLang()) {
+  if (!text || lang === "en") return text || "";
+  return text
+    .split(" | ")
+    .map((part) => {
+      let incomplete = false;
+      let body = part;
+      if (body.endsWith(" (incomplete)")) {
+        incomplete = true;
+        body = body.slice(0, -" (incomplete)".length);
+      }
+      for (const [re, key, names] of STORED_MESSAGES) {
+        const m = body.match(re);
+        if (!m) continue;
+        const vars = {};
+        names.forEach((n, i) => (vars[n] = m[i + 1]));
+        return (
+          t(key, vars, lang) + (incomplete ? t("msg.incomplete", {}, lang) : "")
+        );
+      }
+      const np = part.match(
+        /^(\d+) of (\d+) cards had a price\W+selector drift\?( Paused until reviewed\.)?$/,
+      );
+      if (np) {
+        return (
+          t("msg.no_price", { without: np[1], total: np[2] }, lang) +
+          (np[3] ? t("msg.paused_review", {}, lang) : "")
+        );
+      }
+      return part;
+    })
+    .join(" | ");
 }

@@ -149,3 +149,33 @@ def test_generic_crawl_stops_when_pages_repeat():
     result = GenericConfigAdapter(SimpleNamespace(base_url="https://x", platform="other"), Same(), spec=spec).crawl()
     assert len(calls) == 2                      # page 1, then page 2 added nothing new -> stop
     assert len(result.listings) == 9 and result.complete
+
+
+@pytest.mark.parametrize("html, expected", [
+    ('<link rel="next" href="/venta/?pag=2">', {"type": "query", "param": "pag"}),
+    ('<a rel="next" href="/venta/?page=3">x</a>', {"type": "query", "param": "page"}),
+    ('<a href="/venta/page/3/">Siguiente</a>', {"type": "page_path", "pattern": "page/{n}/"}),
+    ('<a href="/venta/?pagina=3">Siguiente &raquo;</a>', {"type": "query", "param": "pagina"}),
+    ('<a href="/venta/?tipo=2&op=1&page=3&order=asc">Siguiente</a>', {"type": "query", "param": "page"}),
+    ('<a href="/venta/?zp=3&sp=4">Siguiente</a>', {"type": "none"}),
+    ('<a href="/venta/?page=3">3</a>', {"type": "none"}),
+])
+def test_detect_pagination_from_next_links_on_later_pages(html, expected):
+    assert synth.detect_pagination(html, "/venta/") == expected
+
+
+def test_synthesizer_reads_schema_org_json_ld_item_list():
+    """A catalog whose cards are rendered by JS but whose listings sit in a schema.org ItemList
+    (``application/ld+json``, nested ``item.offers.price``) is read as structured data."""
+    html = fixture("jsonld_itemlist_venta.html")
+    spec, score = synth.synthesize(html, index_url="/propiedades-en-venta", base_url="https://ld-agency.example")
+    assert spec is not None and spec["source_type"] == "structured"
+    assert spec["json"]["selector"] == 'script[type="application/ld+json"]'
+    assert spec["json"]["path"] == "itemListElement"
+    assert spec["enumeration"]["pagination"] == {"type": "query", "param": "page"}
+    assert len(score.listings) == 6
+    prices = sorted(float(pl.native_price) for pl in score.listings)
+    assert prices[0] == 98000 and 210000.5 in prices
+    assert {pl.native_currency for pl in score.listings} == {"USD"}
+    assert all(pl.canonical_url.startswith("https://ld-agency.example/propiedad/") for pl in score.listings)
+    assert sorted(pl.rooms for pl in score.listings) == [1, 2, 3, 3, 4, 5]

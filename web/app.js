@@ -1,6 +1,5 @@
 import { ApiError, isConfigured, isSignedIn } from "./api.js";
 import { getLang, setLang, t } from "./i18n.js";
-import { renderStart, renderWelcomePage } from "./onboarding.js";
 import { el } from "./ui.js";
 import {
   main,
@@ -10,10 +9,12 @@ import {
   paintRoute,
   route,
   installRouter,
+  afterFirstPaint,
   beginRoute,
 } from "./runtime.js";
 import {
   renderNewBadge,
+  renderRunButton,
   renderVersion,
   renderUnconfigured,
   renderLogin,
@@ -62,6 +63,7 @@ async function renderRoute() {
   document.documentElement.lang = getLang();
   renderVersion();
   renderNewBadge();
+  renderRunButton();
   if (!isConfigured()) return renderUnconfigured();
   if (!isSignedIn()) return renderLogin();
   topbar.hidden = false;
@@ -110,8 +112,12 @@ async function renderRoute() {
         undefined,
         seq,
       );
-    else if (path === "/start") await renderStart(main, () => seq === routeSeq);
-    else if (path === "/welcome") renderWelcomePage(main);
+    else if (path === "/start")
+      await (
+        await import("./onboarding.js")
+      ).renderStart(main, () => seq === routeSeq);
+    else if (path === "/welcome")
+      (await import("./onboarding.js")).renderWelcomePage(main);
     else if (path === "/searches")
       await loadView(
         () => import("./views/searches.js"),
@@ -159,3 +165,8 @@ window.addEventListener("hashchange", route);
 
 installRouter(renderRoute);
 route();
+
+// Keyboard shortcuts aren't needed to show the page: load them after its first content is painted.
+afterFirstPaint.then(() =>
+  import("./shortcuts.js").then((m) => m.installShortcuts()),
+);

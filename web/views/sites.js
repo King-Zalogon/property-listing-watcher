@@ -1,9 +1,10 @@
 import { healthLabel, siteHealth, sparkline } from "../health.js";
 import { api, currentUserId } from "../api.js";
-import { getLocale, t } from "../i18n.js";
+import { getLocale, localizeStored, t } from "../i18n.js";
 import { ago, el, fmtDate, num, safeUrl, toast } from "../ui.js";
 import { parseHash, routeSeq, paintRoute, route } from "../runtime.js";
 import { freshnessLine } from "../listing-ui.js";
+import { isOpenRun, nextRunAt, runErrorMessage } from "../run-request.js";
 
 // ---- sites & runs -----------------------------------------------------------------
 
@@ -24,10 +25,6 @@ export function laptopLine(seen) {
     ? { text: `${text} ${t("run.asleep")}`, warn: true }
     : { text, warn: false };
 }
-
-export const RUN_GAP_MINUTES = 5;
-
-// the database refuses a new request sooner than this after the last (Issue #165)
 
 // Who asked: "you" or "another admin" (the id of the person is never shown).
 export function runAsker(req) {
@@ -53,26 +50,13 @@ export function runStateLine(req) {
     ? t("run.done", {
         when,
         asker: runAsker(req),
-        result: req.result || t("run.done_default"),
+        result: localizeStored(req.result) || t("run.done_default"),
       })
     : t("run.failed", {
         when,
         asker: runAsker(req),
-        result: req.result || t("run.failed_default"),
+        result: localizeStored(req.result) || t("run.failed_default"),
       });
-}
-
-// When a new run may be asked for again: RUN_GAP_MINUTES after the last one was asked for or finished, or after
-// the last cancelled request was asked for (a cancel doesn't reset the gap, Issue #213). As in the database.
-export function nextRunAt(req, cancelledAt = null) {
-  const times = [cancelledAt ? new Date(cancelledAt).getTime() : 0];
-  if (req)
-    times.push(
-      new Date(req.requested_at).getTime(),
-      req.finished_at ? new Date(req.finished_at).getTime() : 0,
-    );
-  const next = Math.max(...times) + RUN_GAP_MINUTES * 60000;
-  return Math.max(...times) > 0 && next > Date.now() ? new Date(next) : null;
 }
 
 export async function runNowCard() {
@@ -81,7 +65,7 @@ export async function runNowCard() {
     api.laptopLastSeen(),
     api.lastCancelledRunAt().catch(() => null),
   ]);
-  const open = req && (req.status === "pending" || req.status === "running");
+  const open = isOpenRun(req);
   // A cycle can outlast the 5-minute poll, which then skips its check-ins: while a run is in
   // progress the laptop is obviously alive, so don't warn that it went quiet.
   const laptop =
@@ -101,13 +85,8 @@ export async function runNowCard() {
           await api.requestRun();
           toast(t("run.request_success"));
         } catch (err) {
-          toast(
-            err.status === 409
-              ? t("run.already_open")
-              : /less than 5 minutes/.test(err.message)
-                ? t("run.too_soon")
-                : t("run.could_not_request", { message: err.message }),
-          );
+          const [key, values] = runErrorMessage(err);
+          toast(t(key, values));
         }
         route();
       },
@@ -388,7 +367,11 @@ export async function renderSites() {
                         t(`sites.run_status.${r.status}`),
                       ),
                     ),
-                    el("td", { "data-label": t("sites.summary") }, r.summary),
+                    el(
+                      "td",
+                      { "data-label": t("sites.summary") },
+                      localizeStored(r.summary),
+                    ),
                   ),
                 ),
               ),
@@ -408,7 +391,10 @@ export function pausedBanner(site, p) {
     el(
       "div",
       {},
-      t("sites.paused_notice", { site: site.name, note: site.note || "" }),
+      t("sites.paused_notice", {
+        site: site.name,
+        note: localizeStored(site.note),
+      }),
     ),
   );
   if (!p) {

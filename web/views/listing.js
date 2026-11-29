@@ -1,5 +1,6 @@
 import { api } from "../api.js";
 import { priceChart } from "../chart.js";
+import { COST_DEFAULTS, closingCosts, mortgage } from "../cost.js";
 import { comparableStats } from "../market.js";
 import { agencyFacts, marketPosition, priceSignals } from "../negotiation.js";
 import { distanceText, nearbyPlaces } from "../places.js";
@@ -15,7 +16,7 @@ import {
   safeUrl,
   toast,
 } from "../ui.js";
-import { routeSeq, paintRoute, route } from "../runtime.js";
+import { routeSeq, paintRoute, route, listBackHref } from "../runtime.js";
 import { triageOf } from "../shell.js";
 import {
   saveTriage,
@@ -33,7 +34,7 @@ import {
 export async function renderListing(id) {
   const seq = routeSeq;
   const [m, points] = await Promise.all([api.listing(id), api.pricePoints(id)]);
-  const [agency, marketRow, comparables] = m
+  const [agency, marketRow, comparables, fx] = m
     ? await Promise.all([
         m.source_agency ? api.agencyBehavior(m.source_agency) : null,
         m.neighborhood && m.cost_per_m2
@@ -42,15 +43,16 @@ export async function renderListing(id) {
         m.neighborhood && m.rooms && m.m2 && m.cost_per_m2
           ? api.comparables(m)
           : null,
+        m.operation_type === "sale" && m.usd_price ? api.fxLatest() : null,
       ])
-    : [null, null, null];
+    : [null, null, null, null];
   if (!m) {
     paintRoute(
       seq,
       el(
         "p",
         { class: "crumbs" },
-        el("a", { href: "#/" }, t("listing.back_matches")),
+        el("a", { href: listBackHref() }, t("listing.back_matches")),
       ),
       el("h1", {}, t("listing.not_found")),
       el("p", { class: "muted" }, t("listing.not_synced")),
@@ -139,7 +141,7 @@ export async function renderListing(id) {
     el(
       "p",
       { class: "crumbs" },
-      el("a", { href: "#/" }, t("listing.back_matches")),
+      el("a", { href: listBackHref() }, t("listing.back_matches")),
     ),
     el(
       "h1",
@@ -222,6 +224,7 @@ export async function renderListing(id) {
     ),
     listingFactsSection(m),
     negotiationCard(m, pts, agency, marketRow),
+    costCard(m, fx),
     comparablesCard(m, comparables),
     placesCard(m),
     card,
@@ -460,5 +463,208 @@ export function negotiationShell(lines) {
       lines.map((line) => el("li", {}, line)),
     ),
     el("p", { class: "kind" }, t("negotiation.caveat")),
+  );
+}
+
+// What it really costs (Issue #237): price plus the buyer's closing costs, and a UVA mortgage's first instalment.
+// The assumptions are editable on the card and kept per viewer (this browser only).
+const COST_KEY = "pw-cost";
+const COST_FIELDS = ["loanPct", "years", "tnaPct", "incomeArs", "singleHome"];
+
+/** @returns {{ loanPct?: number, years?: number, tnaPct?: number, incomeArs?: number, singleHome?: boolean }} */
+function costAssumptions() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COST_KEY) || "{}");
+    const out = {};
+    for (const k of COST_FIELDS) if (k in saved) out[k] = saved[k];
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveCostAssumptions(values) {
+  try {
+    localStorage.setItem(COST_KEY, JSON.stringify(values));
+  } catch {
+    // private window or blocked storage: the card still works for this visit
+  }
+}
+
+export function costCard(m, fx) {
+  if (m.operation_type !== "sale" || !(Number(m.usd_price) > 0)) return null;
+  const mepRow = fx && fx.mep,
+    uvaRow = fx && fx.uva;
+  const rate = mepRow ? (Number(mepRow.buy) + Number(mepRow.sell)) / 2 : null;
+  const uvaArs = uvaRow ? Number(uvaRow.sell) : null;
+  const day = (row) => fmtDate(`${row.day}T12:00:00`); // a calendar day, not UTC midnight
+  const body = el("div");
+  const opts = { ...costAssumptions() };
+  const field = (key, label, attrs) => {
+    const input = el("input", {
+      id: `cost-${key}`,
+      type: "number",
+      inputmode: "decimal",
+      ...attrs,
+    });
+    input.value = opts[key] ?? COST_DEFAULTS[key] ?? "";
+    input.addEventListener("input", () => {
+      const v = input.value === "" ? undefined : Number(input.value);
+      if (v === undefined || Number.isFinite(v)) {
+        opts[key] = v;
+        saveCostAssumptions(opts);
+        paint();
+      }
+    });
+    return el(
+      "label",
+      { class: "field", for: `cost-${key}` },
+      el("span", {}, label),
+      input,
+    );
+  };
+  const single = el("input", {
+    type: "checkbox",
+    id: "cost-singleHome",
+    checked: Boolean(opts.singleHome),
+  });
+  single.addEventListener("change", () => {
+    opts.singleHome = single.checked;
+    saveCostAssumptions(opts);
+    paint();
+  });
+  const usd = (v) => `USD ${num(v)}`;
+  const ars = (v) => `ARS ${num(v)}`;
+  function paint() {
+    const p = { ...COST_DEFAULTS };
+    for (const [k, v] of Object.entries(opts))
+      if (v !== undefined && k !== "incomeArs") p[k] = v;
+    const costs = closingCosts(m.usd_price, rate, p);
+    const loan = mortgage(m.usd_price, rate, {
+      ...p,
+      uvaArs,
+      incomeArs: opts.incomeArs,
+      expensasArs: m.expensas_ars,
+    });
+    const range = (lo, hi) => (lo === hi ? usd(lo) : `${usd(lo)} – ${usd(hi)}`);
+    const lines = [
+      el(
+        "p",
+        { class: "cost-total" },
+        t("cost.total", { range: range(costs.low, costs.high) }),
+      ),
+      el(
+        "ul",
+        {},
+        costs.items.map((it) =>
+          el("li", {}, t(`cost.${it.key}`, { range: range(it.low, it.high) })),
+        ),
+      ),
+      el("h3", {}, t("cost.loan_title")),
+      el(
+        "ul",
+        {},
+        el(
+          "li",
+          {},
+          t(loan.loanUva === null ? "cost.loan" : "cost.loan_uva", {
+            uva: num(loan.loanUva),
+            loan: usd(loan.loanUsd),
+            pct: num(p.loanPct),
+            years: num(p.years),
+            tna: dec(p.tnaPct),
+          }),
+        ),
+        el(
+          "li",
+          {},
+          loan.paymentArs === null
+            ? t("cost.payment_usd", { usd: usd(loan.paymentUsd) })
+            : t(
+                loan.paymentUva === null ? "cost.payment" : "cost.payment_uva",
+                {
+                  usd: usd(loan.paymentUsd),
+                  ars: ars(loan.paymentArs),
+                  uva: dec(loan.paymentUva),
+                },
+              ),
+        ),
+        m.expensas_ars && loan.monthlyArs !== null
+          ? el("li", {}, t("cost.monthly", { ars: ars(loan.monthlyArs) }))
+          : null,
+        el(
+          "li",
+          {},
+          t("cost.cash", { range: range(loan.cashLowUsd, loan.cashHighUsd) }),
+        ),
+        loan.minIncomeArs === null
+          ? null
+          : el(
+              "li",
+              {},
+              t("cost.min_income", {
+                ars: ars(loan.minIncomeArs),
+                ratio: num(p.incomeRatioPct),
+              }),
+            ),
+        loan.affordable === null
+          ? null
+          : el(
+              "li",
+              { class: loan.affordable ? "ok" : "warn" },
+              t(loan.affordable ? "cost.income_ok" : "cost.income_over", {
+                share: num(loan.incomeShare * 100),
+              }),
+            ),
+        m.apto_credito === true || m.apto_credito === false
+          ? el(
+              "li",
+              {},
+              t(m.apto_credito ? "cost.credit_yes" : "cost.credit_no"),
+            )
+          : null,
+      ),
+    ];
+    body.replaceChildren(...lines.filter(Boolean));
+  }
+  paint();
+  return el(
+    "section",
+    { class: "card cost", "aria-labelledby": "cost-title" },
+    el("h2", { id: "cost-title" }, t("cost.title")),
+    body,
+    el(
+      "details",
+      { class: "cost-assumptions" },
+      el("summary", {}, t("cost.assumptions")),
+      el(
+        "div",
+        { class: "search-grid cost-fields" },
+        field("loanPct", t("cost.field.loan_pct"), {
+          min: 0,
+          max: 100,
+          step: 1,
+        }),
+        field("years", t("cost.field.years"), { min: 1, max: 40, step: 1 }),
+        field("tnaPct", t("cost.field.tna"), { min: 0, max: 100, step: 0.1 }),
+        field("incomeArs", t("cost.field.income"), { min: 0, step: 1000 }),
+        el(
+          "label",
+          { class: "check", for: "cost-singleHome" },
+          single,
+          t("cost.field.single_home"),
+        ),
+      ),
+    ),
+    el(
+      "p",
+      { class: "kind" },
+      rate
+        ? t("cost.caveat_rate", { rate: num(rate), date: day(mepRow) })
+        : t("cost.caveat_no_rate"),
+      rate && uvaArs
+        ? ` ${t("cost.caveat_uva", { uva: dec(uvaArs), date: day(uvaRow) })}`
+        : null,
+    ),
   );
 }

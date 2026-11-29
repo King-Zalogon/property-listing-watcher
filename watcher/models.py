@@ -882,6 +882,22 @@ class FxDaily(models.Model):
         return f"{self.date} {self.kind}: {self.mid}"
 
 
+class UvaDaily(models.Model):
+    """One day's UVA value in pesos (Issue #237), from the BCRA. The viewer's mortgage simulator counts the loan
+    and the first instalment in UVA with the newest one. A stored day is never overwritten."""
+
+    date = models.DateField(unique=True)
+    value = models.DecimalField(max_digits=12, decimal_places=4)
+    source = models.CharField(max_length=80, default="bcra")
+    fetched_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-date"]
+
+    def __str__(self):
+        return f"{self.date} UVA {self.value}"
+
+
 class MarketIndex(models.Model):
     """One week of the private market index for a barrio, or a barrio × kind (Issue #234).
 

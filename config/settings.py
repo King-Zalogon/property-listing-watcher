@@ -138,6 +138,10 @@ WATCHER = {
     # "{casa}" = oficial / bolsa / blue). Both are public, keyless APIs (Issue #244).
     "FX_URL_ALL": "https://dolarapi.com/v1/dolares",
     "FX_HISTORY_URL": "https://api.argentinadatos.com/v1/cotizaciones/dolares/{casa}",
+    # The UVA index (ARS per UVA) for the viewer's mortgage simulator (Issue #237): BCRA's public, keyless
+    # "Principales variables" API, series {id} between {desde} and {hasta} (YYYY-MM-DD). 31 = UVA.
+    "UVA_URL": "https://api.bcra.gob.ar/estadisticas/v4.0/monetarias/{id}?desde={desde}&hasta={hasta}",
+    "UVA_BCRA_ID": 31,
     "FX_RATE_KIND": "blue",  # the kind ARS prices are converted at: "blue" or "mep"
     # Private alerting (self-notification only; never public).
     "NOTIFIER": os.environ.get("PW_NOTIFIER", "toast"),  # toast | email | none
@@ -155,6 +159,8 @@ WATCHER = {
     "GEOCODE_PER_CYCLE": int(os.environ.get("PW_GEOCODE_PER_CYCLE", "30")),
     # cycle refills the FX history (fx_backfill, 3 requests) when it is older than this; 0 = never (#244).
     "FX_BACKFILL_EVERY_DAYS": int(os.environ.get("PW_FX_BACKFILL_EVERY_DAYS", "7")),
+    # cycle refreshes the UVA index (one request to the BCRA) when older than this; 0 = never (#237).
+    "UVA_EVERY_DAYS": int(os.environ.get("PW_UVA_EVERY_DAYS", "1")),
     # cycle retrains the valuation model (offline, CPU only) when the last run is older than this; 0 = by hand (#233).
     "VALUATION_EVERY_DAYS": int(os.environ.get("PW_VALUATION_EVERY_DAYS", "1")),
     # cycle rebuilds the weekly market index per barrio (offline) when older than this; 0 = by hand (#234).

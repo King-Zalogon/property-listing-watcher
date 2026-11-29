@@ -314,6 +314,51 @@ def _push_agency_behavior(client, report):
         return 0
 
 
+def fx_rows():
+    """The latest stored quote of each kind (Issue #237) as cloud rows."""
+    from ..models import FxDaily
+
+    now, rows = timezone.now(), []
+    for kind in FxDaily.Kind.values:
+        fx = FxDaily.objects.filter(kind=kind).order_by("-date").first()
+        if fx:
+            rows.append(_row(kind=kind, day=fx.date.isoformat(), buy=fx.buy, sell=fx.sell, source=fx.source,
+                             synced_at=now))
+    return rows
+
+
+def uva_row():
+    """The newest UVA value (Issue #237) as an fx_latest row (ARS per UVA in both buy and sell), or None."""
+    from ..models import UvaDaily
+
+    u = UvaDaily.objects.order_by("-date").first()
+    if u is None:
+        return None
+    return _row(kind="uva", day=u.date.isoformat(), buy=u.value, sell=u.value, source=u.source,
+                synced_at=timezone.now())
+
+
+def _push_fx(client, report):
+    """Upsert the latest quotes, then the UVA in its own call: a project that has fx_latest but not yet the
+    migration that admits 'uva' (20261025000000) still gets the dollar. A missing table or kind is a note."""
+    written = 0
+    rows = fx_rows()
+    try:
+        written += client.upsert("fx_latest", rows, on_conflict="kind") if rows else 0
+    except CloudError as exc:
+        report.warnings.append("FX quotes not pushed: apply supabase/migrations/20261024000000_fx_latest.sql "
+                               f"in the SQL Editor ({str(exc)[:120]})")
+        return 0
+    row = uva_row()
+    if row:
+        try:
+            written += client.upsert("fx_latest", [row], on_conflict="kind")
+        except CloudError as exc:
+            report.warnings.append("UVA not pushed: apply supabase/migrations/20261025000000_fx_latest_uva.sql "
+                                   f"in the SQL Editor ({str(exc)[:120]})")
+    return written
+
+
 def price_point_rows(since):
     """Change points for listings observed since ``since`` (all when None)."""
     obs = Observation.objects.all()
@@ -471,6 +516,7 @@ def push(client, report=None):
     report.pushed["market_index"] = _push_market_index(client, report)
     report.pushed["agency_behavior"] = _push_agency_behavior(client, report)
     report.pushed["site_run_metrics"] = _push_site_run_metrics(client, report)
+    report.pushed["fx_latest"] = _push_fx(client, report)
     owner = owner_id(client, report)
     if owner:
         # The database needs to know who runs the laptop: that person is an admin (Issue #162).

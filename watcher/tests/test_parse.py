@@ -1,6 +1,8 @@
 """Offline parser tests against saved raw-HTTP fixtures (M1 Changes #3, #4, #6)."""
 from decimal import Decimal
 
+import pytest
+
 from watcher.normalize import parse_m2
 from watcher.platforms.tokko import TokkoAdapter
 
@@ -90,3 +92,31 @@ def test_all_page1_listings_have_core_fields(fake_site):
     cards, _ = _by_id(fake_site, "venta_page1.html")
     assert all(c.has_core_fields() for c in cards)
     assert all(c.operation_type == "sale" for c in cards)
+
+
+@pytest.mark.parametrize("text, amount, currency", [
+    ("Dólares 90.000", "90000", "USD"),
+    ("DOLARES 90.000", "90000", "USD"),
+    ("US$ 1,200,000", "1200000", "USD"),
+    ("USD 78.5K", "78500", "USD"),
+    ("USD 78,5K", "78500", "USD"),
+    ("USD 1,5 millones", "1500000", "USD"),
+    ("$ 1.5 M", "1500000", "ARS"),
+    ("USD 120.500,50", "120500.50", "USD"),
+    ("U$S 1.200.000", "1200000", "USD"),
+    ("USD 95.000.-", "95000", "USD"),
+])
+def test_parse_price_argentine_and_portal_formats(text, amount, currency):
+    from decimal import Decimal
+
+    from watcher.normalize import parse_price
+
+    assert parse_price(text) == (Decimal(amount), currency)
+
+
+@pytest.mark.parametrize("text", ["$ 85 m", "USD 90 m", "USD 90 m2"])
+def test_parse_price_lowercase_m_is_not_millions(text):
+    from watcher.normalize import parse_price
+
+    amount, _ = parse_price(text)
+    assert amount is not None and amount < 1000
