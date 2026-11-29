@@ -149,3 +149,14 @@ def test_generic_crawl_stops_when_pages_repeat():
     result = GenericConfigAdapter(SimpleNamespace(base_url="https://x", platform="other"), Same(), spec=spec).crawl()
     assert len(calls) == 2                      # page 1, then page 2 added nothing new -> stop
     assert len(result.listings) == 9 and result.complete
+
+
+@pytest.mark.parametrize("html, expected", [
+    ('<link rel="next" href="/venta/?pag=2">', {"type": "query", "param": "pag"}),
+    ('<a rel="next" href="/venta/?page=3">x</a>', {"type": "query", "param": "page"}),
+    ('<a href="/venta/page/3/">Siguiente</a>', {"type": "page_path", "pattern": "page/{n}/"}),
+    ('<a href="/venta/?pagina=3">Siguiente &raquo;</a>', {"type": "query", "param": "pagina"}),
+    ('<a href="/venta/?page=3">3</a>', {"type": "none"}),
+])
+def test_detect_pagination_from_next_links_on_later_pages(html, expected):
+    assert synth.detect_pagination(html, "/venta/") == expected

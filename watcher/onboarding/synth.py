@@ -300,10 +300,25 @@ def spec_for_cards(html, card_selector, index_url="/", operation="sale"):
     }
 
 
+_NEXT_LABEL = re.compile(r"^\W*(siguiente|pr[óo]xima?|next)\b|^\W*[›»>]+\W*$", re.I)
+
+
 def detect_pagination(html, index_url):
     """{'type': 'query', 'param': ...} / {'type': 'page_path', ...} / none."""
     tree = HTMLParser(html or "")
     hrefs = [a.attributes.get("href") or "" for a in tree.css("a[href]")]
+    # Later pages (or sites that only render prev/next) never link ?page=2: trust an explicit
+    # "next" marker (rel=next or a Siguiente/Próxima label) pointing at a page-like URL.
+    nexts = [n.attributes.get("href") or "" for n in tree.css("link[rel~=next][href], a[rel~=next][href]")]
+    nexts += [a.attributes.get("href") or "" for a in tree.css("a[href]")
+              if _NEXT_LABEL.search(a.text(strip=True) or "")]
+    for href in nexts:
+        m = re.search(r"[?&](page|pagina|pag|p)=(\d+)\b", href)
+        if m:
+            return {"type": "query", "param": m.group(1)}
+        m = re.search(r"/(page|pagina)/\d+/?(\?|$)", href)
+        if m:
+            return {"type": "page_path", "pattern": m.group(1) + "/{n}/"}
     for href in hrefs:
         m = re.search(r"[?&](page|pagina|pag|p)=2\b", href)
         if m:
