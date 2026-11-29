@@ -28,9 +28,12 @@ export function paintRoute(seq, ...kids) {
   if (seq === routeSeq) {
     mount(main, ...kids);
     document.body.removeAttribute("data-loading");
-    restoreScroll();
+    if (!restoreScroll() && parseHash().path !== paintedPath)
+      window.scrollTo(0, 0); // a new page starts at the top; a re-render of the same page keeps its place
+    paintedPath = parseHash().path;
   }
 }
+let paintedPath = null;
 
 // Resolves once the first page content has been painted (body loses data-loading), or after 5 s as a
 // fallback. Work that isn't needed to show that content (shortcuts, the admin check) waits for it so
@@ -67,9 +70,11 @@ export function listBackHref() {
 }
 function restoreScroll() {
   const ctx = readContext();
-  if (!ctx || ctx.hash !== (location.hash || "#/") || !ctx.pending) return;
+  if (!ctx || ctx.hash !== (location.hash || "#/") || !ctx.pending)
+    return false;
   sessionStorage.setItem(LIST_KEY, JSON.stringify({ ...ctx, pending: false }));
   window.scrollTo(0, Number(ctx.scroll) || 0);
+  return true;
 }
 document.addEventListener(
   "click",
