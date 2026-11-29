@@ -1,8 +1,7 @@
 import { api, currentUserId, isSignedIn, signIn, signOut } from "./api.js";
 import { t } from "./i18n.js";
 import { el, mount, num, toast } from "./ui.js";
-import { runBlock, runErrorMessage } from "./run-request.js";
-import { main, topbar, route } from "./runtime.js";
+import { afterFirstPaint, main, topbar, route } from "./runtime.js";
 
 export const ZALONLINE_WORKSPACE_URL = "https://zalonline.vercel.app/";
 
@@ -75,6 +74,7 @@ export async function renderRunButton() {
   }
   const user = currentUserId();
   if (adminCache.user !== user) {
+    await afterFirstPaint; // not needed to show the page: don't compete with its data requests
     const admin = await api.isAdmin().catch(() => false);
     if (user !== currentUserId()) return; // signed out or switched while asking
     adminCache = { user, admin };
@@ -86,7 +86,10 @@ const runButton = document.getElementById("run-request");
 if (runButton)
   runButton.addEventListener("click", async () => {
     runButton.toggleAttribute("disabled", true);
+    // The run rules are only needed once someone clicks, so they stay off the first page load.
+    const rules = import("./run-request.js");
     try {
+      const { runBlock } = await rules;
       const [req, cancelledAt] = await Promise.all([
         api.lastRunRequest(),
         api.lastCancelledRunAt().catch(() => null),
@@ -99,6 +102,7 @@ if (runButton)
         toast(t("run.request_success"));
       }
     } catch (err) {
+      const { runErrorMessage } = await rules;
       const [key, values] = runErrorMessage(err);
       toast(t(key, values));
     } finally {

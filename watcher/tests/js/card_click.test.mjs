@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { shouldOpenCard } from "../../../web/card-click.js";
+import { shouldOpenCard } from "../../../web/ui.js";
 
 // a stand-in for an element: closest() answers true when the selector list names its tag
 const node = (tag) => ({

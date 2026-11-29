@@ -1,4 +1,3 @@
-import { shouldOpenCard } from "./card-click.js";
 import { syncAge } from "./health.js";
 import { api } from "./api.js";
 import { t } from "./i18n.js";
@@ -12,6 +11,7 @@ import {
   num,
   pct,
   safeUrl,
+  shouldOpenCard,
   toast,
 } from "./ui.js";
 import { route } from "./runtime.js";

@@ -1,6 +1,5 @@
 import { api } from "../api.js";
 import { t } from "../i18n.js";
-import { welcomeCard } from "../onboarding.js";
 import { ago, el, fmtDate, num } from "../ui.js";
 import { setParams, routeSeq, paintRoute } from "../runtime.js";
 import { renderNewBadge, triageOf } from "../shell.js";
@@ -285,7 +284,7 @@ export async function renderMatches(params) {
         ),
       )
     : noSearches
-      ? welcomeCard()
+      ? (await import("../onboarding.js")).welcomeCard() // first-run only: kept off the usual load
       : el(
           "p",
           { class: "empty" },

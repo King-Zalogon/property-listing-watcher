@@ -32,6 +32,25 @@ export function paintRoute(seq, ...kids) {
   }
 }
 
+// Resolves once the first page content has been painted (body loses data-loading), or after 5 s as a
+// fallback. Work that isn't needed to show that content (shortcuts, the admin check) waits for it so
+// its requests don't compete with the page's own data.
+export const afterFirstPaint = new Promise((resolve) => {
+  const done = () => requestAnimationFrame(() => setTimeout(resolve, 0));
+  if (!document.body.hasAttribute("data-loading")) return done();
+  const fallback = setTimeout(done, 5000);
+  const observer = new MutationObserver(() => {
+    if (document.body.hasAttribute("data-loading")) return;
+    observer.disconnect();
+    clearTimeout(fallback);
+    done();
+  });
+  observer.observe(document.body, {
+    attributes: true,
+    attributeFilter: ["data-loading"],
+  });
+});
+
 // ---- list context ---------------------------------------------------------------
 // Opening a listing remembers the list hash and scroll position (per tab), so the listing's
 // back link returns to the same filtered, sorted, scrolled list instead of a fresh "#/".
