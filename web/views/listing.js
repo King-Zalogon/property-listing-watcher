@@ -16,7 +16,7 @@ import {
   safeUrl,
   toast,
 } from "../ui.js";
-import { routeSeq, paintRoute, route } from "../runtime.js";
+import { routeSeq, paintRoute, route, listBackHref } from "../runtime.js";
 import { triageOf } from "../shell.js";
 import {
   saveTriage,
@@ -52,7 +52,7 @@ export async function renderListing(id) {
       el(
         "p",
         { class: "crumbs" },
-        el("a", { href: "#/" }, t("listing.back_matches")),
+        el("a", { href: listBackHref() }, t("listing.back_matches")),
       ),
       el("h1", {}, t("listing.not_found")),
       el("p", { class: "muted" }, t("listing.not_synced")),
@@ -141,7 +141,7 @@ export async function renderListing(id) {
     el(
       "p",
       { class: "crumbs" },
-      el("a", { href: "#/" }, t("listing.back_matches")),
+      el("a", { href: listBackHref() }, t("listing.back_matches")),
     ),
     el(
       "h1",

@@ -777,13 +777,13 @@ def test_the_run_now_card_says_who_asked_and_when_the_next_run_can_be_asked_for(
     page.goto(cloud.url + "/#/sites")
     page.wait_for_selector("section.run-now")
     assert "limited to admins" in page.locator("section.run-now").inner_text()
-    page.get_by_role("button", name="Run now").click()
+    page.locator("#main").get_by_role("button", name="Run now").click()
     expect(page.locator("section.run-now")).to_contain_text("(asked by you)")
     _clock_sql(cloud, "update run_requests set status = 'done', finished_at = now(), result = 'ok' where status = 'pending'")
     page.reload()
     page.wait_for_selector("section.run-now")
     expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")
-    assert page.get_by_role("button", name="Run now").is_disabled()
+    assert page.locator("#main").get_by_role("button", name="Run now").is_disabled()
 
 
 def test_the_account_page_saves_the_digest_choice_and_keeps_other_preferences(page, cloud):
@@ -1105,7 +1105,7 @@ def test_run_now_leaves_a_request_the_laptop_can_finish(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/sites")
-    page.get_by_role("button", name="Run now").click()
+    page.locator("#main").get_by_role("button", name="Run now").click()
     card = page.locator("section.run-now")
     expect(card).to_contain_text("Waiting for the laptop to pick it up")
     expect(card.get_by_role("button", name="Run requested")).to_be_disabled()
@@ -1119,11 +1119,11 @@ def test_run_now_leaves_a_request_the_laptop_can_finish(page, cloud):
                "result = 'Hakim: 42 listings checked, 2 new, 0 price changes' where status = 'running'")
     page.reload()
     expect(page.locator("section.run-now")).to_contain_text(re.compile(r"Last run finished .*\(asked by you\): Hakim: 42 listings checked"))
-    expect(page.get_by_role("button", name="Run now")).to_be_disabled()      # runs cannot follow each other within 5 min
+    expect(page.locator("#main").get_by_role("button", name="Run now")).to_be_disabled()      # runs cannot follow each other within 5 min
     _clock_sql(cloud, "update run_requests set requested_at = now() - interval '1 hour', finished_at = now() - interval '1 hour' "
                "where result like 'Hakim: 42 listings%'")
     page.reload()
-    expect(page.get_by_role("button", name="Run now")).to_be_enabled()
+    expect(page.locator("#main").get_by_role("button", name="Run now")).to_be_enabled()
 
 
 def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
@@ -1136,7 +1136,7 @@ def test_a_failed_run_is_shown_and_a_pending_one_can_be_cancelled(page, cloud):
     page.reload()
     expect(page.locator("section.run-now")).to_contain_text("Last run failed")
     expect(page.locator("section.run-now")).to_contain_text("The laptop stopped")
-    page.get_by_role("button", name="Run now").click()
+    page.locator("#main").get_by_role("button", name="Run now").click()
     page.get_by_role("button", name="Cancel").click()
     # The click starts an async DELETE; wait for the completed render before querying the database.
     expect(page.locator("#next-run")).to_contain_text("The next run can be asked for at")

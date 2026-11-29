@@ -11,6 +11,7 @@ import {
   num,
   pct,
   safeUrl,
+  shouldOpenCard,
   toast,
 } from "./ui.js";
 import { route } from "./runtime.js";
@@ -227,6 +228,13 @@ export function matchCard(
   const members = [m, ...others]; // seen / dismiss apply to the whole Property
   const source = safeUrl(m.canonical_url);
   const card = el("article", { class: `match${triage.seen ? " seen" : ""}` });
+  // The whole card opens the listing; clicking the title link does the same through its own href.
+  card.addEventListener("click", (e) => {
+    if (!shouldOpenCard(e, String(window.getSelection() || ""))) return;
+    /** @type {HTMLElement | null} */ (
+      card.querySelector(".match-title a")
+    )?.click();
+  });
   const seen = el("input", {
     type: "checkbox",
     checked: triage.seen,
@@ -265,11 +273,26 @@ export function matchCard(
   dismissBtn.addEventListener("click", async () => {
     dismissBtn.disabled = true;
     try {
+      // Undo puts back each member's own previous value (not "now"), so the price-drop revival
+      // comparison against dismissed_at is unchanged.
+      const before = members.map((x) => triageOf(x).dismissed_at || null);
       const at = dismissed ? null : new Date().toISOString();
       await Promise.all(
         members.map((x) => saveTriage(x, { dismissed_at: at })),
       );
-      toast(t(dismissed ? "matches.restored" : "matches.dismissed_toast"));
+      toast(t(dismissed ? "matches.restored" : "matches.dismissed_toast"), {
+        label: t("matches.undo"),
+        run: async () => {
+          try {
+            await Promise.all(
+              members.map((x, i) => saveTriage(x, { dismissed_at: before[i] })),
+            );
+          } catch (err) {
+            toast(t("matches.could_not_save", { message: err.message }));
+          }
+          route();
+        },
+      });
       route();
     } catch (err) {
       toast(t("matches.could_not_save", { message: err.message }));

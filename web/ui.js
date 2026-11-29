@@ -102,16 +102,52 @@ export function ago(d, now = new Date()) {
 }
 
 let toastTimer;
-export function toast(message) {
+export function toast(message, action = null, ms = 3000) {
   let node = /** @type {HTMLElement} */ (document.querySelector(".toast"));
   if (!node) {
     node = el("div", { class: "toast", role: "status" });
     document.body.append(node);
   }
   node.textContent = message;
+  if (action) {
+    // One inline action (e.g. Undo) that runs once and closes the toast.
+    const button = el(
+      "button",
+      { type: "button", class: "toast-action" },
+      action.label,
+    );
+    button.addEventListener("click", () => {
+      node.hidden = true;
+      clearTimeout(toastTimer);
+      action.run();
+    });
+    node.append(" ", button);
+  }
   node.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    node.hidden = true;
-  }, 3000);
+  toastTimer = setTimeout(
+    () => {
+      node.hidden = true;
+    },
+    action ? Math.max(ms, 8000) : ms,
+  );
+}
+
+// ---- whole-card click (was card-click.js; merged to save a request on the critical path) ----
+// A whole listing card opens the listing, but a click on a real control, a link, or the end of a text
+// selection must keep doing what it always did. The title link stays the keyboard and screen reader way in.
+export const INTERACTIVE_SELECTOR =
+  "a, button, input, select, textarea, label, summary, details, [role='button']";
+
+/**
+ * @param {{target?: any, button?: number, defaultPrevented?: boolean, ctrlKey?: boolean, metaKey?: boolean, shiftKey?: boolean, altKey?: boolean}} ev
+ * @param {string} selectionText what window.getSelection() currently holds
+ */
+export function shouldOpenCard(ev, selectionText = "") {
+  if (ev.defaultPrevented || (ev.button ?? 0) !== 0) return false;
+  if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return false;
+  if (selectionText.length > 0) return false;
+  const target = ev.target;
+  if (!target || typeof target.closest !== "function") return false;
+  return !target.closest(INTERACTIVE_SELECTOR);
 }

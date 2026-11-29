@@ -334,6 +334,15 @@ const VIEWER_DICT = {
     "nav.theme_title": "Tema claro / oscuro",
     "nav.sign_out": "Cerrar sesión",
     "nav.back": "Volver a Zalonline",
+    "shortcuts.title": "Atajos de teclado",
+    "shortcuts.help": "Mostrar esta ayuda",
+    "shortcuts.go_matches": "Ir a Coincidencias",
+    "shortcuts.go_all": "Ir a Todos los avisos",
+    "shortcuts.go_market": "Ir a Mercado",
+    "shortcuts.go_searches": "Ir a Búsquedas",
+    "shortcuts.go_sites": "Ir a Sitios y corridas",
+    "shortcuts.go_account": "Ir a Cuenta",
+    "shortcuts.close": "Cerrar",
     "app.loading": "Cargando…",
     "app.not_configured": "Sin configurar",
     "app.config_help":
@@ -393,6 +402,7 @@ const VIEWER_DICT = {
     "matches.restore_button": "↺ Restaurar",
     "matches.dismiss_button": "✕ Descartar",
     "matches.restored": "Restaurada.",
+    "matches.undo": "Deshacer",
     "matches.dismissed_toast":
       "Descartada. Vuelve a aparecer si baja el precio.",
     "matches.saved": "Guardado.",
@@ -691,7 +701,7 @@ const VIEWER_DICT = {
       "Pedile a tu computadora que haga una corrida completa: aplique tus cambios de búsqueda, revise los sitios propuestos, rastree y publique los resultados acá. La corrida actualiza los datos de todos; por eso solo pueden pedirla los administradores y deben pasar 5 minutos entre corridas.",
     "run.never_seen":
       "La computadora nunca consultó si había pedidos de corrida. Configurá el proceso programado (scheduled_poll.bat; consultá el manual).",
-    "run.last_seen": "La computadora consultó hace {when}.",
+    "run.last_seen": "La computadora consultó {when}.",
     "run.asleep":
       "Puede estar apagada o suspendida; el pedido queda pendiente hasta que vuelva.",
     "run.working": "La computadora está procesando el pedido.",
@@ -699,9 +709,9 @@ const VIEWER_DICT = {
     "run.requested_by_you": " (pedido por vos)",
     "run.requested_by_admin": " (pedido por otro administrador)",
     "run.pending": "Pedido{asker}. Esperando que la computadora lo procese…",
-    "run.running": "En curso en la computadora desde hace {when}{asker}…",
-    "run.done": "Última corrida terminada hace {when}{asker}: {result}",
-    "run.failed": "Última corrida fallida hace {when}{asker}: {result}",
+    "run.running": "En curso en la computadora desde {when}{asker}…",
+    "run.done": "Última corrida terminada {when}{asker}: {result}",
+    "run.failed": "Última corrida fallida {when}{asker}: {result}",
     "run.request": "Pedir una corrida",
     "run.requested": "Corrida pedida",
     "run.cancel": "Cancelar",
@@ -855,6 +865,18 @@ const VIEWER_DICT = {
     "requests.line_many": "líneas",
     "time.never": "nunca",
     "time.now": "ahora",
+    "msg.checked":
+      "{site}: {seen} publicaciones revisadas, {new} nuevas, {changes} cambios de precio",
+    "msg.skipped": "{site}: omitido (ya estaba pausado)",
+    "msg.anomaly": "{site}: anomalía al leer publicaciones, pausado",
+    "msg.failed": "{site}: falló ({error})",
+    "msg.timed_out": "{site}: tiempo agotado a los {secs}s (sin bajas)",
+    "msg.incomplete": " (incompleto)",
+    "msg.run_failed": "La corrida falló: {error}",
+    "msg.no_sites": "Corrida completada (sin sitios activos).",
+    "msg.no_price":
+      "{without} de {total} tarjetas sin precio: ¿cambió el sitio?",
+    "msg.paused_review": " En pausa hasta revisarlo.",
     "time.minutes": "hace {count} min",
     "time.hours": "hace {count} h",
     "time.days_one": "hace {count} día",
@@ -938,6 +960,15 @@ const VIEWER_DICT = {
     "nav.theme_title": "Light / dark",
     "nav.sign_out": "Sign out",
     "nav.back": "Back to Zalonline",
+    "shortcuts.title": "Keyboard shortcuts",
+    "shortcuts.help": "Show this help",
+    "shortcuts.go_matches": "Go to Matches",
+    "shortcuts.go_all": "Go to All listings",
+    "shortcuts.go_market": "Go to Market",
+    "shortcuts.go_searches": "Go to Searches",
+    "shortcuts.go_sites": "Go to Sites & runs",
+    "shortcuts.go_account": "Go to Account",
+    "shortcuts.close": "Close",
     "app.loading": "Loading…",
     "app.not_configured": "Not configured",
     "app.config_help":
@@ -993,6 +1024,7 @@ const VIEWER_DICT = {
     "matches.restore_button": "↺ Restore",
     "matches.dismiss_button": "✕ Dismiss",
     "matches.restored": "Restored.",
+    "matches.undo": "Undo",
     "matches.dismissed_toast": "Dismissed. It comes back if the price drops.",
     "matches.saved": "Saved.",
     "matches.could_not_save": "Couldn't save: {message}",
@@ -1442,6 +1474,18 @@ const VIEWER_DICT = {
     "requests.line_many": "lines",
     "time.never": "never",
     "time.now": "just now",
+    "msg.checked":
+      "{site}: {seen} listings checked, {new} new, {changes} price changes",
+    "msg.skipped": "{site}: skipped (already paused)",
+    "msg.anomaly": "{site}: parse anomaly, paused",
+    "msg.failed": "{site}: failed ({error})",
+    "msg.timed_out": "{site}: timed out after {secs}s (delisting skipped)",
+    "msg.incomplete": " (incomplete)",
+    "msg.run_failed": "Run failed: {error}",
+    "msg.no_sites": "Run completed (no enabled sites).",
+    "msg.no_price":
+      "{without} of {total} cards had no price: did the site change?",
+    "msg.paused_review": " Paused until reviewed.",
     "time.minutes": "{count} min ago",
     "time.hours": "{count} h ago",
     "time.days_one": "{count} day ago",
@@ -1488,4 +1532,59 @@ export function t(key, vars = {}, lang = getLang()) {
   return text.replace(/\{(\w+)\}/g, (_, name) =>
     vars[name] === undefined ? `{${name}}` : String(vars[name]),
   );
+}
+
+// Run summaries and parser notes are stored in English by the laptop (data contract unchanged);
+// the viewer rewrites the known shapes into the user's language and leaves anything else as is.
+/** @type {[RegExp, string, string[]][]} */
+const STORED_MESSAGES = [
+  [/^Run failed: (.*)$/s, "msg.run_failed", ["error"]],
+  [/^Run completed \(no enabled sites\)\.$/, "msg.no_sites", []],
+  [/^(.+?): skipped \(already paused\)$/, "msg.skipped", ["site"]],
+  [/^(.+?): parse anomaly, paused$/, "msg.anomaly", ["site"]],
+  [/^(.+?): failed \((.*)\)$/s, "msg.failed", ["site", "error"]],
+  [
+    /^(.+?): timed out after (\d+)s \(delisting skipped\)$/,
+    "msg.timed_out",
+    ["site", "secs"],
+  ],
+  [
+    /^(.+?): (\d+) listings checked, (\d+) new, (\d+) price changes$/,
+    "msg.checked",
+    ["site", "seen", "new", "changes"],
+  ],
+];
+
+export function localizeStored(text, lang = getLang()) {
+  if (!text || lang === "en") return text || "";
+  return text
+    .split(" | ")
+    .map((part) => {
+      let incomplete = false;
+      let body = part;
+      if (body.endsWith(" (incomplete)")) {
+        incomplete = true;
+        body = body.slice(0, -" (incomplete)".length);
+      }
+      for (const [re, key, names] of STORED_MESSAGES) {
+        const m = body.match(re);
+        if (!m) continue;
+        const vars = {};
+        names.forEach((n, i) => (vars[n] = m[i + 1]));
+        return (
+          t(key, vars, lang) + (incomplete ? t("msg.incomplete", {}, lang) : "")
+        );
+      }
+      const np = part.match(
+        /^(\d+) of (\d+) cards had a price\W+selector drift\?( Paused until reviewed\.)?$/,
+      );
+      if (np) {
+        return (
+          t("msg.no_price", { without: np[1], total: np[2] }, lang) +
+          (np[3] ? t("msg.paused_review", {}, lang) : "")
+        );
+      }
+      return part;
+    })
+    .join(" | ");
 }

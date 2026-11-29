@@ -54,7 +54,7 @@ def parse_price(text: str | None) -> tuple[Decimal | None, str]:
         return None, ""
     currency: str
     low = text.lower()
-    if "usd" in low or "u$s" in low or "u$d" in low or "us$" in low:
+    if re.search(r"usd|u\$s|u\$d|us\$|d[óo]lar", low):
         currency = Currency.USD
     elif "$" in text:
         currency = Currency.ARS
@@ -64,12 +64,24 @@ def parse_price(text: str | None) -> tuple[Decimal | None, str]:
     m = _NUM_RE.search(text)
     if not m:
         return None, currency
-    num = m.group(0).replace(".", "").replace(",", ".")
+    raw = m.group(0).strip(".,")
+    if not raw:
+        return None, currency
+    tail = text[m.end():]
+    mult = 1
+    # Bare lowercase "m" is meters in free text; only an uppercase "M" counts as millions.
+    if re.match(r"\s*(millones|mill\b|mm\b)", tail, re.I) or re.match(r"\s*M\b", tail):
+        mult = 1_000_000
+    elif re.match(r"\s*[kK]\b", tail):
+        mult = 1000
+    if mult > 1 and re.fullmatch(r"\d+[.,]\d{1,2}", raw):
+        num = raw.replace(",", ".")  # '78.5K' / '1,5 millones': the separator is a decimal point
+    elif raw.count(",") > 1 and "." not in raw:
+        num = raw.replace(",", "")  # '1,200,000': US-style thousands
+    else:
+        num = raw.replace(".", "").replace(",", ".")
     try:
-        amount = Decimal(num)
-        if re.match(r"\s*[kK]\b", text[m.end():]):
-            amount *= 1000
-        return amount, currency
+        return Decimal(num) * mult, currency
     except InvalidOperation:
         return None, currency
 
