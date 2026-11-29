@@ -18,6 +18,7 @@ import {
   renderUnconfigured,
   renderLogin,
 } from "./shell.js";
+import { installShortcuts } from "./shortcuts.js";
 import { renderMatches } from "./views/matches.js";
 
 export const langToggle = document.getElementById("lang-toggle");
@@ -157,5 +158,6 @@ async function renderRoute() {
 
 window.addEventListener("hashchange", route);
 
+installShortcuts();
 installRouter(renderRoute);
 route();
