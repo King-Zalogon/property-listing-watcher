@@ -1,3 +1,4 @@
+import { shouldOpenCard } from "./card-click.js";
 import { syncAge } from "./health.js";
 import { api } from "./api.js";
 import { t } from "./i18n.js";
@@ -227,6 +228,13 @@ export function matchCard(
   const members = [m, ...others]; // seen / dismiss apply to the whole Property
   const source = safeUrl(m.canonical_url);
   const card = el("article", { class: `match${triage.seen ? " seen" : ""}` });
+  // The whole card opens the listing; clicking the title link does the same through its own href.
+  card.addEventListener("click", (e) => {
+    if (!shouldOpenCard(e, String(window.getSelection() || ""))) return;
+    /** @type {HTMLElement | null} */ (
+      card.querySelector(".match-title a")
+    )?.click();
+  });
   const seen = el("input", {
     type: "checkbox",
     checked: triage.seen,
