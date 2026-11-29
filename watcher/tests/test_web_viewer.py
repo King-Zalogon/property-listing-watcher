@@ -614,7 +614,8 @@ def test_back_to_zalonline_is_reachable_signed_out_and_signed_in_without_signing
     assert page.evaluate("document.activeElement.textContent") == "Back to Zalonline"   # keyboard reachable
     _sign_in(page)
     page.wait_for_selector("article.match")
-    header_link = page.locator("header.topbar").get_by_role("link", name="Back to Zalonline")
+    page.locator("#menu-btn").click()
+    header_link = page.locator("header.topbar").get_by_role("menuitem", name="Back to Zalonline")
     expect(header_link).to_be_visible()
     assert header_link.get_attribute("href") == "https://zalonline.vercel.app/"
     assert header_link.get_attribute("target") is None                     # same tab
@@ -944,7 +945,8 @@ def test_the_language_chosen_on_the_account_page_is_remembered_and_mirrored_in_t
 def test_sign_out(page):
     _sign_in(page)
     page.wait_for_selector("article.match")
-    page.get_by_role("button", name="Sign out").click()
+    page.locator("#menu-btn").click()
+    page.get_by_role("menuitem", name="Sign out").click()
     page.wait_for_selector("#email")
 
 
@@ -1177,6 +1179,7 @@ def test_the_new_matches_badge_is_never_carried_over_to_the_next_person(page, cl
     _sign_in(page)
     page.wait_for_selector("article.match")
     expect(page.locator("#nav-new")).to_have_text("1")
+    page.locator("#menu-btn").click()
     page.locator("#sign-out").click()
     page.wait_for_selector("#email")
     # Ana signs in within seconds (the old count is still cached) and lands on a page other than Matches,
@@ -1425,6 +1428,7 @@ def test_old_unauthorized_response_cannot_sign_out_the_next_person(page, cloud):
     with page.expect_request("**/rest/v1/search_criteria?*"):
         _sign_in(page)
     expect(page.locator(".topbar")).to_be_visible()
+    page.locator("#menu-btn").click()
     page.locator("#sign-out").click()
     page.wait_for_selector("#email")
     page.evaluate("history.replaceState(null, '', '#/account')")

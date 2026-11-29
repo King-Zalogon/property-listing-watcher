@@ -36,18 +36,18 @@
       <a href="#/requests" data-nav="requests" data-i18n="nav.requests">Add a site</a>
     </nav>
     <div class="topbar-end">
+      <button class="btn btn-small btn-primary" type="button" id="run-request" data-i18n="run.request" hidden>Run now</button>
+      <button class="btn btn-small" type="button" id="lang-toggle" aria-label="EN — Cambiar idioma" title="Cambiar idioma" data-i18n-title="nav.lang_title">EN</button>
+      <button class="icon-btn" type="button" id="theme-toggle" aria-label="Toggle light / dark theme" title="Light / dark" data-i18n-aria="nav.toggle_theme" data-i18n-title="nav.theme_title">🌓</button>
       <div class="menu" id="user-menu">
         <button class="btn btn-small menu-btn" type="button" id="menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-list" data-i18n="nav.menu">Menu</button>
         <div class="menu-list" id="menu-list" role="menu" aria-labelledby="menu-btn" hidden>
           <a role="menuitem" href="#/feedback" data-nav="feedback" data-i18n="nav.feedback">Feedback</a>
           <a role="menuitem" href="#/account" data-nav="account" data-i18n="nav.account">Account</a>
+          <a role="menuitem" class="menu-item" href="https://zalonline.vercel.app/" data-i18n="nav.back">Back to Zalonline</a>
+          <button role="menuitem" class="menu-item" type="button" id="sign-out" data-i18n="nav.sign_out">Sign out</button>
         </div>
       </div>
-      <button class="btn btn-small btn-primary" type="button" id="run-request" data-i18n="run.request" hidden>Run now</button>
-      <button class="btn btn-small" type="button" id="lang-toggle" aria-label="EN — Cambiar idioma" title="Cambiar idioma" data-i18n-title="nav.lang_title">EN</button>
-      <button class="icon-btn" type="button" id="theme-toggle" aria-label="Toggle light / dark theme" title="Light / dark" data-i18n-aria="nav.toggle_theme" data-i18n-title="nav.theme_title">🌓</button>
-      <a class="btn btn-small" href="https://zalonline.vercel.app/" data-i18n="nav.back">Back to Zalonline</a>
-      <button class="btn btn-small" type="button" id="sign-out" data-i18n="nav.sign_out">Sign out</button>
     </div>
   </header>
   <main id="main" tabindex="-1">

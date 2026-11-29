@@ -50,15 +50,18 @@ textarea:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--accen
 .topbar nav a.active { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
 .topbar-end { display:flex; gap:var(--space-2); align-items:center; }
 .menu { position:relative; }
-.menu-btn::after { content:"\25BE"; margin-left:var(--space-1); }
+.menu-btn::after { content:""; border:5px solid transparent; border-top-color:currentColor; border-bottom:0; margin-left:var(--space-1); }
 .menu-btn.active { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
 .menu-list { position:absolute; right:0; top:calc(100% + var(--space-1)); min-width:10rem; display:flex; flex-direction:column;
              background:var(--bg-1); border:1px solid var(--border-strong); border-radius:var(--radius); box-shadow:var(--shadow);
              padding:var(--space-1); z-index:30; }
 .menu-list[hidden] { display:none; }
-.menu-list a { color:var(--text-1); padding:var(--space-2) var(--space-3); border-radius:var(--radius); min-height:40px;
-               display:flex; align-items:center; }
-.menu-list a:hover, .menu-list a:focus-visible { background:var(--bg-2); color:var(--text-0); text-decoration:none; }
+.menu-list a, .menu-list .menu-item { color:var(--text-1); padding:var(--space-2) var(--space-3); border-radius:var(--radius);
+               min-height:40px; display:flex; align-items:center; justify-content:flex-start; background:none; border:0;
+               font:inherit; text-align:left; cursor:pointer; white-space:nowrap; }
+.menu-list a:hover, .menu-list a:focus-visible, .menu-list .menu-item:hover, .menu-list .menu-item:focus-visible {
+  background:var(--bg-2); color:var(--text-0); text-decoration:none; }
+.menu-list a.menu-item { border-top:1px solid var(--border); border-radius:0 0 var(--radius) var(--radius); margin-top:var(--space-1); }
 .menu-list a.active { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
 
 main { max-width:1180px; margin:var(--space-6) auto; padding:0 var(--space-6); outline:none; }
@@ -223,7 +226,9 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
 @media (max-width:640px) {
   /* Brand + actions on one row, the nav as a full-width row under them. */
   .topbar { display:grid; grid-template-columns:1fr auto; padding:var(--space-2) var(--space-3); gap:var(--space-1) var(--space-2); }
-  .topbar-end { flex-wrap:wrap; justify-content:flex-end; min-width:0; }
+  /* One row of actions whatever the account can do (the Run button arrives late): no layout shift. */
+  .topbar-end { flex-wrap:nowrap; justify-content:flex-end; min-width:0; }
+  .brand { min-width:0; overflow:hidden; text-overflow:ellipsis; }
   .topbar nav { grid-column:1 / -1; grid-row:2; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none;
                 scroll-snap-type:x proximity; -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 2rem), transparent);
                 mask-image:linear-gradient(to right, #000 calc(100% - 2rem), transparent); padding-right:var(--space-4); }
