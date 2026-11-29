@@ -1,6 +1,6 @@
 import { healthLabel, siteHealth, sparkline } from "../health.js";
 import { api, currentUserId } from "../api.js";
-import { getLocale, t } from "../i18n.js";
+import { getLocale, localizeStored, t } from "../i18n.js";
 import { ago, el, fmtDate, num, safeUrl, toast } from "../ui.js";
 import { parseHash, routeSeq, paintRoute, route } from "../runtime.js";
 import { freshnessLine } from "../listing-ui.js";
@@ -53,12 +53,12 @@ export function runStateLine(req) {
     ? t("run.done", {
         when,
         asker: runAsker(req),
-        result: req.result || t("run.done_default"),
+        result: localizeStored(req.result) || t("run.done_default"),
       })
     : t("run.failed", {
         when,
         asker: runAsker(req),
-        result: req.result || t("run.failed_default"),
+        result: localizeStored(req.result) || t("run.failed_default"),
       });
 }
 
@@ -388,7 +388,11 @@ export async function renderSites() {
                         t(`sites.run_status.${r.status}`),
                       ),
                     ),
-                    el("td", { "data-label": t("sites.summary") }, r.summary),
+                    el(
+                      "td",
+                      { "data-label": t("sites.summary") },
+                      localizeStored(r.summary),
+                    ),
                   ),
                 ),
               ),
@@ -408,7 +412,10 @@ export function pausedBanner(site, p) {
     el(
       "div",
       {},
-      t("sites.paused_notice", { site: site.name, note: site.note || "" }),
+      t("sites.paused_notice", {
+        site: site.name,
+        note: localizeStored(site.note),
+      }),
     ),
   );
   if (!p) {

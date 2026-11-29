@@ -630,3 +630,29 @@ test("mortgage in UVA: the loan and a fixed instalment counted in UVA, only with
   assert.equal(mortgage(45652.13, null, { uvaArs: 1000 }).loanUva, null);
   assert.equal(mortgage(45652.13, 1000, {}).paymentUva, null);
 });
+
+test("stored run summaries are localized without a doubled 'hace'", async () => {
+  const { localizeStored } = await import("../../../web/i18n.js");
+  assert.equal(
+    localizeStored(
+      "Hakim: 40 listings checked, 2 new, 1 price changes (incomplete)",
+      "es",
+    ),
+    "Hakim: 40 publicaciones revisadas, 2 nuevas, 1 cambios de precio (incompleto)",
+  );
+  assert.match(
+    localizeStored(
+      "0 of 24 cards had a price — selector drift? Paused until reviewed.",
+      "es",
+    ),
+    /^0 de 24 tarjetas sin precio/,
+  );
+  assert.equal(localizeStored("Something else", "es"), "Something else");
+  assert.equal(localizeStored("Run failed: x", "en"), "Run failed: x");
+  for (const k of ["run.last_seen", "run.running", "run.done", "run.failed"]) {
+    assert.ok(
+      !/hace hace|hace \{when\}.*hace/.test(t(k, { when: "hace 1 min" }, "es")),
+    );
+    assert.ok(!/hace \{when\}/.test(t(k, {}, "es")), k);
+  }
+});
