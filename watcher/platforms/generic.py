@@ -285,17 +285,25 @@ class GenericConfigAdapter(Adapter):
         """Listing dicts from a JSON <script> embedded in the page (Inertia ``data-page``,
         ``__NEXT_DATA__``, ...): ``json.selector`` finds the script, ``json.path`` the array."""
         cfg = self.spec.get("json", {})
-        node = HTMLParser(html or "").css_first(cfg.get("selector", "script[type='application/json']"))
-        if node is None:
-            return []
-        try:
-            data = json.loads(node.text())
-        except ValueError:
-            return []
-        for part in cfg.get("path", "").split("."):
-            if part:
-                data = data.get(part) if isinstance(data, dict) else None
-        return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
+        # Several scripts can match (JSON-LD pages carry an Organization block before the list):
+        # the first one whose path resolves to an array wins.
+        for node in HTMLParser(html or "").css(cfg.get("selector", "script[type='application/json']")):
+            try:
+                data = json.loads(node.text())
+            except ValueError:
+                continue
+            for part in cfg.get("path", "").split("."):
+                if not part:
+                    continue
+                if isinstance(data, dict):
+                    data = data.get(part)
+                elif isinstance(data, list) and part.isdigit() and int(part) < len(data):
+                    data = data[int(part)]
+                else:
+                    data = None
+            if isinstance(data, list):
+                return [x for x in data if isinstance(x, dict)]
+        return []
 
     def parse_cards(self, html):
         fields = self.spec.get("fields", {})

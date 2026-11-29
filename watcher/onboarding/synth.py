@@ -396,24 +396,45 @@ _JSON_KEY_HINTS = (
 )
 
 
-def _json_arrays(value, path=()):
-    """Yield listing-like arrays from parsed JSON without executing page scripts."""
+def _flatten(record, depth=3, prefix=""):
+    """{"item": {"offers": {"price": 1}}} -> {"item.offers.price": 1} (schema.org nests everything)."""
+    flat = {}
+    for key, value in record.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict) and depth > 1:
+            flat.update(_flatten(value, depth - 1, f"{name}."))
+        elif not isinstance(value, (dict, list)):
+            flat[name] = value
+    return flat
+
+
+def _last(key):
+    return str(key).rsplit(".", 1)[-1]
+
+
+def _json_arrays(value, path=(), flat=False):
+    """Yield listing-like arrays from parsed JSON without executing page scripts. With ``flat`` (JSON-LD)
+    the yielded records are flattened to dotted keys, which the generic adapter reads as is."""
     if isinstance(value, list):
         records = [item for item in value if isinstance(item, dict)]
+        if flat:
+            records = [_flatten(item) for item in records]
         if len(records) >= MIN_CARDS:
-            keys = set().union(*(item.keys() for item in records))
-            hints = sum(bool(pattern.search(str(key))) for pattern in _JSON_KEY_HINTS for key in keys)
+            keys = {key for item in records for key in item}
+            hints = sum(bool(pattern.search(_last(key))) for pattern in _JSON_KEY_HINTS for key in keys)
             if hints >= 2:
                 yield path, records, hints
         for index, item in enumerate(value):
-            yield from _json_arrays(item, path + (str(index),))
+            yield from _json_arrays(item, path + (str(index),), flat)
     elif isinstance(value, dict):
         for key, item in value.items():
-            yield from _json_arrays(item, path + (str(key),))
+            yield from _json_arrays(item, path + (str(key),), flat)
 
 
 def _json_selector(script):
     attrs = script.attributes
+    if (attrs.get("type") or "").lower() == "application/ld+json":
+        return 'script[type="application/ld+json"]'
     for name in ("id", "data-page", "data-testid", "type"):
         value = attrs.get(name) or ""
         if value and re.fullmatch(r"[\w.-]+", value):
@@ -427,9 +448,10 @@ def _json_key(records, pattern):
     for key in keys:
         values = [record.get(key) for record in records]
         coverage = sum(value is not None and value != "" for value in values) / len(records)
-        if coverage < 0.75 or not pattern.search(str(key)):
+        if (coverage < 0.75 or _last(key).startswith("@")
+                or not (pattern.search(str(key)) or pattern.search(_last(key)))):
             continue
-        preferred = str(key).lower() in {"href", "url", "precio", "price", "moneda", "currency"}
+        preferred = _last(key).lower() in {"href", "url", "precio", "price", "moneda", "currency"}
         choices.append((coverage, preferred, str(key)))
     return max(choices, default=(0, False, None))[2]
 
@@ -449,14 +471,15 @@ def _structured_candidates(html, index_url, base_url):
     for script in tree.css("script"):
         attrs = script.attributes
         has_json_type = attrs.get("type", "").lower() == "application/json"
+        ld = attrs.get("type", "").lower() == "application/ld+json"
         known_json_script = "data-page" in attrs or attrs.get("id") == "__NEXT_DATA__"
-        if not has_json_type and not known_json_script:
+        if not has_json_type and not known_json_script and not ld:
             continue
         try:
             data = json.loads(script.text() or "")
         except (TypeError, ValueError):
             continue
-        arrays = sorted(_json_arrays(data), key=lambda item: (item[2], min(len(item[1]), 100)), reverse=True)
+        arrays = sorted(_json_arrays(data, flat=ld), key=lambda item: (item[2], min(len(item[1]), 100)), reverse=True)
         for path, records, _ in arrays:
             url_key = _json_key(records, re.compile(r"^(?:href|url|link|canonical_url|canonicalurl|permalink)$", re.I))
             price_key = _json_key(records, re.compile(r"(?:price|precio|valor|importe)", re.I))
@@ -480,12 +503,13 @@ def _structured_candidates(html, index_url, base_url):
             fields = {
                 "publication_id": id_field,
                 "canonical_url": _json_field(url_key),
-                "price": _json_field(price_key, "price_amount"),
+                # JSON-LD numbers are plain decimals ("210000.5"), not the AR "210.000" text form.
+                "price": _json_field(price_key, "price_amount_intl" if ld else "price_amount"),
                 "surface_kind": {"source": "const", "value": "total"},
             }
             currency_key = _json_key(records, re.compile(r"(?:currency|moneda|divisa)", re.I))
             if currency_key:
-                fields["currency"] = _json_field(currency_key, "currency")
+                fields["currency"] = _json_field(currency_key, "currency_word" if ld else "currency")
             else:
                 fields["currency"] = _json_field(price_key, "currency")
             for name, pattern, transform in (
@@ -493,7 +517,7 @@ def _structured_candidates(html, index_url, base_url):
                 ("property_type", r"(?:property_type|tipo|type)", "strip"),
                 ("neighborhood", r"(?:neighbou?rhood|barrio|zona|locality)", "neighborhood"),
                 ("address_block", r"(?:address|direccion|calle)", "strip"),
-                ("surface_m2", r"(?:surface|superficie|area|metros)", "m2"),
+                ("surface_m2", r"(?:surface|superficie|area|metros|floorsize)", "m2"),
                 ("rooms", r"(?:rooms|ambientes|bedrooms|dormitorios)", "first_int"),
             ):
                 key = _json_key(records, re.compile(pattern, re.I))

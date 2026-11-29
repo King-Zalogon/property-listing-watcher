@@ -160,3 +160,20 @@ def test_generic_crawl_stops_when_pages_repeat():
 ])
 def test_detect_pagination_from_next_links_on_later_pages(html, expected):
     assert synth.detect_pagination(html, "/venta/") == expected
+
+
+def test_synthesizer_reads_schema_org_json_ld_item_list():
+    """A catalog whose cards are rendered by JS but whose listings sit in a schema.org ItemList
+    (``application/ld+json``, nested ``item.offers.price``) is read as structured data."""
+    html = fixture("jsonld_itemlist_venta.html")
+    spec, score = synth.synthesize(html, index_url="/propiedades-en-venta", base_url="https://ld-agency.example")
+    assert spec is not None and spec["source_type"] == "structured"
+    assert spec["json"]["selector"] == 'script[type="application/ld+json"]'
+    assert spec["json"]["path"] == "itemListElement"
+    assert spec["enumeration"]["pagination"] == {"type": "query", "param": "page"}
+    assert len(score.listings) == 6
+    prices = sorted(float(pl.native_price) for pl in score.listings)
+    assert prices[0] == 98000 and 210000.5 in prices
+    assert {pl.native_currency for pl in score.listings} == {"USD"}
+    assert all(pl.canonical_url.startswith("https://ld-agency.example/propiedad/") for pl in score.listings)
+    assert sorted(pl.rooms for pl in score.listings) == [1, 2, 3, 3, 4, 5]
