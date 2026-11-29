@@ -393,6 +393,7 @@ const VIEWER_DICT = {
     "matches.restore_button": "↺ Restaurar",
     "matches.dismiss_button": "✕ Descartar",
     "matches.restored": "Restaurada.",
+    "matches.undo": "Deshacer",
     "matches.dismissed_toast":
       "Descartada. Vuelve a aparecer si baja el precio.",
     "matches.saved": "Guardado.",
@@ -1005,6 +1006,7 @@ const VIEWER_DICT = {
     "matches.restore_button": "↺ Restore",
     "matches.dismiss_button": "✕ Dismiss",
     "matches.restored": "Restored.",
+    "matches.undo": "Undo",
     "matches.dismissed_toast": "Dismissed. It comes back if the price drops.",
     "matches.saved": "Saved.",
     "matches.could_not_save": "Couldn't save: {message}",

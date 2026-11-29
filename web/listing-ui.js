@@ -269,7 +269,20 @@ export function matchCard(
       await Promise.all(
         members.map((x) => saveTriage(x, { dismissed_at: at })),
       );
-      toast(t(dismissed ? "matches.restored" : "matches.dismissed_toast"));
+      toast(t(dismissed ? "matches.restored" : "matches.dismissed_toast"), {
+        label: t("matches.undo"),
+        run: async () => {
+          try {
+            const back = dismissed ? new Date().toISOString() : null;
+            await Promise.all(
+              members.map((x) => saveTriage(x, { dismissed_at: back })),
+            );
+          } catch (err) {
+            toast(t("matches.could_not_save", { message: err.message }));
+          }
+          route();
+        },
+      });
       route();
     } catch (err) {
       toast(t("matches.could_not_save", { message: err.message }));

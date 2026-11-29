@@ -1,4 +1,4 @@
-import { parseLocationHash } from "./navigation-state.js";
+import { parseLocationHash, rememberableList } from "./navigation-state.js";
 import { mount } from "./ui.js";
 
 export const main = document.getElementById("main");
@@ -28,8 +28,55 @@ export function paintRoute(seq, ...kids) {
   if (seq === routeSeq) {
     mount(main, ...kids);
     document.body.removeAttribute("data-loading");
+    restoreScroll();
   }
 }
+
+// ---- list context ---------------------------------------------------------------
+// Opening a listing remembers the list hash and scroll position (per tab), so the listing's
+// back link returns to the same filtered, sorted, scrolled list instead of a fresh "#/".
+const LIST_KEY = "pw_list_context";
+function readContext() {
+  try {
+    return JSON.parse(sessionStorage.getItem(LIST_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+export function listBackHref() {
+  return readContext()?.hash || "#/";
+}
+function restoreScroll() {
+  const ctx = readContext();
+  if (!ctx || ctx.hash !== (location.hash || "#/") || !ctx.pending) return;
+  sessionStorage.setItem(LIST_KEY, JSON.stringify({ ...ctx, pending: false }));
+  window.scrollTo(0, Number(ctx.scroll) || 0);
+}
+document.addEventListener(
+  "click",
+  (e) => {
+    const a = /** @type {HTMLElement} */ (e.target)?.closest?.(
+      'a[href^="#/listing/"]',
+    );
+    const hash = rememberableList(location.hash || "#/");
+    if (!a || !hash) return;
+    try {
+      sessionStorage.setItem(
+        LIST_KEY,
+        JSON.stringify({ hash, scroll: window.scrollY, pending: false }),
+      );
+    } catch {
+      /* storage unavailable: the back link falls back to "#/" */
+    }
+  },
+  true,
+);
+// Returning to the remembered list (back link or browser back) scrolls once to where it was left.
+window.addEventListener("hashchange", () => {
+  const ctx = readContext();
+  if (ctx && ctx.hash === (location.hash || "#/") && !ctx.pending)
+    sessionStorage.setItem(LIST_KEY, JSON.stringify({ ...ctx, pending: true }));
+});
 
 let handler;
 export function installRouter(render) {

@@ -204,6 +204,9 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
          border:1px solid var(--border-strong); border-radius:var(--radius); padding:var(--space-2) var(--space-4);
          box-shadow:var(--shadow); z-index:50; font-size:.9rem; }
 
+.toast-action { margin-left:var(--space-2); background:none; border:0; color:var(--accent-ink); font:inherit; font-weight:600;
+                text-decoration:underline; cursor:pointer; padding:var(--space-1); }
+
 @media (max-width:640px) {
   /* Brand + actions on one row, the nav as a full-width row under them. */
   .topbar { display:grid; grid-template-columns:1fr auto; padding:var(--space-2) var(--space-3); gap:var(--space-1) var(--space-2); }

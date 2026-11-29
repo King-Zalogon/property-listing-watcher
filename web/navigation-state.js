@@ -31,3 +31,11 @@ export function visitTransition(state, now) {
   }
   return { baseline: baseline === null ? null : new Date(baseline), patch };
 }
+
+// A listing page offers "back to the list" with the filters, sort and scroll the reader left.
+// Only the two list routes are remembered, so a stale or forged value cannot point elsewhere.
+const LIST_PATHS = new Set(["/", "/all", "/map"]);
+export function rememberableList(hash = "") {
+  const { path } = parseLocationHash(hash);
+  return LIST_PATHS.has(path) ? `#${hash.replace(/^#/, "") || "/"}` : null;
+}

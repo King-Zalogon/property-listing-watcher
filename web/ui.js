@@ -102,16 +102,33 @@ export function ago(d, now = new Date()) {
 }
 
 let toastTimer;
-export function toast(message) {
+export function toast(message, action = null, ms = 3000) {
   let node = /** @type {HTMLElement} */ (document.querySelector(".toast"));
   if (!node) {
     node = el("div", { class: "toast", role: "status" });
     document.body.append(node);
   }
   node.textContent = message;
+  if (action) {
+    // One inline action (e.g. Undo) that runs once and closes the toast.
+    const button = el(
+      "button",
+      { type: "button", class: "toast-action" },
+      action.label,
+    );
+    button.addEventListener("click", () => {
+      node.hidden = true;
+      clearTimeout(toastTimer);
+      action.run();
+    });
+    node.append(" ", button);
+  }
   node.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    node.hidden = true;
-  }, 3000);
+  toastTimer = setTimeout(
+    () => {
+      node.hidden = true;
+    },
+    action ? Math.max(ms, 8000) : ms,
+  );
 }
