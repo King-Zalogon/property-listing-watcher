@@ -109,8 +109,13 @@ def build_demo_data():
         site=sites["elite"], last_run_at=now - timedelta(hours=2),
         last_success_at=now - timedelta(days=3), parse_anomaly=True, paused=True,
         expected_fields_present=False,
-        note="0 of 24 cards had a price — selector drift? Paused until reviewed.")
-    SiteHealth.objects.create(site=sites["bonillo"])
+        note=("quality metrics: 21/24 valid, duplicates=0, coverage price/area/location/type="
+              "100%/100%/100%/88%, HTTP errors=0%, retries=0%, duration=4.2s | quality failed: "
+              "3/24 listings violate the normalized item contract (limit 10%); sample publication "
+              "IDs: 2525 (missing property_type), 2531 (missing property_type)"))
+    SiteHealth.objects.create(
+        site=sites["bonillo"], last_run_at=now - timedelta(hours=2), parse_anomaly=True, paused=True,
+        note="quality failed: robots.txt RobotsDisallowed for /venta/")
     # The repair step (services/config_repair) already found a replacement
     # config for the paused site: the Matches banner offers Apply / Dismiss.
     ConfigProposal.objects.create(
