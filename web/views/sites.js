@@ -5,24 +5,31 @@ import { parsePausedReason } from "../paused-reason.js";
 import { ago, el, fmtDate, num, safeUrl, toast } from "../ui.js";
 import { parseHash, routeSeq, paintRoute, route } from "../runtime.js";
 import { freshnessLine } from "../listing-ui.js";
-import { isOpenRun, nextRunAt, runErrorMessage } from "../run-request.js";
+import {
+  isOpenRun,
+  laptopState,
+  nextRunAt,
+  runErrorMessage,
+} from "../run-request.js";
 
 // ---- sites & runs -----------------------------------------------------------------
 
 // "Run now": leaves a request the laptop's poller picks up. The card says whether the laptop is
 // alive (it stamps a check-in each poll), the state of the open request and the last result, and
 // refreshes itself while a request is open.
-export const LAPTOP_QUIET_MINUTES = 20;
 
 export let runCardTimer = null;
 
-export function laptopLine(seen) {
-  if (!seen) {
-    return { text: t("run.never_seen"), warn: true };
-  }
-  const minutes = (Date.now() - new Date(seen).getTime()) / 60000;
+export function laptopLine(seen, lastPush = null) {
+  const state = laptopState(seen, lastPush);
+  if (state === "never") return { text: t("run.never_seen"), warn: true };
   const text = t("run.last_seen", { when: ago(seen) });
-  return minutes > LAPTOP_QUIET_MINUTES
+  if (state === "poller_down")
+    return {
+      text: t("run.poller_down", { synced: ago(lastPush), when: ago(seen) }),
+      warn: true,
+    };
+  return state === "asleep"
     ? { text: `${text} ${t("run.asleep")}`, warn: true }
     : { text, warn: false };
 }
@@ -61,10 +68,11 @@ export function runStateLine(req) {
 }
 
 export async function runNowCard() {
-  const [req, seen, cancelledAt] = await Promise.all([
+  const [req, seen, cancelledAt, lastPush] = await Promise.all([
     api.lastRunRequest(),
     api.laptopLastSeen(),
     api.lastCancelledRunAt().catch(() => null),
+    api.lastPush().catch(() => null),
   ]);
   const open = isOpenRun(req);
   // A cycle can outlast the 5-minute poll, which then skips its check-ins: while a run is in
@@ -72,7 +80,7 @@ export async function runNowCard() {
   const laptop =
     req && req.status === "running"
       ? { text: t("run.working"), warn: false }
-      : laptopLine(seen);
+      : laptopLine(seen, lastPush);
   const waitUntil = open ? null : nextRunAt(req, cancelledAt);
   const button = el(
     "button",

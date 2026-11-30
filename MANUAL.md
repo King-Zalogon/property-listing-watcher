@@ -385,10 +385,19 @@ when you asked). Create it once, in PowerShell from the project folder:
 
 ```powershell
 $action   = New-ScheduledTaskAction -Execute "$PWD\scheduled_poll.bat" -WorkingDirectory "$PWD"
-$trigger  = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable
+$trigger  = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) `
+              -RepetitionDuration (New-TimeSpan -Days 3650)
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable `
+              -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 4)
 Register-ScheduledTask -TaskName "PropertyWatcher poll" -Action $action -Trigger $trigger -Settings $settings
 ```
+
+Why those options: `-RepetitionDuration` keeps the 5-minute repetition from ending; the battery flags let it
+run on a laptop that is unplugged (Task Scheduler's defaults skip it then); `-ExecutionTimeLimit` stops a hung
+check after 4 hours, because with `IgnoreNew` a hung instance blocks every later one. If you registered the task
+with the older snippet, run `Unregister-ScheduledTask -TaskName "PropertyWatcher poll" -Confirm:$false` first.
+Even when this task is down, a request is not lost: the next scheduled run does what it asks and closes it
+("Covered by a scheduled run").
 
 (or leave `python manage.py poll_run_requests --loop --every 60` running in a
 console). The button's card shows when the laptop last checked in, so you can tell
@@ -437,6 +446,20 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
 
 **Read `python manage.py status` first.** Each site shows `enabled`, `paused`,
 `last_run`, `last_success`, and counts.
+
+- **"Run now" waits forever; the card says the laptop synced recently but "the task that handles Run now has not
+  checked in since …"** (or "checked in N days ago") — the **PropertyWatcher poll** task is not running, while
+  the scheduled cycle still is. In PowerShell from the project folder:
+  ```powershell
+  Get-ScheduledTask -TaskName "PropertyWatcher poll" | Get-ScheduledTaskInfo | Select-Object LastRunTime, LastTaskResult, NextRunTime
+  Get-ScheduledTask -TaskName "PropertyWatcher poll" | Select-Object State
+  Get-Content .\poll.log -Tail 30
+  ```
+  Missing task, empty `NextRunTime` or `Disabled`: register it again with the snippet in section 8. `State`
+  `Running` for hours or days: a check is hung and blocks the next ones; `Stop-ScheduledTask -TaskName
+  "PropertyWatcher poll"`, then register it again (the new snippet stops a hung check after 4 hours). Then run
+  `.\scheduled_poll.bat` once and read the last lines of `poll.log`: "no pending run request" or "request N
+  done" means it works.
 
 - **A site shows `paused=True`** — its layout probably changed and the scraper
   couldn't parse it (breakage detection paused it so it won't record garbage).

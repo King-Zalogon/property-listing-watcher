@@ -62,6 +62,7 @@ export function t(key, vars = {}, lang = getLang()) {
 const STORED_MESSAGES = [
   [/^Run failed: (.*)$/s, "msg.run_failed", ["error"]],
   [/^Run completed \(no enabled sites\)\.$/, "msg.no_sites", []],
+  [/^Covered by a scheduled run\.$/, "msg.covered", []],
   [/^(.+?): skipped \(already paused\)$/, "msg.skipped", ["site"]],
   [/^(.+?): parse anomaly, paused$/, "msg.anomaly", ["site"]],
   [/^(.+?): failed \((.*)\)$/s, "msg.failed", ["site", "error"]],

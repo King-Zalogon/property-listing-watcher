@@ -17,8 +17,10 @@ import time
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
 
 from watcher import logs
+from watcher.cloud import run_requests
 from watcher.cloud.client import CloudClient, CloudError, is_configured
 from watcher.cloud.site_requests import MAX_PER_CYCLE, MAX_REQUEST_LIMIT, process_site_requests
 from watcher.cloud.state import StateLease, publish_snapshot, restore_snapshot
@@ -27,6 +29,7 @@ from watcher.market import index as market
 from watcher.models import WatchRun
 from watcher.services import crawl_lock, preflight, uva
 from watcher.services.currency import backfill, backfill_due, mark_backfilled
+from watcher.services.run_log import summarize
 from watcher.valuation.service import valuation_due
 
 
@@ -75,6 +78,9 @@ class Command(BaseCommand):
                 "Cloud not configured (PW_SUPABASE_URL / PW_SUPABASE_SERVICE_KEY): crawl only."))
         failures = []
         client = CloudClient() if cloud else None
+        # Only a cycle that crawls can cover a pending run request (Issue #362).
+        covers = cloud and not opts["no_crawl"] and opts["trigger"] != WatchRun.Trigger.MANUAL
+        started, before = timezone.now(), run_requests.latest_run_id() if covers else None
         try:
             if cloud:
                 self._step("pull", failures, lambda: pull(client, SyncReport()).line())
@@ -87,7 +93,12 @@ class Command(BaseCommand):
             if not opts["no_crawl"] and market.due():
                 self._step("market index", failures, self._market_index)   # offline, before the push
             if cloud:
-                self._step("push", failures, lambda: push(client).line())
+                pushed = self._step("push", failures, lambda: push(client).line())
+                # The poller's own cycle (trigger manual) reports on the request it claimed; any other cycle that
+                # crawled and pushed fulfils the requests left pending before it started (Issue #362).
+                run = WatchRun.objects.filter(id__gt=before).order_by("-id").first() if covers else None
+                if pushed is not None and run is not None:
+                    self._step("run requests", failures, lambda: self._close_covered(client, started, run))
         finally:
             if client:
                 client.close()
@@ -208,6 +219,10 @@ class Command(BaseCommand):
         added = sum(n for *_, n in backfill())
         mark_backfilled()
         return f"{added} day(s) of official/MEP/blue quotes added"
+
+    def _close_covered(self, client, started, run):
+        closed = run_requests.close_covered(client, started, summarize(run))
+        return f"{closed} pending run request(s) covered by this run" if closed else "no pending run request"
 
     def _uva(self):
         """The UVA index for the viewer's mortgage simulator (Issue #237): one request to the BCRA, once a day,

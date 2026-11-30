@@ -71,7 +71,7 @@ def _release(client, rid, result):
                   {"status": "pending", "started_at": None, "result": result[:RESULT_MAX]})
 
 
-def _latest_run_id():
+def latest_run_id():
     run = WatchRun.objects.order_by("-id").first()
     return run.id if run else 0
 
@@ -79,7 +79,7 @@ def _latest_run_id():
 def run_cycle():
     """One full cycle, exactly what the scheduled task runs. Returns the one-line outcome of the
     crawl it performed (a run created by this call, never an older one)."""
-    before = _latest_run_id()
+    before = latest_run_id()
     out = StringIO()
     try:
         call_command("cycle", trigger=WatchRun.Trigger.MANUAL, stdout=out, stderr=out)
@@ -91,6 +91,20 @@ def run_cycle():
     if failure:
         raise CommandError(f"{failure}{detail}")
     return detail
+
+
+COVERED = "Covered by a scheduled run."
+
+
+def close_covered(client, started_at, detail):
+    """Close the requests a cycle that crawled and pushed has just fulfilled (Issue #362): pending ones asked
+    for before it started (its pull already had their filter edits). So a request waits at most until the next
+    scheduled run, even when the poll task is down. Returns how many were closed."""
+    done = client.update(
+        "run_requests", {"status": "eq.pending", "requested_at": f"lt.{started_at.isoformat()}"},
+        {"status": "done", "finished_at": _now_iso(), "result": f"{COVERED} | {detail}"[:RESULT_MAX]},
+        returning=True)
+    return len(done)
 
 
 def process(client, runner=run_cycle, now=None):
