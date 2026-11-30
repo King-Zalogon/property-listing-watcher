@@ -108,12 +108,24 @@ def _amount(value, *, default_currency: str = "") -> tuple[Decimal | None, str]:
     return amount, currency
 
 
+_AMB_RE = re.compile(r"\b(\d{1,2})\s*amb(?:ientes?)?\b")
+_BEDROOM_RE = re.compile(r"\b(\d{1,2})\s*(?:dormitorios?|habitacion(?:es)?)\b")
+# "2 o 3 ambientes", "2 a 3 amb", "2 - 3 ambientes": a range is no single count.
+_ROOMS_RANGE_RE = re.compile(r"\b\d{1,2}\s*(?:-|/|a|o|al|y)\s*\d{1,2}\s*(?:amb|dormitorio|habitacion)")
+
+
 def parse_rooms_from_text(value: str) -> int | None:
-    """Parse explicit room labels such as ``2 amb`` or ``3 dormitorios``."""
-    match = re.search(
-        r"\b(\d{1,2})\s*(?:amb(?:ientes?)?|dormitorios?|habitacion(?:es)?)\b",
-        _fold(value),
-    )
+    """Parse explicit room labels such as ``2 amb``, ``monoambiente`` or ``3 dormitorios``.
+
+    Ambientes win over dormitorios when both appear; a range gives None."""
+    text = _fold(value)
+    if _ROOMS_RANGE_RE.search(text):
+        return None
+    if match := _AMB_RE.search(text):
+        return int(match.group(1))
+    if re.search(r"\bmono\s*ambientes?\b", text):
+        return 1
+    match = _BEDROOM_RE.search(text)
     return int(match.group(1)) if match else None
 
 
@@ -263,7 +275,15 @@ def _from_text(text: str) -> dict:
     if total_rooms := parse_rooms_from_text(normalized):
         result["rooms"] = total_rooms
     if m := re.search(
-        r"\b(?:superficie\s+total(?:\s+construida)?|area\s+total\s+construida)"
+        r"\b(?:sup(?:erficie|\.)?\s+)?total\s*:?\s*([\d.,]+)\s*(?:m\S*)?\s*/\s*"
+        r"(?:sup(?:erficie|\.)?\s+)?cubierta\s*:?\s*([\d.,]+)",
+        normalized,
+    ):
+        total, covered = parse_m2(m.group(1)), parse_m2(m.group(2))
+        if total is not None and total > 0 and covered is not None and covered > 0:
+            result["total_m2"], result["covered_m2"] = total, covered
+    elif m := re.search(
+        r"\b(?:(?:superficie|sup\.?)\s+total(?:\s+construida)?|area\s+total\s+construida)"
         r"\s*:?\s*"
         r"([\d.,]+)\s*m",
         normalized,
@@ -271,7 +291,7 @@ def _from_text(text: str) -> dict:
         parsed = parse_m2(m.group(1))
         if parsed is not None and parsed > 0:
             result["total_m2"] = parsed
-    if m := re.search(r"\bsuperficie\s+cubierta\s*:?\s*([\d.,]+)\s*m", normalized):
+    if m := re.search(r"\b(?:superficie|sup\.?)\s+cubierta\s*:?\s*([\d.,]+)\s*m", normalized):
         parsed = parse_m2(m.group(1))
         if parsed is not None and parsed > 0:
             result["covered_m2"] = parsed
