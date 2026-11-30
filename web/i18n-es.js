@@ -147,6 +147,10 @@ export default {
   "map.unavailable": "No se pudo cargar el mapa.",
   "freshness.stale":
     "La computadora no sincroniza desde hace {hours} horas (última vez: {date}): los datos pueden estar desactualizados.",
+  "freshness.stale_days_one":
+    "La computadora no sincroniza desde hace {count} día (última vez: {date}): los datos pueden estar desactualizados.",
+  "freshness.stale_days_many":
+    "La computadora no sincroniza desde hace {count} días (última vez: {date}): los datos pueden estar desactualizados.",
   "health.column": "Salud de las corridas",
   "health.verdict.ok": "Bien",
   "health.verdict.suspect": "Dudosa",
@@ -549,6 +553,8 @@ export default {
     "⚠ {site} está pausado (anomalía al leer publicaciones). {note}",
   "sites.replacement_wait":
     "La computadora va a buscar una configuración de reemplazo en la próxima corrida.",
+  "sites.robots_blocked":
+    "El robots.txt del sitio prohíbe leer esta página, así que no se lee. Se reanudará solo si el sitio lo permite.",
   "sites.replacement_found_one":
     "Se generó una configuración de reemplazo: encuentra {listings} publicación ({priced} con precio){known}{incomplete}.",
   "sites.replacement_found_many":

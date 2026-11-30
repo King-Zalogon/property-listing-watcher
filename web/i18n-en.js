@@ -144,6 +144,10 @@ export default {
   "map.unavailable": "The map could not be loaded.",
   "freshness.stale":
     "The laptop has not synced for {hours} hours (last time: {date}): the data may be out of date.",
+  "freshness.stale_days_one":
+    "The laptop has not synced for {count} day (last time: {date}): the data may be out of date.",
+  "freshness.stale_days_many":
+    "The laptop has not synced for {count} days (last time: {date}): the data may be out of date.",
   "health.column": "Run health",
   "health.verdict.ok": "Good",
   "health.verdict.suspect": "Doubtful",
@@ -540,6 +544,8 @@ export default {
   "sites.paused_notice": "⚠ {site} is paused (parse anomaly). {note}",
   "sites.replacement_wait":
     "The laptop looks for a replacement scraper config on its next run.",
+  "sites.robots_blocked":
+    "The site's robots.txt forbids reading this page, so it is not read. It resumes on its own only if the site allows it.",
   "sites.replacement_found_one":
     "A replacement scraper config was generated: it finds {listings} listing ({priced} with a price){known}{incomplete}.",
   "sites.replacement_found_many":
