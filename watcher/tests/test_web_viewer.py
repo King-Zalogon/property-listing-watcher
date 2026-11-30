@@ -1623,3 +1623,33 @@ def test_clicking_a_card_control_does_not_also_open_the_listing(page):
     page.locator("article.match", has_text="Estomba al 2600").locator("input[type=checkbox]").check()
     page.wait_for_function("document.querySelector('article.match.seen') !== null")
     assert page.evaluate("location.hash || '#/'") == "#/"
+
+
+def test_the_shortcuts_help_has_a_visible_button_that_opens_the_dialog_and_gets_focus_back(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    button = page.locator("#open-shortcuts")
+    expect(button).to_be_visible()
+    button.focus()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("dialog", name="Keyboard shortcuts")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog")).to_have_count(0)
+    assert page.evaluate("document.activeElement.id") == "open-shortcuts"
+
+
+def test_the_shortcuts_button_is_not_offered_signed_out(page):
+    expect(page.locator("#email")).to_be_visible()
+    expect(page.locator("#open-shortcuts")).to_be_hidden()
+
+
+def test_each_card_button_names_its_listing_and_seen_cards_keep_full_contrast(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    card = page.locator("article.match", has_text="Estomba al 2600")
+    name = card.locator("button.btn-small").first.get_attribute("aria-label")
+    assert name.startswith("✕ Dismiss: ") and "Estomba al 2600" in name
+    card.locator("input[type=checkbox]").check()
+    page.wait_for_function("document.querySelector('article.match.seen') !== null")
+    # opacity on a card dims its text below WCAG AA (Lighthouse color-contrast), so seen cards must not use it
+    assert page.locator("article.match.seen").first.evaluate("c => getComputedStyle(c).opacity") == "1"

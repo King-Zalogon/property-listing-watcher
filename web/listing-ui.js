@@ -267,6 +267,8 @@ export function matchCard(
       class: "btn btn-small",
       type: "button",
       title: t(dismissed ? "matches.restore" : "matches.dismiss"),
+      // Every card has the same button: the name says which listing it acts on (visible text stays first).
+      "aria-label": `${t(dismissed ? "matches.restore_button" : "matches.dismiss_button")}: ${m.address_block || m.property_type}`,
     },
     dismissed ? t("matches.restore_button") : t("matches.dismiss_button"),
   );
