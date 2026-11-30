@@ -1,6 +1,7 @@
 import { healthLabel, siteHealth, sparkline } from "../health.js";
 import { api, currentUserId } from "../api.js";
-import { getLocale, localizeStored, t } from "../i18n.js";
+import { getLocale, localizeStored, t, tn } from "../i18n.js";
+import { parsePausedReason } from "../paused-reason.js";
 import { ago, el, fmtDate, num, safeUrl, toast } from "../ui.js";
 import { parseHash, routeSeq, paintRoute, route } from "../runtime.js";
 import { freshnessLine } from "../listing-ui.js";
@@ -242,14 +243,7 @@ export async function renderSites() {
     el("h1", {}, t("sites.title")),
     fresh,
     runCard,
-    admin
-      ? paused.map((s) =>
-          pausedBanner(
-            s,
-            proposals.find((p) => p.site_id === s.id),
-          ),
-        )
-      : null,
+    admin ? pausedSummary(paused, proposals) : null,
     el(
       "div",
       { class: "table-wrap" },
@@ -382,21 +376,90 @@ export async function renderSites() {
   );
 }
 
-// A paused site's banner: what the laptop's generated replacement config
-// found, with Apply / Dismiss (recorded here, carried out by the laptop).
-export function pausedBanner(site, p) {
-  const banner = el(
-    "div",
-    { class: "banner bad" },
+// Paused because robots.txt forbids the page: no replacement config can change that.
+export function isRobotsBlocked(site) {
+  return String((site && site.note) || "").includes("RobotsDisallowed");
+}
+
+// One warning block for all paused sites: a count, then one line per site.
+export function pausedSummary(paused, proposals) {
+  if (!paused.length) return null;
+  return el(
+    "section",
+    {
+      class: "banner warn",
+      id: "paused-sites",
+      "aria-labelledby": "paused-sites-title",
+    },
     el(
-      "div",
-      {},
-      t("sites.paused_notice", {
-        site: site.name,
-        note: localizeStored(site.note),
-      }),
+      "strong",
+      { id: "paused-sites-title" },
+      tn("sites.paused_title", paused.length, { n: num(paused.length) }),
+    ),
+    el(
+      "ul",
+      { class: "paused-list" },
+      paused.map((s) =>
+        pausedItem(
+          s,
+          proposals.find((p) => p.site_id === s.id),
+        ),
+      ),
     ),
   );
+}
+
+function reasonText(r) {
+  switch (r.kind) {
+    case "invalid": {
+      const fields = r.fields.map((f) => {
+        const key = `sites.field.${f}`;
+        const label = t(key);
+        return label === key ? f : label;
+      });
+      return t(
+        fields.length ? "sites.reason_invalid_fields" : "sites.reason_invalid",
+        {
+          bad: num(r.bad),
+          total: num(r.total),
+          fields: fields.join(", "),
+        },
+      );
+    }
+    case "http":
+      return t("sites.reason_http", { pct: num(r.pct) });
+    case "empty":
+      return t("sites.reason_empty");
+    case "robots":
+      return t("sites.reason_robots");
+    default:
+      return t("sites.reason_generic");
+  }
+}
+
+// A paused site's banner: what the laptop's generated replacement config
+// found, with Apply / Dismiss (recorded here, carried out by the laptop).
+export function pausedItem(site, p) {
+  const reason = parsePausedReason(site.note);
+  const banner = el(
+    "li",
+    { class: "paused-item" },
+    el("div", {}, el("strong", {}, site.name), `: ${reasonText(reason)}`),
+    site.note
+      ? el(
+          "details",
+          { class: "paused-tech" },
+          el("summary", {}, t("sites.paused_details")),
+          el("pre", {}, localizeStored(site.note)),
+        )
+      : null,
+  );
+  if (isRobotsBlocked(site)) {
+    banner.append(
+      el("div", { class: "banner-detail" }, t("sites.robots_blocked")),
+    );
+    return banner;
+  }
   if (!p) {
     banner.append(
       el("div", { class: "banner-detail" }, t("sites.replacement_wait")),

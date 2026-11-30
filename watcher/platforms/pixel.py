@@ -15,6 +15,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from ..models import Platform
 from ..normalize import (
+    infer_property_type,
     normalize_neighborhood,
     parse_m2,
     parse_price,
@@ -125,7 +126,7 @@ class PixelAdapter(Adapter):
             publication_id=publication_id,
             canonical_url=canonical_url,
             operation_type=self.operation_default,
-            property_type=property_type,
+            property_type=property_type or infer_property_type(canonical_url, text),
             neighborhood=neighborhood,
             address_block=address_block,
             native_price=native_price,

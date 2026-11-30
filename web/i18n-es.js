@@ -147,6 +147,10 @@ export default {
   "map.unavailable": "No se pudo cargar el mapa.",
   "freshness.stale":
     "La computadora no sincroniza desde hace {hours} horas (última vez: {date}): los datos pueden estar desactualizados.",
+  "freshness.stale_days_one":
+    "La computadora no sincroniza desde hace {count} día (última vez: {date}): los datos pueden estar desactualizados.",
+  "freshness.stale_days_many":
+    "La computadora no sincroniza desde hace {count} días (última vez: {date}): los datos pueden estar desactualizados.",
   "health.column": "Salud de las corridas",
   "health.verdict.ok": "Bien",
   "health.verdict.suspect": "Dudosa",
@@ -545,10 +549,25 @@ export default {
   "sites.summary": "Resumen",
   "sites.no_runs": "Todavía no hay corridas sincronizadas.",
   "sites.open_host": "Abrir {host} en una pestaña nueva",
-  "sites.paused_notice":
-    "⚠ {site} está pausado (anomalía al leer publicaciones). {note}",
+  "sites.paused_title_one": "⚠ {n} sitio está pausado",
+  "sites.paused_title_many": "⚠ {n} sitios están pausados",
+  "sites.paused_details": "Detalle técnico",
+  "sites.reason_invalid_fields":
+    "faltan datos en {bad} de {total} publicaciones ({fields})",
+  "sites.reason_invalid": "faltan datos en {bad} de {total} publicaciones",
+  "sites.reason_http": "el sitio respondió con errores ({pct}%)",
+  "sites.reason_empty": "la página cargó pero no se encontraron publicaciones",
+  "sites.reason_robots": "robots.txt no permite leer la página",
+  "sites.reason_generic": "la lectura salió anormal",
+  "sites.field.property_type": "tipo de propiedad",
+  "sites.field.price": "precio",
+  "sites.field.area": "superficie",
+  "sites.field.location": "ubicación",
+  "sites.field.url": "enlace",
   "sites.replacement_wait":
     "La computadora va a buscar una configuración de reemplazo en la próxima corrida.",
+  "sites.robots_blocked":
+    "El robots.txt del sitio prohíbe leer esta página, así que no se lee. Se reanudará solo si el sitio lo permite.",
   "sites.replacement_found_one":
     "Se generó una configuración de reemplazo: encuentra {listings} publicación ({priced} con precio){known}{incomplete}.",
   "sites.replacement_found_many":

@@ -53,6 +53,8 @@ def needs_repair(site, now=None):
     404s or moved never raises an anomaly, it just stops producing listings)."""
     now = now or timezone.now()
     health = SiteHealth.objects.filter(site=site).first()
+    if health and health.paused and "RobotsDisallowed" in (health.note or ""):
+        return False   # the site's robots.txt forbids reading it: no replacement config can change that
     broken = bool(health) and (health.paused or is_stale(health, now, settings.WATCHER["STALE_HOURS"]))
     if not (site.enabled and broken):
         return False

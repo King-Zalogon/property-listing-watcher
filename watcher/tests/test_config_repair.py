@@ -327,3 +327,11 @@ def test_run_watch_repairs_a_degraded_site_proactively_and_leaves_a_healthy_one_
     assert site.config_proposals.get().status == ConfigProposal.Status.APPLIED and "(automatic)" in out.getvalue()
     assert site.platform == Platform.OTHER and SiteHealth.objects.get(site=site).probation_runs_left >= 2
     assert not healthy.config_proposals.exists() and "Sana" not in out.getvalue()
+
+
+def test_no_repair_for_a_site_paused_by_robots_txt():
+    site = _paused_site()
+    now = timezone.now()
+    assert config_repair.needs_repair(site, now)
+    SiteHealth.objects.filter(site=site).update(note="retry failed: RobotsDisallowed: https://x.test/Venta")
+    assert not config_repair.needs_repair(site, now)

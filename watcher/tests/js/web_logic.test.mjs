@@ -697,3 +697,33 @@ test("stored run summary uses singular forms for 1 in ES and EN", async () => {
     line(0, 0, 0) + " (incomplete)",
   );
 });
+
+test("stale-sync banner and robots-blocked notice have day and robots texts in ES and EN", async () => {
+  const { tn } = await import("../../../web/i18n.js");
+  assert.match(
+    tn("freshness.stale_days", 46, { date: "15/10" }, "es"),
+    /desde hace 46 días \(última vez: 15\/10\)/,
+  );
+  assert.match(
+    tn("freshness.stale_days", 1, { date: "x" }, "es"),
+    /hace 1 día \(/,
+  );
+  assert.match(
+    tn("freshness.stale_days", 46, { date: "x" }, "en"),
+    /for 46 days \(/,
+  );
+  assert.match(
+    tn("freshness.stale_days", 1, { date: "x" }, "en"),
+    /for 1 day \(/,
+  );
+  for (const lang of ["es", "en"]) {
+    const txt = t("sites.robots_blocked", {}, lang);
+    assert.match(txt, /robots\.txt/);
+    assert.ok(!/reemplazo|replacement/.test(txt));
+  }
+  // an "ago" phrase already carries the word, so no template may add its own
+  for (const k of ["run.last_seen", "matches.first_seen", "freshness.last"]) {
+    assert.ok(!/hace \{when\}/.test(t(k, {}, "es")), k);
+    assert.ok(!/ago/.test(t(k, {}, "en")), k);
+  }
+});

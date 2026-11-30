@@ -144,6 +144,10 @@ export default {
   "map.unavailable": "The map could not be loaded.",
   "freshness.stale":
     "The laptop has not synced for {hours} hours (last time: {date}): the data may be out of date.",
+  "freshness.stale_days_one":
+    "The laptop has not synced for {count} day (last time: {date}): the data may be out of date.",
+  "freshness.stale_days_many":
+    "The laptop has not synced for {count} days (last time: {date}): the data may be out of date.",
   "health.column": "Run health",
   "health.verdict.ok": "Good",
   "health.verdict.suspect": "Doubtful",
@@ -537,9 +541,25 @@ export default {
   "sites.summary": "Summary",
   "sites.no_runs": "No runs synced yet.",
   "sites.open_host": "Open {host} in a new tab",
-  "sites.paused_notice": "⚠ {site} is paused (parse anomaly). {note}",
+  "sites.paused_title_one": "⚠ {n} site is paused",
+  "sites.paused_title_many": "⚠ {n} sites are paused",
+  "sites.paused_details": "Technical detail",
+  "sites.reason_invalid_fields":
+    "data is missing in {bad} of {total} listings ({fields})",
+  "sites.reason_invalid": "data is missing in {bad} of {total} listings",
+  "sites.reason_http": "the site answered with errors ({pct}%)",
+  "sites.reason_empty": "the page loaded but no listings were found",
+  "sites.reason_robots": "robots.txt does not allow reading the page",
+  "sites.reason_generic": "the reading looked abnormal",
+  "sites.field.property_type": "property type",
+  "sites.field.price": "price",
+  "sites.field.area": "area",
+  "sites.field.location": "location",
+  "sites.field.url": "link",
   "sites.replacement_wait":
     "The laptop looks for a replacement scraper config on its next run.",
+  "sites.robots_blocked":
+    "The site's robots.txt forbids reading this page, so it is not read. It resumes on its own only if the site allows it.",
   "sites.replacement_found_one":
     "A replacement scraper config was generated: it finds {listings} listing ({priced} with a price){known}{incomplete}.",
   "sites.replacement_found_many":

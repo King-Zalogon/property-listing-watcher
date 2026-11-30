@@ -8,6 +8,7 @@ so each has its own parser. Do not run one numeric cleaner over both.
 import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
+from urllib.parse import urlsplit
 
 from .models import Currency, Operation
 
@@ -180,6 +181,46 @@ def normalize_operation(raw: str | None) -> str:
     if not raw:
         return ""
     return _OPERATION_MAP.get(raw.strip().lower(), "")
+
+
+_TYPE_PATTERNS = (
+    ("Departamento", re.compile(
+        r"\b(?:departamentos?|deptos?|dptos?|monoambientes?|semipisos?"
+        r"|piso\s+de\s+\d+\s*(?:dorm|amb|hab)\w*"
+        r"|ambientes?\s+en\s+(?:\d+\W{0,2}\s*)?piso)\b")),
+    ("PH", re.compile(r"\bph\b")),
+    ("Casa", re.compile(r"\bcasas?\b")),
+    ("Local", re.compile(r"\blocal(?:es)?\b")),
+    ("Oficina", re.compile(r"\boficinas?\b")),
+    ("Terreno", re.compile(r"\b(?:terrenos?|lotes?)\b")),
+    ("Galpón", re.compile(r"\b(?:galpon|galpones)\b")),
+    # A garage is the type only when it leads the phrase: not "con cochera", not the
+    # "Cocheras. 0" label some cards print for every listing.
+    ("Cochera", re.compile(r"(?<!con )(?<!y )(?<!c/)(?<!\d )\bcocheras?\b(?!\.)")),
+)
+
+
+def infer_property_type(*texts: str | None) -> str:
+    """Conservative fallback for sites that publish no type field.
+
+    Reads title / URL / card text in memory only (never stored). Sources are tried in
+    order; the first one with exactly one type wins, one with several stops the search
+    (ambiguous) and one with none passes to the next. A garage mention alongside another
+    type is ignored. Returns '' when there is no clear signal."""
+    for raw in texts:
+        if not raw:
+            continue
+        if raw.lower().startswith(("http://", "https://")):
+            raw = urlsplit(raw).path
+        text = _fold_accents(raw).lower().replace("-", " ").replace("_", " ")
+        found = {name for name, rx in _TYPE_PATTERNS if rx.search(text)}
+        if len(found) > 1:
+            found.discard("Cochera")
+        if len(found) == 1:
+            return found.pop()
+        if found:
+            return ""
+    return ""
 
 
 def _fold_accents(text: str) -> str:
