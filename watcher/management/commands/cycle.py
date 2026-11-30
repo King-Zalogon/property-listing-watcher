@@ -78,7 +78,9 @@ class Command(BaseCommand):
                 "Cloud not configured (PW_SUPABASE_URL / PW_SUPABASE_SERVICE_KEY): crawl only."))
         failures = []
         client = CloudClient() if cloud else None
-        started, before = timezone.now(), run_requests.latest_run_id()
+        # Only a cycle that crawls can cover a pending run request (Issue #362).
+        covers = cloud and not opts["no_crawl"] and opts["trigger"] != WatchRun.Trigger.MANUAL
+        started, before = timezone.now(), run_requests.latest_run_id() if covers else None
         try:
             if cloud:
                 self._step("pull", failures, lambda: pull(client, SyncReport()).line())
@@ -94,8 +96,8 @@ class Command(BaseCommand):
                 pushed = self._step("push", failures, lambda: push(client).line())
                 # The poller's own cycle (trigger manual) reports on the request it claimed; any other cycle that
                 # crawled and pushed fulfils the requests left pending before it started (Issue #362).
-                run = WatchRun.objects.filter(id__gt=before).order_by("-id").first()
-                if pushed is not None and run is not None and opts["trigger"] != WatchRun.Trigger.MANUAL:
+                run = WatchRun.objects.filter(id__gt=before).order_by("-id").first() if covers else None
+                if pushed is not None and run is not None:
                     self._step("run requests", failures, lambda: self._close_covered(client, started, run))
         finally:
             if client:
