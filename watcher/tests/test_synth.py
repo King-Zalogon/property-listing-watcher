@@ -240,8 +240,11 @@ def test_synthesize_site_uses_sitemap_when_links_find_nothing():
 
 
 def test_sitemap_skipped_when_catalog_already_paginates():
-    html = fixture("mandia_sale_p1.html")
+    # Real catalog fixture plus an explicit page-2 link, so pagination is always detectable.
+    html = fixture("mandia_sale_p1.html").replace("</body>", '<a href="/venta?page=2">2</a></body>')
+    assert synth.detect_pagination(html, "https://agency.example/venta")["type"] == "query"
     client = _SitemapClient({"https://agency.example/venta": html})
-    spec, _, _ = synth.synthesize_site(client, "https://agency.example", '<a href="/venta">Comprar</a>')
-    if spec["enumeration"]["pagination"]["type"] != "none":
-        assert not any("sitemap" in c for c in client.calls)
+    spec, _, url = synth.synthesize_site(client, "https://agency.example", '<a href="/venta">Comprar</a>')
+    assert spec and url == "https://agency.example/venta"
+    assert spec["enumeration"]["pagination"]["type"] == "query"
+    assert not any("sitemap" in c for c in client.calls)
