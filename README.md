@@ -366,6 +366,9 @@ Output: `screenshots/<scenario>/<page>--<viewport>--<theme>.png` and
 pixel-diffs against a previous capture and lists what changed, with
 highlighted diff images, so a CSS tweak's side effects are easy to spot. `--strict` exits non-zero on any finding;
 CI runs it that way and uploads the images as the `ui-screenshots` artifact.
+
+The few small WebP captures in `docs/screenshots/` are regenerated with
+`python scripts/docs-screenshots.py` (demo data only).
 Claude Code picks up the review loop from `.claude/skills/ui-review/SKILL.md`.
 
 ## Deferred (later milestones)
