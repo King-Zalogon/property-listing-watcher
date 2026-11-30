@@ -15,6 +15,7 @@ python manage.py screenshot_ui         # UI screenshots + audit -> screenshots/r
 python manage.py screenshot_ui --target web   # same for the web viewer (needs the emulator)
 python manage.py web_dev               # web viewer on the local Supabase emulator + demo data
 python manage.py run_watch --site X    # live crawl (hits real sites; avoid in dev)
+python manage.py queue_candidates      # queue unevaluated roster/batch candidates as needs-review (offline, no crawl, capped)
 python manage.py cycle                 # scheduled job: pull triage, site requests, crawl, push
 python manage.py cloud_check           # diagnose the Supabase config
 python manage.py geocode_listings      # coordinates from Georef (live, laptop only; cached, resumable)
