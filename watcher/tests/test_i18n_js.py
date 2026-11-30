@@ -11,8 +11,9 @@ I18N = Path(__file__).resolve().parents[2] / "web" / "i18n.js"
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 
-def _node(expression):
-    script = f'import {{ DICT, t, getLang, getLocale, LOCALES, DEFAULT_LANG, LANGS }} from "{I18N.as_uri()}";' \
+def _node(expression, load_all=True):
+    script = f'import {{ DICT, t, getLang, getLocale, LOCALES, DEFAULT_LANG, LANGS, loadLang }} from "{I18N.as_uri()}";' \
+             f"{'await Promise.all(LANGS.map(loadLang));' if load_all else ''}" \
              f"console.log(JSON.stringify({expression}));"
     out = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script],
                          capture_output=True, text=True, encoding="utf-8")
@@ -52,3 +53,9 @@ def test_t_fills_placeholders_and_falls_back():
     assert _node('t("start.err.number", { label: "Price" }, "en")') == "Price must be a number."
     assert _node('t("account.signed", {}, "en")') == "Signed in as {email}. Your account itself is managed in Zalonline."   # unknown stays visible
     assert _node('t("no.such.key")') == "no.such.key"
+
+
+def test_only_the_active_language_is_loaded_until_asked():
+    assert _node("Object.keys(DICT)", load_all=False) == ["es"]
+    assert _node('(await loadLang("en"), Object.keys(DICT))', load_all=False) == ["es", "en"]
+    assert _node('t("nav.menu")', load_all=False) == _node('t("nav.menu", {}, "es")')

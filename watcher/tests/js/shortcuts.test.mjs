@@ -6,7 +6,9 @@ import {
   decideShortcut,
   isTypingTarget,
 } from "../../../web/shortcuts.js";
-import { DICT } from "../../../web/i18n.js";
+import { DICT, LANGS, loadLang } from "../../../web/i18n.js";
+
+await Promise.all(LANGS.map(loadLang));
 
 const key = (k, extra = {}) => ({
   key: k,

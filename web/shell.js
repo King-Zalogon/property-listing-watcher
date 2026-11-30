@@ -1,5 +1,5 @@
 import { api, currentUserId, isSignedIn, signIn, signOut } from "./api.js";
-import { t } from "./i18n.js";
+import { t, tn } from "./i18n.js";
 import { el, mount, num, toast } from "./ui.js";
 import { afterFirstPaint, main, topbar, route } from "./runtime.js";
 
@@ -56,7 +56,7 @@ export async function renderNewBadge(force = false) {
   const n = newBadgeCache.count;
   slot.hidden = n <= 0;
   slot.textContent = n > 0 ? String(n) : "";
-  slot.title = n > 0 ? t("matches.new_since_visit", { count: num(n) }) : "";
+  slot.title = n > 0 ? tn("matches.new_since_visit", n, { count: num(n) }) : "";
 }
 
 // ---- run request (header button, admins only) -------------------------------------------------
@@ -244,6 +244,68 @@ document.getElementById("sign-out").addEventListener("click", async () => {
   renderRunButton();
   history.replaceState(null, "", "#/");
   route();
+});
+
+// ---- header menu: Feedback + Account (WAI-ARIA menu button pattern) ------------------------------
+
+const menuButton = document.getElementById("menu-btn");
+const menuList = document.getElementById("menu-list");
+
+function menuItems() {
+  return /** @type {HTMLElement[]} */ ([
+    ...menuList.querySelectorAll('[role="menuitem"]'),
+  ]);
+}
+
+export function closeMenu(returnFocus = false) {
+  if (menuList.hidden) return;
+  menuList.hidden = true;
+  menuButton.setAttribute("aria-expanded", "false");
+  if (returnFocus) menuButton.focus();
+}
+
+function openMenu(focusIndex = 0) {
+  menuList.hidden = false;
+  menuButton.setAttribute("aria-expanded", "true");
+  const items = menuItems();
+  items[(focusIndex + items.length) % items.length].focus();
+}
+
+menuButton.addEventListener("click", () => {
+  if (menuList.hidden) openMenu();
+  else closeMenu(true);
+});
+
+menuButton.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") openMenu(0);
+  else if (e.key === "ArrowUp") openMenu(-1);
+  else return;
+  e.preventDefault();
+});
+
+menuList.addEventListener("keydown", (e) => {
+  const items = menuItems();
+  const at = items.indexOf(/** @type {HTMLElement} */ (document.activeElement));
+  if (e.key === "Escape") closeMenu(true);
+  else if (e.key === "Tab") closeMenu();
+  else if (e.key === "ArrowDown") items[(at + 1) % items.length].focus();
+  else if (e.key === "ArrowUp")
+    items[(at - 1 + items.length) % items.length].focus();
+  else if (e.key === "Home") items[0].focus();
+  else if (e.key === "End") items[items.length - 1].focus();
+  else return;
+  if (e.key !== "Tab") e.preventDefault();
+});
+
+// Choosing an item navigates (hash link) and closes the menu; a click anywhere else closes it too.
+menuList.addEventListener("click", () => closeMenu());
+document.addEventListener("click", (e) => {
+  if (
+    !document
+      .getElementById("user-menu")
+      .contains(/** @type {Node} */ (e.target))
+  )
+    closeMenu();
 });
 
 document.getElementById("theme-toggle").addEventListener("click", () => {

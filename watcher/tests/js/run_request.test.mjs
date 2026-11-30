@@ -7,7 +7,9 @@ import {
   runBlock,
   runErrorMessage,
 } from "../../../web/run-request.js";
-import { DICT } from "../../../web/i18n.js";
+import { DICT, LANGS, loadLang } from "../../../web/i18n.js";
+
+await Promise.all(LANGS.map(loadLang));
 
 const NOW = Date.parse("2026-01-01T12:00:00Z");
 const minutesAgo = (m) => new Date(NOW - m * 60000).toISOString();

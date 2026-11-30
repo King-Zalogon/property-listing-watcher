@@ -614,7 +614,8 @@ def test_back_to_zalonline_is_reachable_signed_out_and_signed_in_without_signing
     assert page.evaluate("document.activeElement.textContent") == "Back to Zalonline"   # keyboard reachable
     _sign_in(page)
     page.wait_for_selector("article.match")
-    header_link = page.locator("header.topbar").get_by_role("link", name="Back to Zalonline")
+    page.locator("#menu-btn").click()
+    header_link = page.locator("header.topbar").get_by_role("menuitem", name="Back to Zalonline")
     expect(header_link).to_be_visible()
     assert header_link.get_attribute("href") == "https://zalonline.vercel.app/"
     assert header_link.get_attribute("target") is None                     # same tab
@@ -840,7 +841,11 @@ def test_the_viewer_is_translated_across_sections_in_spanish(new_context, cloud)
     ctx, pg = _fresh_spanish_page(new_context, cloud, *cloudstack.DEMO_VIEWER)
     pg.wait_for_selector("article.match")
     expect(pg.locator("header.topbar a[data-nav=matches]")).to_contain_text("Coincidencias")
-    assert pg.locator("header.topbar").get_by_role("link", name="Volver a Zalonline").count() == 1
+    pg.locator("#menu-btn").click()
+    expect(pg.locator("#menu-btn")).to_have_text("Menú")
+    expect(pg.locator("header.topbar").get_by_role("menuitem", name="Volver a Zalonline")).to_have_count(1)
+    expect(pg.get_by_role("menuitem", name="Cerrar sesión")).to_be_visible()
+    pg.keyboard.press("Escape")
     expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "EN — Cambiar idioma")
     expect(pg.locator("footer [data-i18n='footer.copy']")).to_contain_text("Visor privado")
     assert pg.locator("#app-version").count() == 1
@@ -944,7 +949,8 @@ def test_the_language_chosen_on_the_account_page_is_remembered_and_mirrored_in_t
 def test_sign_out(page):
     _sign_in(page)
     page.wait_for_selector("article.match")
-    page.get_by_role("button", name="Sign out").click()
+    page.locator("#menu-btn").click()
+    page.get_by_role("menuitem", name="Sign out").click()
     page.wait_for_selector("#email")
 
 
@@ -1097,7 +1103,7 @@ def test_sites_page_shows_the_laptop_and_the_last_run(page, cloud):
     card = page.locator("section.run-now")
     expect(card).to_contain_text("Laptop last checked in")
     expect(card).to_contain_text("Last run finished")
-    expect(card).to_contain_text("Hakim: 40 listings checked, 2 new, 1 price changes")
+    expect(card).to_contain_text("Hakim: 40 listings checked, 2 new, 1 price change")
     expect(card.get_by_role("button", name="Run now")).to_be_enabled()
 
 
@@ -1177,6 +1183,7 @@ def test_the_new_matches_badge_is_never_carried_over_to_the_next_person(page, cl
     _sign_in(page)
     page.wait_for_selector("article.match")
     expect(page.locator("#nav-new")).to_have_text("1")
+    page.locator("#menu-btn").click()
     page.locator("#sign-out").click()
     page.wait_for_selector("#email")
     # Ana signs in within seconds (the old count is still cached) and lands on a page other than Matches,
@@ -1219,10 +1226,43 @@ def test_a_member_deletes_her_data_from_the_account_page_and_the_owner_is_sent_t
 # -- #303: authenticated feedback, drafts and server-derived quota ---------------
 
 
+def _menu_open(page, name):
+    """Open the header menu (Feedback and Account live in it) and follow one of its items."""
+    page.locator("#menu-btn").click()
+    page.locator(f"#menu-list [data-nav={name}]").click()
+
+
+def test_header_menu_keyboard_escape_returns_focus_and_marks_current_page(page, cloud):
+    _sign_in(page)
+    button, menu = page.locator("#menu-btn"), page.locator("#menu-list")
+    expect(button).to_have_attribute("aria-expanded", "false")
+    expect(button).to_be_visible()
+    expect(menu).to_be_hidden()
+    expect(page.locator("header.topbar nav [data-nav=feedback]")).to_have_count(0)
+    button.focus()
+    page.keyboard.press("ArrowDown")
+    expect(button).to_have_attribute("aria-expanded", "true")
+    expect(page.locator("#menu-list [data-nav=feedback]")).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    expect(page.locator("#menu-list [data-nav=account]")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+    expect(button).to_be_focused()
+    expect(button).to_have_attribute("aria-expanded", "false")
+    button.click()
+    page.locator("#menu-list [data-nav=account]").click()
+    expect(menu).to_be_hidden()
+    expect(page.locator("#menu-list [data-nav=account]")).to_have_attribute("aria-current", "page")
+    expect(button).to_have_class(re.compile(r"\bactive\b"))
+    button.click()
+    page.locator("h1").first.click()  # a click elsewhere closes it too
+    expect(menu).to_be_hidden()
+
+
 def _feedback_open(page, cloud):
     cloud.psql("truncate public.feedback, pw_feedback.quota cascade;")
     _sign_in(page)
-    page.locator("[data-nav=feedback]").click()
+    _menu_open(page, "feedback")
     expect(page.locator("#feedback-form-title")).to_be_visible()
     expect(page.locator(".feedback-quota")).to_have_text("0 of 10 messages sent today")
 
@@ -1284,8 +1324,8 @@ def test_feedback_browser_quota_race_preserves_text_and_load_failure_retry(page,
     expect(page.get_by_role("button", name="Send feedback", exact=True)).to_be_disabled()
     assert page.locator(".feedback-item").count() == 0
     page.route("**/rest/v1/rpc/feedback_quota", lambda route: route.abort())
-    page.locator("[data-nav=account]").click()
-    page.locator("[data-nav=feedback]").click()
+    _menu_open(page, "account")
+    _menu_open(page, "feedback")
     expect(page.locator("[role=alert]")).to_contain_text("could not load")
     expect(page.locator("#feedback-message")).to_have_value("Send tomorrow")
     page.unroute("**/rest/v1/rpc/feedback_quota")
@@ -1295,11 +1335,11 @@ def test_feedback_browser_quota_race_preserves_text_and_load_failure_retry(page,
 
 def test_feedback_browser_member_cannot_see_owner_messages_or_draft(open_as, cloud):
     owner = open_as(EMAIL, PASSWORD)
-    owner.locator("[data-nav=feedback]").click()
+    _menu_open(owner, "feedback")
     expect(owner.locator(".feedback-item")).to_have_count(6)
     owner.locator("#feedback-message").fill("Private unsent owner draft")
     member = open_as(*cloudstack.DEMO_MEMBER)
-    member.locator("[data-nav=feedback]").click()
+    _menu_open(member, "feedback")
     expect(member.locator(".feedback-item")).to_have_count(0)
     expect(member.locator("#feedback-message")).to_have_value("")
     expect(member.locator(".feedback-quota")).to_have_text("0 of 10 messages sent today")
@@ -1344,7 +1384,7 @@ def test_feedback_allowance_resets_after_session_refresh(page, cloud):
 
     page.route("**/rest/v1/rpc/feedback_quota", quota_response)
     _sign_in(page)
-    page.locator("[data-nav=feedback]").click()
+    _menu_open(page, "feedback")
     expect(page.locator(".feedback-quota")).to_have_text("You have sent all 10 messages today")
     # Exercise a real auth refresh before the scheduled allowance reset.
     page.evaluate("""async () => {
@@ -1392,6 +1432,7 @@ def test_old_unauthorized_response_cannot_sign_out_the_next_person(page, cloud):
     with page.expect_request("**/rest/v1/search_criteria?*"):
         _sign_in(page)
     expect(page.locator(".topbar")).to_be_visible()
+    page.locator("#menu-btn").click()
     page.locator("#sign-out").click()
     page.wait_for_selector("#email")
     page.evaluate("history.replaceState(null, '', '#/account')")
@@ -1582,3 +1623,33 @@ def test_clicking_a_card_control_does_not_also_open_the_listing(page):
     page.locator("article.match", has_text="Estomba al 2600").locator("input[type=checkbox]").check()
     page.wait_for_function("document.querySelector('article.match.seen') !== null")
     assert page.evaluate("location.hash || '#/'") == "#/"
+
+
+def test_the_shortcuts_help_has_a_visible_button_that_opens_the_dialog_and_gets_focus_back(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    button = page.locator("#open-shortcuts")
+    expect(button).to_be_visible()
+    button.focus()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("dialog", name="Keyboard shortcuts")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog")).to_have_count(0)
+    assert page.evaluate("document.activeElement.id") == "open-shortcuts"
+
+
+def test_the_shortcuts_button_is_not_offered_signed_out(page):
+    expect(page.locator("#email")).to_be_visible()
+    expect(page.locator("#open-shortcuts")).to_be_hidden()
+
+
+def test_each_card_button_names_its_listing_and_seen_cards_keep_full_contrast(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    card = page.locator("article.match", has_text="Estomba al 2600")
+    name = card.locator("button.btn-small").first.get_attribute("aria-label")
+    assert name.startswith("✕ Dismiss: ") and "Estomba al 2600" in name
+    card.locator("input[type=checkbox]").check()
+    page.wait_for_function("document.querySelector('article.match.seen') !== null")
+    # opacity on a card dims its text below WCAG AA (Lighthouse color-contrast), so seen cards must not use it
+    assert page.locator("article.match.seen").first.evaluate("c => getComputedStyle(c).opacity") == "1"
