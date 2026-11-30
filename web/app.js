@@ -24,8 +24,8 @@ import { renderMatches } from "./views/matches.js";
 export const langToggle = document.getElementById("lang-toggle");
 
 if (langToggle) {
-  langToggle.addEventListener("click", () => {
-    setLang(getLang() === "es" ? "en" : "es");
+  langToggle.addEventListener("click", async () => {
+    await setLang(getLang() === "es" ? "en" : "es");
     route();
   });
 }
@@ -177,3 +177,7 @@ route();
 afterFirstPaint.then(() =>
   import("./shortcuts.js").then((m) => m.installShortcuts()),
 );
+// The same help for people who can't or don't want to press "?": a visible button in the footer.
+document.getElementById("open-shortcuts")?.addEventListener("click", () => {
+  import("./shortcuts.js").then((m) => m.openShortcuts());
+});

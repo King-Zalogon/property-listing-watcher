@@ -30,7 +30,7 @@ export async function renderAccount() {
     {
       id: "pref-lang",
       onchange: async (e) => {
-        setLang(e.target.value);
+        await setLang(e.target.value);
         try {
           // mirror it in the preferences so another browser starts in the same language
           const fresh = await api.userState().catch(() => null);

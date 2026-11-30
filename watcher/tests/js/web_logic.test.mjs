@@ -20,7 +20,9 @@ import {
   mortgage,
   stampTax,
 } from "../../../web/cost.js";
-import { DICT, LANGS, t } from "../../../web/i18n.js";
+import { DICT, LANGS, loadLang, t } from "../../../web/i18n.js";
+
+await Promise.all(LANGS.map(loadLang));
 import { comparableStats, marketTable } from "../../../web/market.js";
 import {
   healthLabel,
