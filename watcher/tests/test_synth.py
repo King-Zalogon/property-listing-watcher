@@ -179,3 +179,72 @@ def test_synthesizer_reads_schema_org_json_ld_item_list():
     assert {pl.native_currency for pl in score.listings} == {"USD"}
     assert all(pl.canonical_url.startswith("https://ld-agency.example/propiedad/") for pl in score.listings)
     assert sorted(pl.rooms for pl in score.listings) == [1, 2, 3, 3, 4, 5]
+
+
+# -- sitemap.xml discovery -----------------------------------------------------------
+
+class _SitemapClient:
+    def __init__(self, routes, robots_body=""):
+        from watcher.fetch.robots import RobotsPolicy
+        self.robots = RobotsPolicy(robots_body, "PropertyWatcher-test")
+        self.routes, self.calls = routes, []
+
+    def get(self, url):
+        self.calls.append(url)
+        body = self.routes.get(url)
+        return FakeResponse(body) if body is not None else FakeResponse("", status_code=404)
+
+
+def test_parse_sitemap_index_and_urlset():
+    kind, locs = synth.parse_sitemap(fixture("sitemap_index.xml"))
+    assert kind == "index" and len(locs) == 3
+    kind, locs = synth.parse_sitemap(fixture("sitemap_urlset.xml"))
+    assert kind == "urlset" and "https://agency.example/propiedades/venta" in locs
+
+
+def test_robots_sitemap_lines():
+    from watcher.fetch.robots import RobotsPolicy
+    policy = RobotsPolicy(fixture("sitemap_robots.txt"), "PropertyWatcher-test")
+    assert policy.sitemaps == ["https://agency.example/sitemap_index.xml", "https://other.example/sitemap.xml"]
+
+
+def test_sitemap_catalog_urls_follow_robots_index_and_filter_sales():
+    client = _SitemapClient({
+        "https://agency.example/sitemap_index.xml": fixture("sitemap_index.xml"),
+        "https://agency.example/sitemap-propiedades.xml": fixture("sitemap_urlset.xml"),
+    }, robots_body=fixture("sitemap_robots.txt"))
+    urls = synth.sitemap_catalog_urls(client, "https://agency.example")
+    assert urls[0] == "https://agency.example/propiedades/venta"
+    assert "https://agency.example/venta" in urls          # parent of the venta fichas
+    assert not any("alquiler" in u or "blog" in u or "elsewhere" in u for u in urls)
+    assert "https://agency.example/sitemap-blog.xml" not in client.calls      # noise skipped
+    assert all("elsewhere" not in u and "other.example" not in u for u in client.calls)
+
+
+def test_sitemap_falls_back_to_default_path_and_is_bounded():
+    many = "".join(f"<url><loc>https://a.example/venta/depto-{i}0000</loc></url>" for i in range(900))
+    client = _SitemapClient({"https://a.example/sitemap.xml": f"<urlset>{many}</urlset>"})
+    urls = synth.sitemap_catalog_urls(client, "https://a.example")
+    assert client.calls == ["https://a.example/sitemap.xml"]
+    assert urls == ["https://a.example/venta"]
+
+
+def test_synthesize_site_uses_sitemap_when_links_find_nothing():
+    html = fixture("mandia_sale_p1.html")
+    client = _SitemapClient({
+        "https://agency.example/sitemap.xml": "<urlset><url><loc>https://agency.example/propiedades/venta</loc></url></urlset>",
+        "https://agency.example/propiedades/venta": html,
+    })
+    spec, score, url = synth.synthesize_site(client, "https://agency.example", "<html><body>hola</body></html>")
+    assert spec and url == "https://agency.example/propiedades/venta" and score.cards == 9
+
+
+def test_sitemap_skipped_when_catalog_already_paginates():
+    # Real catalog fixture plus an explicit page-2 link, so pagination is always detectable.
+    html = fixture("mandia_sale_p1.html").replace("</body>", '<a href="/venta?page=2">2</a></body>')
+    assert synth.detect_pagination(html, "https://agency.example/venta")["type"] == "query"
+    client = _SitemapClient({"https://agency.example/venta": html})
+    spec, _, url = synth.synthesize_site(client, "https://agency.example", '<a href="/venta">Comprar</a>')
+    assert spec and url == "https://agency.example/venta"
+    assert spec["enumeration"]["pagination"]["type"] == "query"
+    assert not any("sitemap" in c for c in client.calls)

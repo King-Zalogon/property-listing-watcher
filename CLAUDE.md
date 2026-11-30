@@ -102,7 +102,9 @@ Read-only means:
 - `watcher/onboarding/synth.py`: builds a GenericConfigAdapter spec for an unknown site
   (finds cards/fields, validates by parsing); `eval.py`/`synth_eval` score it against
   the real adapters on fixtures (`test_synth.py` requires 100% recall + prices). When
-  improving it, add the failing page as a fixture + CASES entry first.
+  improving it, add the failing page as a fixture + CASES entry first. When links and
+  pagination find no catalog, `sitemap_catalog_urls` reads sitemap.xml (robots `Sitemap:` lines,
+  one index level, <=4 fetches, <=500 URLs, sale-looking same-host pages) via the SiteClient.
 - `watcher/cloud/` + `supabase/migrations/`: push results to / pull web triage from the
   Supabase copy the web viewer reads (`docs/CLOUD.md`). `watcher/devtools/cloudstack.py`
   is a local Supabase emulator (Postgres + PostgREST + fake auth) for tests and dev.

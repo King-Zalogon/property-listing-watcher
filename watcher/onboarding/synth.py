@@ -25,6 +25,7 @@ from urllib.parse import urljoin, urlsplit
 
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
+from ..fetch.exceptions import CrawlBudgetExceeded
 from ..normalize import KNOWN_NEIGHBORHOODS
 from ..platforms.generic import GenericConfigAdapter
 
@@ -598,6 +599,78 @@ def catalog_links(html, base_url, limit=5):
     return [u for u, _ in sorted(scored.items(), key=lambda kv: -kv[1])][:limit]
 
 
+MAX_SITEMAP_FETCHES = 4      # sitemap files requested per site (index + children)
+MAX_SITEMAP_URLS = 500       # <loc> entries kept per site
+MAX_SITEMAP_CATALOGS = 3     # catalog pages tried from the sitemap
+_LOC_RE = re.compile(r"<loc>\s*(?:<!\[CDATA\[)?\s*([^<\s]+?)\s*(?:\]\]>)?\s*</loc>", re.I)
+_SITEMAP_NOISE = re.compile(r"alquiler|temporari|rent|blog|noticia|news|contacto|nosotros|tasacion|tasación|"
+                            r"vendidas?|reservad|emprendimiento|\.(?:jpe?g|png|webp|pdf)$", re.I)
+_SITEMAP_SALE = re.compile(r"venta|comprar|propiedad|inmueble|departamento|casa|ph\b|lote|terreno", re.I)
+_FICHA_TAIL = re.compile(r"(?:/|-)\d{3,}(?:[-\w]*)/?$|/(?:propiedad|inmueble|ficha|detalle)s?/[^/]+/?$", re.I)
+
+
+def parse_sitemap(xml):
+    """('index' | 'urlset', [loc, ...]) from a sitemap body. Regex only: no XML entity expansion."""
+    text = xml or ""
+    kind = "index" if re.search(r"<sitemapindex\b", text, re.I) else "urlset"
+    return kind, _LOC_RE.findall(text)
+
+
+def _sitemap_host_ok(url, base_url):
+    return urlsplit(url).netloc.removeprefix("www.") == urlsplit(base_url).netloc.removeprefix("www.")
+
+
+def sitemap_catalog_urls(client, base_url, limit=MAX_SITEMAP_CATALOGS):
+    """Catalog pages discovered from sitemap.xml, most promising first.
+
+    Reads the ``Sitemap:`` lines of robots.txt (falling back to /sitemap.xml), follows a sitemap
+    index at most one level, and keeps a bounded number of same-host sale-looking URLs. Property
+    pages (fichas) are not catalogs, so their parent path ("/venta/depto-123" -> "/venta") is
+    proposed instead. Requests go through the robots-aware ``client`` (rate limit, honest UA).
+    """
+    robots = getattr(client, "robots", None)
+    queue = [u for u in (getattr(robots, "sitemaps", None) or []) if _sitemap_host_ok(u, base_url)]
+    queue = queue or [urljoin(base_url + "/", "/sitemap.xml")]
+    locs, fetched = [], 0
+    while queue and fetched < MAX_SITEMAP_FETCHES and len(locs) < MAX_SITEMAP_URLS:
+        url = queue.pop(0)
+        fetched += 1
+        try:
+            resp = client.get(url)
+        except CrawlBudgetExceeded:
+            raise
+        except Exception:
+            continue
+        if resp.status_code != 200:
+            continue
+        kind, found = parse_sitemap(resp.text)
+        found = [u for u in found if _sitemap_host_ok(u, base_url)]
+        if kind == "index":
+            # Child sitemaps that look like sale/property ones go first.
+            found.sort(key=lambda u: (bool(_SITEMAP_NOISE.search(u)), not _SITEMAP_SALE.search(u)))
+            queue.extend(u for u in found if not _SITEMAP_NOISE.search(u))
+        else:
+            locs.extend(found[:MAX_SITEMAP_URLS - len(locs)])
+    scored = {}
+    for url in locs:
+        parts = urlsplit(url)
+        if _SITEMAP_NOISE.search(parts.path) or not _SITEMAP_SALE.search(parts.path):
+            continue
+        path = parts.path.rstrip("/")
+        if _FICHA_TAIL.search(path) and "/" in path.strip("/"):
+            path = path.rsplit("/", 1)[0]       # ficha -> its parent catalog
+            weight = 1
+        elif path.count("/") <= 2:
+            weight = 3                           # shallow hub page: "/venta", "/propiedades/venta"
+        else:
+            continue
+        if path:
+            cat = f"{parts.scheme}://{parts.netloc}{path}"
+            scored[cat] = scored.get(cat, 0) + weight
+    ranked = sorted(scored.items(), key=lambda kv: (-kv[1], len(kv[0])))
+    return [u for u, _ in ranked if not _SITEMAP_NOISE.search(u)][:limit]
+
+
 def synthesize_site(client, base_url, homepage_html):
     """Try the homepage and its likely catalog pages; return (spec, Score, url).
 
@@ -612,10 +685,32 @@ def synthesize_site(client, base_url, homepage_html):
         if resp.status_code == 200:
             pages.append((url, resp.text))
     best = (None, Score(), None)
-    for url, html in pages:
-        path = urlsplit(url)
-        index = (path.path or "/") + (f"?{path.query}" if path.query else "")
-        spec, score = synthesize(html, index_url=index, base_url=base_url)
-        if spec and score.value > best[1].value:
-            best = (spec, score, url)
+    tried = set()
+
+    def consider(candidates):
+        nonlocal best
+        for url, html in candidates:
+            tried.add(url.rstrip("/"))
+            path = urlsplit(url)
+            index = (path.path or "/") + (f"?{path.query}" if path.query else "")
+            spec, score = synthesize(html, index_url=index, base_url=base_url)
+            if spec and score.value > best[1].value:
+                best = (spec, score, url)
+
+    consider(pages)
+    # No catalog found through links (or one without detectable pagination): ask sitemap.xml.
+    if best[0] is None or best[0].get("enumeration", {}).get("pagination", {}).get("type", "none") == "none":
+        extra = []
+        for url in sitemap_catalog_urls(client, base_url):
+            if url.rstrip("/") in tried:
+                continue
+            try:
+                resp = client.get(url)
+            except CrawlBudgetExceeded:
+                raise
+            except Exception:
+                continue
+            if resp.status_code == 200:
+                extra.append((url, resp.text))
+        consider(extra)
     return best
