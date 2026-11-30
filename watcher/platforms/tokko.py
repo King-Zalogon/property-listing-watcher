@@ -35,6 +35,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from ..models import Platform
 from ..normalize import (
+    infer_property_type,
     normalize_neighborhood,
     normalize_operation,
     parse_m2,
@@ -361,7 +362,7 @@ class TokkoAdapter(Adapter):
             publication_id=pub_id,
             canonical_url=canonical_url,
             operation_type=operation or self.operation_default,
-            property_type=property_type,
+            property_type=property_type or infer_property_type(canonical_url, li.text(deep=True)),
             neighborhood=neighborhood,
             address_block=address_block,
             native_price=native_price,
@@ -412,7 +413,7 @@ class TokkoAdapter(Adapter):
             publication_id=pub_id,
             canonical_url=canonical_url,
             operation_type=normalize_operation(sop) or self.operation_default,
-            property_type=property_type,
+            property_type=property_type or infer_property_type(canonical_url, div.text(deep=True)),
             neighborhood=_neighborhood(tail, address_block),
             address_block=address_block,
             native_price=native_price,
@@ -460,7 +461,7 @@ class TokkoAdapter(Adapter):
             publication_id=pub_id,
             canonical_url=canonical_url,
             operation_type=normalize_operation(sop) or self.operation_default,
-            property_type=stype,
+            property_type=stype or infer_property_type(canonical_url, a.text(deep=True)),
             neighborhood=_neighborhood(tail, address_block),
             address_block=address_block,
             native_price=native_price,
@@ -518,7 +519,7 @@ class TokkoAdapter(Adapter):
             publication_id=pub_id,
             canonical_url=canonical_url,
             operation_type=normalize_operation(sop) or self.operation_default,
-            property_type=property_type,
+            property_type=property_type or infer_property_type(canonical_url, a.text(deep=True)),
             neighborhood=_neighborhood_by_tokens(tail, address_block),
             address_block=address_block,
             native_price=native_price,

@@ -17,6 +17,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from ..geo.barrios import fold
 from ..normalize import (
+    infer_property_type,
     normalize_neighborhood,
     normalize_operation,
     parse_m2,
@@ -322,6 +323,12 @@ class GenericConfigAdapter(Adapter):
             out.append(pl)
         return out
 
+    @staticmethod
+    def _inferred_type(card, url):
+        """Fallback when the spec yields no type: URL slug, then the card text (memory only)."""
+        text = card.text(deep=True) if hasattr(card, "text") else ""
+        return infer_property_type(url, text)
+
     def _build(self, card, fields):
         def field(name):
             return _extract(card, fields[name], self.site.base_url) if name in fields else None
@@ -338,7 +345,7 @@ class GenericConfigAdapter(Adapter):
             publication_id=str(pub),
             canonical_url=field("canonical_url") or "",
             operation_type=operation,
-            property_type=field("property_type") or "",
+            property_type=field("property_type") or self._inferred_type(card, field("canonical_url")),
             neighborhood=field("neighborhood") or "",
             address_block=field("address_block") or "",
             native_price=field("price"),
