@@ -236,7 +236,7 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
   #run-request { font-size:0; padding-inline:var(--space-3); }
   #run-request::before { content:""; display:block; flex:none; width:.7rem; height:.8rem; background:currentColor;
                          clip-path:polygon(0 0, 100% 50%, 0 100%); }
-  .brand { font-size:.95rem; }
+  .brand { font-size:.95rem; line-height:32px; }
   .brand-icon { display:none; }
   .topbar-end { gap:var(--space-1); }
   .topbar-end .btn-small { padding-inline:var(--space-2); }
