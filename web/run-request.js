@@ -32,3 +32,21 @@ export function runErrorMessage(err) {
     return ["run.too_soon", {}];
   return ["run.could_not_request", { message: err && err.message }];
 }
+
+// Is the laptop's poll task alive? It stamps a check-in every poll (about 5 minutes); quiet past LAPTOP_QUIET_MINUTES
+// means it is off or asleep, unless the laptop still pushed after the last check-in, within PUSH_FRESH_HOURS: then the
+// laptop is on and the poll task itself is not running (Issue #362).
+export const LAPTOP_QUIET_MINUTES = 20;
+export const PUSH_FRESH_HOURS = 30;
+
+/** @returns {"never" | "ok" | "asleep" | "poller_down"} */
+export function laptopState(seen, lastPush = null, now = Date.now()) {
+  if (!seen) return "never";
+  const seenAt = new Date(seen).getTime();
+  if (now - seenAt <= LAPTOP_QUIET_MINUTES * 60000) return "ok";
+  const pushAt = lastPush ? new Date(lastPush).getTime() : 0;
+  const pushedSince = pushAt - seenAt > LAPTOP_QUIET_MINUTES * 60000;
+  return pushedSince && now - pushAt <= PUSH_FRESH_HOURS * 3600000
+    ? "poller_down"
+    : "asleep";
+}

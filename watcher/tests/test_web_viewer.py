@@ -825,6 +825,25 @@ def test_the_run_now_card_says_who_asked_and_when_the_next_run_can_be_asked_for(
     assert page.locator("#main").get_by_role("button", name="Run now").is_disabled()
 
 
+def test_the_run_now_card_names_the_poll_task_when_the_laptop_syncs_but_never_checks_in(page, cloud):
+    """Issue #362: the owner's laptop pushed a minute ago but its poll task had been silent for 47 days."""
+    poll = "select value from sync_meta where key = 'last_poll_at'"
+    was = cloud.psql(poll)
+    stamp = "to_char(now() at time zone 'utc' - interval '47 days', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+    cloud.psql(f"update sync_meta set value = {stamp} where key = 'last_poll_at';"
+               f"update sync_meta set value = to_char(now() at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') "
+               "where key = 'last_push_at'")
+    try:
+        _sign_in(page)
+        page.wait_for_selector("article.match")
+        page.goto(cloud.url + "/#/sites")
+        card = page.locator("section.run-now")
+        expect(card.locator(".banner.warn")).to_contain_text("“PropertyWatcher poll” scheduled task")
+        expect(card).to_contain_text("the next scheduled run takes over the request")
+    finally:
+        cloud.psql(f"update sync_meta set value = '{was}' where key = 'last_poll_at'")
+
+
 def test_the_account_page_saves_the_digest_choice_and_keeps_other_preferences(page, cloud):
     owner = cloudstack.user_id_for(cloudstack.DEMO_VIEWER[0])
     cloud.psql(f"delete from user_state where user_id = '{owner}'; "
