@@ -356,3 +356,7 @@ kbd { font-family:inherit; background:var(--bg-3); border:1px solid var(--border
 
 .listing-nav { display:inline-flex; gap:var(--space-3); margin-left:var(--space-4); align-items:center; }
 .listing-nav a { padding:var(--space-2) 0; }
+.paused-list { margin:var(--space-2) 0 0; padding-left:var(--space-4); }
+.paused-item { margin:var(--space-2) 0; }
+.paused-tech summary { cursor:pointer; min-height:28px; padding:var(--space-1) 0; }
+.paused-tech pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:var(--space-1) 0 0; font-size:.85rem; }

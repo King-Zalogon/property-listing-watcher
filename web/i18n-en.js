@@ -541,7 +541,21 @@ export default {
   "sites.summary": "Summary",
   "sites.no_runs": "No runs synced yet.",
   "sites.open_host": "Open {host} in a new tab",
-  "sites.paused_notice": "⚠ {site} is paused (parse anomaly). {note}",
+  "sites.paused_title_one": "⚠ {n} site is paused",
+  "sites.paused_title_many": "⚠ {n} sites are paused",
+  "sites.paused_details": "Technical detail",
+  "sites.reason_invalid_fields":
+    "data is missing in {bad} of {total} listings ({fields})",
+  "sites.reason_invalid": "data is missing in {bad} of {total} listings",
+  "sites.reason_http": "the site answered with errors ({pct}%)",
+  "sites.reason_empty": "the page loaded but no listings were found",
+  "sites.reason_robots": "robots.txt does not allow reading the page",
+  "sites.reason_generic": "the reading looked abnormal",
+  "sites.field.property_type": "property type",
+  "sites.field.price": "price",
+  "sites.field.area": "area",
+  "sites.field.location": "location",
+  "sites.field.url": "link",
   "sites.replacement_wait":
     "The laptop looks for a replacement scraper config on its next run.",
   "sites.robots_blocked":
