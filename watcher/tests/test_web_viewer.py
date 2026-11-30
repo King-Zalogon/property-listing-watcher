@@ -293,15 +293,21 @@ def test_the_admin_sites_page_shows_run_health_and_members_do_not(open_as, cloud
     assert ana.locator(".spark").count() == 0
 
 
-def test_every_page_with_data_warns_when_the_laptop_has_not_synced_for_over_a_day(page, cloud):
+@pytest.mark.parametrize("age,message", [
+    # Anchored to the page's fixed clock and far from both edges (stale from 30 h, days from 48 h),
+    # so how long the suite has been running cannot change the wording.
+    ("39 hours", r"The laptop has not synced for 39 hours"),
+    ("5 days", r"The laptop has not synced for 5 days"),
+])
+def test_every_page_with_data_warns_when_the_laptop_has_not_synced_for_over_a_day(page, cloud, age, message):
     _sign_in(page)
     page.wait_for_selector("article.match")
     assert page.locator("#stale-sync").count() == 0
-    cloud.psql("update sync_meta set value = to_char((now() - interval '2 days') at time zone 'utc', "
-               "'YYYY-MM-DD\"T\"HH24:MI:SS\"+00:00\"') where key = 'last_push_at'")
+    _clock_sql(cloud, "update sync_meta set value = to_char((now() - interval '" + age + "') at time zone 'utc', "
+                          "'YYYY-MM-DD\"T\"HH24:MI:SS\"+00:00\"') where key = 'last_push_at'")
     page.goto(cloud.url + "/#/all")
     page.reload()
-    expect(page.locator("#stale-sync")).to_contain_text(re.compile(r"The laptop has not synced for 4[78] hours"))
+    expect(page.locator("#stale-sync")).to_contain_text(re.compile(message))
     page.goto(cloud.url + "/#/sites")
     expect(page.locator("#stale-sync")).to_be_visible()
 
