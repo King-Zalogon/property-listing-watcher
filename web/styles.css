@@ -66,6 +66,7 @@ textarea:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--accen
 .menu-list a.active { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
 
 main { max-width:1180px; margin:var(--space-6) auto; padding:0 var(--space-6); outline:none; }
+body:has(> .topbar[hidden]) #open-shortcuts { display:none; } /* signed out: no shortcuts */
 .app-version { margin:var(--space-1) 0 0; }
 .app-version.warn { color:var(--warn-ink, var(--text-1)); font-weight:600; }
 .app-footer { max-width:1180px; margin:var(--space-8) auto var(--space-6); padding:0 var(--space-6);
@@ -140,8 +141,9 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
          padding:var(--space-4); display:flex; flex-direction:column; gap:var(--space-2); }
 .match { cursor:pointer; }
 .match:hover { border-color:var(--accent); }
-.match.seen { opacity:.55; }
-.match.seen:hover, .match.seen:focus-within { opacity:1; }
+/* Seen cards recede with a flat background, not opacity: fading the text broke WCAG AA contrast. */
+.match.seen { background:var(--bg-0); box-shadow:none; border-style:dashed; }
+.match.seen:hover, .match.seen:focus-within { background:var(--bg-1); box-shadow:var(--shadow); border-style:solid; }
 .match-badges { display:flex; gap:var(--space-1); flex-wrap:wrap; min-height:1.3rem; }
 .match-price { font-size:1.35rem; font-weight:700; }
 .match-price .kind { font-weight:400; margin-left:var(--space-2); }
@@ -230,6 +232,14 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
   /* One row of actions whatever the account can do (the Run button arrives late): no layout shift. */
   .topbar-end { flex-wrap:nowrap; justify-content:flex-end; min-width:0; }
   .brand { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  /* The Run button is an icon here (its text stays the accessible name) so the brand keeps its room. */
+  #run-request { font-size:0; padding-inline:var(--space-3); }
+  #run-request::before { content:""; display:block; flex:none; width:.7rem; height:.8rem; background:currentColor;
+                         clip-path:polygon(0 0, 100% 50%, 0 100%); }
+  .brand { font-size:.95rem; }
+  .brand-icon { display:none; }
+  .topbar-end { gap:var(--space-1); }
+  .topbar-end .btn-small { padding-inline:var(--space-2); }
   .topbar nav { grid-column:1 / -1; grid-row:2; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none;
                 scroll-snap-type:x proximity; -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 2rem), transparent);
                 mask-image:linear-gradient(to right, #000 calc(100% - 2rem), transparent); padding-right:var(--space-4); }
@@ -334,7 +344,7 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
 .spark { font-family:ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing:1px; color:var(--text-1); }
 /* Reserve the initial shell while its ES modules and data load (#226). */
 body[data-loading] .topbar[hidden] { display:flex !important; visibility:hidden; }
-main:has(> .loading) { min-height:calc(100vh - 160px); }
+main:has(> .loading) { min-height:100vh; } /* the footer starts below the fold, so it cannot shift into view */
 @media (max-width:640px) {
   body[data-loading] .topbar[hidden] { display:grid !important; }
 }
