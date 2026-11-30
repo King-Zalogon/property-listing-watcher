@@ -1405,3 +1405,180 @@ def test_old_unauthorized_response_cannot_sign_out_the_next_person(page, cloud):
     expect(page.locator("#pref-digest")).to_be_visible()
     page.reload()
     expect(page.locator("#pref-digest")).to_be_visible()
+
+
+# ---- Undo toast, list scroll restoration, keyboard shortcuts, dialog and card a11y (DOM level) ----
+
+def _dismissed_flag(cloud, address):
+    return cloud.psql("select t.dismissed_at is not null from triage t join listings l on l.id = t.listing_id "
+                      f"where l.address_block = '{address}'")
+
+
+def test_dismiss_shows_an_undo_toast_and_undo_puts_the_listing_back(page, cloud):
+    _sign_in(page)
+    card = page.locator("article.match", has_text="Olazábal al 4900")
+    card.get_by_role("button", name="✕ Dismiss").click()
+    toast = page.locator(".toast")
+    expect(toast).to_be_visible()
+    expect(toast).to_contain_text("Dismissed")
+    expect(page.locator("article.match", has_text="Olazábal al 4900")).to_have_count(0)
+    assert _dismissed_flag(cloud, "Olazábal al 4900") == "t"
+    toast.get_by_role("button", name="Undo").click()
+    expect(toast).to_be_hidden()
+    expect(page.locator("article.match", has_text="Olazábal al 4900")).to_have_count(1)
+    expect(page.locator("article.match")).to_have_count(7)
+    assert _dismissed_flag(cloud, "Olazábal al 4900") == "f"
+
+
+def test_the_undo_toast_is_announced_and_closes_by_itself_after_eight_seconds(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.clock.install(time=cloud.test_now)
+    page.locator("article.match", has_text="Olazábal al 4900").get_by_role("button", name="✕ Dismiss").click()
+    toast = page.locator(".toast")
+    expect(toast).to_be_visible()
+    assert toast.get_attribute("role") == "status"
+    page.clock.run_for(7500)              # an action toast outlives the plain 3 s one
+    expect(toast).to_be_visible()
+    page.clock.run_for(1000)
+    assert toast.evaluate("n => n.hidden")
+    assert _dismissed_flag(cloud, "Olazábal al 4900") == "t"       # letting it lapse keeps the dismissal
+
+
+def test_a_toast_without_an_action_closes_after_three_seconds(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.clock.install()
+    page.evaluate("async () => { (await import('/ui.js')).toast('hello'); }")
+    toast = page.locator(".toast")
+    expect(toast).to_be_visible()
+    page.clock.run_for(2500)
+    expect(toast).to_be_visible()
+    page.clock.run_for(1000)
+    assert toast.evaluate("n => n.hidden")        # checked at once: the fake clock also keeps ticking in real time
+
+
+def test_the_listing_back_link_returns_to_the_same_list_and_scroll(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.set_viewport_size({"width": 800, "height": 700})
+    page.select_option("select[aria-label=Sort]", "address")
+    page.wait_for_function("location.hash.includes('sort=address')")
+    page.wait_for_selector("article.match")
+    assert page.evaluate("document.documentElement.scrollHeight - innerHeight") > 300
+    page.evaluate("window.scrollTo(0, 300)")
+    page.wait_for_function("window.scrollY === 300")
+    visible = page.evaluate("""() => [...document.querySelectorAll('article.match .match-title a')]
+        .findIndex(a => { const r = a.getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight - 20; })""")
+    assert visible >= 0
+    page.locator("article.match .match-title a").nth(visible).click()    # in view: Playwright does not scroll
+    page.wait_for_function("location.hash.startsWith('#/listing/')")
+    page.wait_for_selector("a:has-text('← Matches')")
+    assert page.evaluate("window.scrollY") == 0              # a new page starts at the top
+    back = page.locator("a", has_text="← Matches").first
+    assert "sort=address" in back.get_attribute("href")
+    back.click()
+    page.wait_for_selector("article.match")
+    page.wait_for_function("window.scrollY === 300")
+    assert "sort=address" in page.evaluate("location.hash")
+
+
+def test_g_then_a_letter_jumps_and_question_mark_opens_the_dialog(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    for key, route in (("a", "#/all"), ("k", "#/market"), ("s", "#/searches"), ("c", "#/account"), ("m", "#/")):
+        page.keyboard.press("g")
+        page.keyboard.press(key)
+        page.wait_for_function("(r) => (location.hash || '#/') === r", arg=route)
+    page.keyboard.press("?")
+    expect(page.locator("dialog.shortcuts-dialog[open]")).to_have_count(1)
+    assert page.locator("dialog.shortcuts-dialog dt kbd").count() == 7          # "?" plus six jumps
+
+
+def test_shortcuts_are_ignored_while_typing_or_with_a_modifier_or_after_the_g_timeout(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/searches")
+    page.wait_for_selector("main h1")
+    page.evaluate("document.body.insertAdjacentHTML('beforeend', '<input id=probe><textarea id=probe2></textarea>')")
+    for sel in ("#probe", "#probe2"):
+        page.focus(sel)
+        page.keyboard.type("?ga")
+    assert page.evaluate("location.hash") == "#/searches"
+    expect(page.locator("dialog")).to_have_count(0)
+    page.evaluate("document.activeElement.blur()")
+    page.keyboard.press("Control+g")
+    page.keyboard.press("a")
+    assert page.evaluate("location.hash") == "#/searches"
+    page.clock.install()
+    page.keyboard.press("g")
+    page.clock.run_for(2000)                    # "g" expires after 1.5 s
+    page.keyboard.press("a")
+    assert page.evaluate("location.hash") == "#/searches"
+
+
+def test_shortcuts_do_nothing_when_signed_out(page):
+    page.keyboard.press("?")
+    page.keyboard.press("g")
+    page.keyboard.press("a")
+    expect(page.locator("dialog")).to_have_count(0)
+    assert page.evaluate("location.hash || '#/'") == "#/"
+
+
+def test_the_shortcuts_dialog_is_modal_labelled_traps_focus_closes_on_escape_and_returns_focus(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    opener = page.locator("article.match .match-title a").first
+    opener.focus()
+    page.keyboard.press("?")
+    dialog = page.locator("dialog.shortcuts-dialog")
+    expect(dialog).to_be_visible()
+    info = dialog.evaluate("""d => ({
+        modal: d.matches(':modal'),
+        label: document.getElementById(d.getAttribute('aria-labelledby')).textContent,
+        focusInside: d.contains(document.activeElement)})""")
+    assert info == {"modal": True, "label": "Keyboard shortcuts", "focusInside": True}
+    for _ in range(4):               # the page behind is inert: Tab stays in the dialog or leaves to the browser UI
+        page.keyboard.press("Tab")
+        assert page.evaluate("document.activeElement === document.body || "
+                             "document.querySelector('dialog').contains(document.activeElement)")
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog")).to_have_count(0)
+    assert page.evaluate("document.activeElement.getAttribute('href')") == opener.get_attribute("href")
+    page.keyboard.press("?")                                      # and Close works the same way
+    page.get_by_role("button", name="Close").click()
+    expect(page.locator("dialog")).to_have_count(0)
+
+
+def test_the_dialog_is_exposed_as_a_named_dialog_to_assistive_technology(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.keyboard.press("?")
+    expect(page.get_by_role("dialog", name="Keyboard shortcuts")).to_be_visible()
+    page.keyboard.press("Escape")
+
+
+def test_the_listing_card_has_one_link_one_name_and_opens_from_the_keyboard_and_the_whole_card(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    card = page.locator("article.match", has_text="Estomba al 2600")
+    expect(card.locator("a[href^='#/listing/']")).to_have_count(1)            # no second link to the same page
+    assert card.get_attribute("role") is None and card.get_attribute("tabindex") is None
+    assert card.locator("[role=button], a a, button a, a button").count() == 0   # no nested interactive pairs
+    link = card.locator(".match-title a")
+    assert "Estomba al 2600" in link.inner_text()
+    link.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_function("location.hash.startsWith('#/listing/')")
+    page.go_back()
+    page.wait_for_selector("article.match")
+    card.locator(".match-price").click()                                       # a click on plain card text opens it too
+    page.wait_for_function("location.hash.startsWith('#/listing/')")
+
+
+def test_clicking_a_card_control_does_not_also_open_the_listing(page):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.locator("article.match", has_text="Estomba al 2600").locator("input[type=checkbox]").check()
+    page.wait_for_function("document.querySelector('article.match.seen') !== null")
+    assert page.evaluate("location.hash || '#/'") == "#/"
