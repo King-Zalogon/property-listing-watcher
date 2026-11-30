@@ -81,6 +81,12 @@ def _no_geocoding_in_cycle(settings, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_cloud_retry_wait(monkeypatch):
+    """The cloud client retries a dropped connection after a few seconds (Issue #365): no waiting in tests."""
+    monkeypatch.setattr("watcher.cloud.client.RETRY_DELAYS", (0, 0, 0))
+
+
+@pytest.fixture(autouse=True)
 def _isolated_crawl_lock(tmp_path, monkeypatch):
     """Never touch the real crawl.lock from tests (Issue #58)."""
     monkeypatch.setenv("PW_CRAWL_LOCK", str(tmp_path / "crawl.lock"))
