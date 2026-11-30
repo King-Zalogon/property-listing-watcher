@@ -1,6 +1,6 @@
 import { syncAge } from "./health.js";
 import { api } from "./api.js";
-import { t } from "./i18n.js";
+import { t, tn } from "./i18n.js";
 import {
   add,
   ago,
@@ -203,10 +203,14 @@ export async function freshnessLine() {
     return el(
       "div",
       { class: "banner warn", role: "status", id: "stale-sync" },
-      t("freshness.stale", {
-        hours: num(age.hours),
-        date: fmtDate(new Date(last)),
-      }),
+      age.hours >= 48
+        ? tn("freshness.stale_days", Math.floor(age.hours / 24), {
+            date: fmtDate(new Date(last)),
+          })
+        : t("freshness.stale", {
+            hours: num(age.hours),
+            date: fmtDate(new Date(last)),
+          }),
     );
   }
   return el(

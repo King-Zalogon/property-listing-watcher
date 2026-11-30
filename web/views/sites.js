@@ -382,6 +382,11 @@ export async function renderSites() {
   );
 }
 
+// Paused because robots.txt forbids the page: no replacement config can change that.
+export function isRobotsBlocked(site) {
+  return String((site && site.note) || "").includes("RobotsDisallowed");
+}
+
 // A paused site's banner: what the laptop's generated replacement config
 // found, with Apply / Dismiss (recorded here, carried out by the laptop).
 export function pausedBanner(site, p) {
@@ -397,6 +402,12 @@ export function pausedBanner(site, p) {
       }),
     ),
   );
+  if (isRobotsBlocked(site)) {
+    banner.append(
+      el("div", { class: "banner-detail" }, t("sites.robots_blocked")),
+    );
+    return banner;
+  }
   if (!p) {
     banner.append(
       el("div", { class: "banner-detail" }, t("sites.replacement_wait")),
