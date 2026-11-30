@@ -435,6 +435,38 @@ def test_listing_page_chart_and_note(page, cloud):
     assert cloud.psql("select note from triage where listing_id = 2") == "Call Monday"
 
 
+def test_listing_page_walks_the_list_it_was_opened_from_and_dismiss_moves_on(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    count = page.locator("article.match").count()
+    first = page.locator("article.match .match-title a").first
+    first_title = first.inner_text()
+    first.click()
+    nav = page.locator(".listing-nav")
+    expect(nav).to_contain_text(f"1 of {count}")
+    expect(nav.get_by_role("link", name="← Previous")).to_have_count(0)   # first of the list: no previous
+    nav.get_by_role("link", name="Next →").click()
+    expect(page.locator(".listing-nav")).to_contain_text(f"2 of {count}")
+    second_title = page.locator("h1").inner_text()
+    assert second_title != first_title
+    page.locator(".listing-nav").get_by_role("link", name="← Previous").click()
+    expect(page.locator("h1")).to_have_text(first_title)
+    # Dismissing from the page lands on the next listing, and Undo brings the dismissed one back.
+    page.get_by_role("button", name="✕ Dismiss").click()
+    expect(page.locator("h1")).to_have_text(second_title)
+    page.locator(".toast-action").click()
+    expect(page.locator("h1")).to_have_text(first_title)
+    expect(page.get_by_role("button", name="✕ Dismiss")).to_be_visible()
+
+
+def test_a_listing_opened_directly_has_no_list_navigation(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/2")
+    page.wait_for_selector(".price-chart svg")
+    expect(page.locator(".listing-nav")).to_have_count(0)
+
+
 def test_the_listing_page_states_the_negotiation_facts(page, cloud):
     """Issues #235/#244: demo 7002 went 84,000 -> 82,000 -> 78,500 over 12 days; facts, with the caveat."""
     _sign_in(page)
