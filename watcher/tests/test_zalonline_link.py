@@ -7,12 +7,12 @@ WEB = Path(__file__).resolve().parents[2] / "web"
 PORTAL = "https://zalonline.vercel.app/"
 
 
-def test_the_signed_in_header_has_a_button_styled_link_to_the_portal_root():
+def test_the_signed_in_header_menu_has_a_link_to_the_portal_root():
     html = (WEB / "index.html").read_text(encoding="utf-8")
     links = re.findall(r'<a\b[^>]*href="https://zalonline\.vercel\.app/"[^>]*>([^<]*)</a>', html)
     assert links == ["Back to Zalonline"]
     tag = re.search(r'<a\b[^>]*href="https://zalonline\.vercel\.app/"[^>]*>', html).group(0)
-    assert 'class="btn' in tag                       # button-styled
+    assert 'role="menuitem"' in tag                  # an item of the header menu (with Feedback, Account, Sign out)
     assert "target=" not in tag                      # same tab: the portal chooses dashboard or login
     assert "onclick" not in tag                      # a plain anchor: keyboard and screen-reader friendly
 

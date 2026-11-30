@@ -9,7 +9,7 @@ import { hasChosenLang, setLang } from "./i18n.js";
 export async function trackVisit() {
   const state = await api.userState().catch(() => null);
   if (state && state.prefs && state.prefs.lang && !hasChosenLang())
-    setLang(state.prefs.lang);
+    await setLang(state.prefs.lang);
   const { baseline, patch } = visitTransition(state, Date.now());
   if (patch) await api.saveVisit(patch).catch(() => {});
   return baseline;

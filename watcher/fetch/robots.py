@@ -35,6 +35,13 @@ class RobotsPolicy:
         delay = self._parser.crawl_delay(self.user_agent)
         return float(delay) if delay else None
 
+    @property
+    def sitemaps(self):
+        """URLs of the ``Sitemap:`` lines in robots.txt (may be empty)."""
+        if self._deny_all or self._allow_all:
+            return []
+        return list(self._parser.site_maps() or [])
+
     def allowed(self, url):
         if self._deny_all:
             return False

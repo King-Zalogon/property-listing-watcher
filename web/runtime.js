@@ -1,4 +1,9 @@
-import { parseLocationHash, rememberableList } from "./navigation-state.js";
+import {
+  listingIdsFromHrefs,
+  listingNeighbors,
+  parseLocationHash,
+  rememberableList,
+} from "./navigation-state.js";
 import { mount } from "./ui.js";
 
 export const main = document.getElementById("main");
@@ -28,9 +33,12 @@ export function paintRoute(seq, ...kids) {
   if (seq === routeSeq) {
     mount(main, ...kids);
     document.body.removeAttribute("data-loading");
-    restoreScroll();
+    if (!restoreScroll() && parseHash().path !== paintedPath)
+      window.scrollTo(0, 0); // a new page starts at the top; a re-render of the same page keeps its place
+    paintedPath = parseHash().path;
   }
 }
+let paintedPath = null;
 
 // Resolves once the first page content has been painted (body loses data-loading), or after 5 s as a
 // fallback. Work that isn't needed to show that content (shortcuts, the admin check) waits for it so
@@ -65,11 +73,17 @@ function readContext() {
 export function listBackHref() {
   return readContext()?.hash || "#/";
 }
+/** Previous/next listing in the list the open listing came from (null when opened from elsewhere). */
+export function listNeighbors(id) {
+  return listingNeighbors(readContext()?.ids, id);
+}
 function restoreScroll() {
   const ctx = readContext();
-  if (!ctx || ctx.hash !== (location.hash || "#/") || !ctx.pending) return;
+  if (!ctx || ctx.hash !== (location.hash || "#/") || !ctx.pending)
+    return false;
   sessionStorage.setItem(LIST_KEY, JSON.stringify({ ...ctx, pending: false }));
   window.scrollTo(0, Number(ctx.scroll) || 0);
+  return true;
 }
 document.addEventListener(
   "click",
@@ -78,6 +92,7 @@ document.addEventListener(
       'a[href^="#/listing/"]',
     );
     if (!a) return;
+    if (a.matches("a[rel=prev], a[rel=next]")) return; // listing to listing: keep the list as it is
     const hash = rememberableList(location.hash || "#/");
     try {
       // Opened from a non-list route (dashboard, changes, ...): forget any older list so the
@@ -85,7 +100,16 @@ document.addEventListener(
       if (hash)
         sessionStorage.setItem(
           LIST_KEY,
-          JSON.stringify({ hash, scroll: window.scrollY, pending: false }),
+          JSON.stringify({
+            hash,
+            scroll: window.scrollY,
+            pending: false,
+            ids: listingIdsFromHrefs(
+              [...main.querySelectorAll('a[href^="#/listing/"]')].map((x) =>
+                x.getAttribute("href"),
+              ),
+            ),
+          }),
         );
       else sessionStorage.removeItem(LIST_KEY);
     } catch {

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://agency.example/</loc></url>
+  <url><loc>https://agency.example/contacto</loc></url>
+  <url><loc>https://agency.example/propiedades/venta</loc></url>
+  <url><loc>https://agency.example/propiedades/alquiler</loc></url>
+  <url><loc>https://agency.example/venta/depto-3-amb-palermo-10234</loc></url>
+  <url><loc>https://agency.example/venta/casa-ramos-mejia-10235</loc></url>
+  <url><loc>https://agency.example/alquiler/depto-belgrano-20001</loc></url>
+  <url><loc>https://agency.example/blog/comprar-o-alquilar</loc></url>
+  <url><loc>https://elsewhere.example/venta/depto-99999</loc></url>
+</urlset>

@@ -39,3 +39,25 @@ export function rememberableList(hash = "") {
   const { path } = parseLocationHash(hash);
   return LIST_PATHS.has(path) ? `#${hash.replace(/^#/, "") || "/"}` : null;
 }
+
+/** Listing ids (in on-screen order, no repeats) from the hrefs of listing links on a list page. */
+export function listingIdsFromHrefs(hrefs) {
+  const ids = [];
+  for (const href of hrefs) {
+    const m = /^#\/listing\/([^/?#]+)/.exec(href || "");
+    if (m && !ids.includes(m[1])) ids.push(m[1]);
+  }
+  return ids;
+}
+
+/** Previous/next listing around `id` in the list it was opened from (null at the ends or when unknown). */
+export function listingNeighbors(ids, id) {
+  const i = Array.isArray(ids) ? ids.indexOf(String(id)) : -1;
+  if (i < 0) return null;
+  return {
+    prev: i > 0 ? ids[i - 1] : null,
+    next: i < ids.length - 1 ? ids[i + 1] : null,
+    index: i + 1,
+    total: ids.length,
+  };
+}

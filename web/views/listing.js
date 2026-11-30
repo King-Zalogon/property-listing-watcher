@@ -16,7 +16,13 @@ import {
   safeUrl,
   toast,
 } from "../ui.js";
-import { routeSeq, paintRoute, route, listBackHref } from "../runtime.js";
+import {
+  routeSeq,
+  paintRoute,
+  route,
+  listBackHref,
+  listNeighbors,
+} from "../runtime.js";
 import { triageOf } from "../shell.js";
 import {
   saveTriage,
@@ -28,6 +34,32 @@ import {
   listingFactsSection,
   stat,
 } from "../listing-ui.js";
+
+function listingNav(around) {
+  const link = (target, key) =>
+    target
+      ? el("a", { href: `#/listing/${target}`, rel: key }, t(`listing.${key}`))
+      : el(
+          "span",
+          { class: "muted", "aria-disabled": "true" },
+          t(`listing.${key}`),
+        );
+  return el(
+    "span",
+    {
+      class: "listing-nav",
+      role: "group",
+      "aria-label": t("listing.list_nav"),
+    },
+    link(around.prev, "prev"),
+    el(
+      "span",
+      { class: "muted" },
+      t("listing.position", { n: num(around.index), total: num(around.total) }),
+    ),
+    link(around.next, "next"),
+  );
+}
 
 // ---- listing ----------------------------------------------------------------------
 
@@ -87,6 +119,7 @@ export async function renderListing(id) {
       )
     : null;
 
+  const around = listNeighbors(id);
   const seen = el("input", {
     type: "checkbox",
     checked: triage.seen,
@@ -109,10 +142,25 @@ export async function renderListing(id) {
   );
   dismissBtn.addEventListener("click", async () => {
     try {
+      const before = triage.dismissed_at || null;
       await saveTriage(m, {
-        dismissed_at: triage.dismissed_at ? null : new Date().toISOString(),
+        dismissed_at: before ? null : new Date().toISOString(),
       });
-      route();
+      if (before || !around?.next) return route();
+      // Triage flow: dismissing moves on to the next listing of the list, with Undo.
+      toast(t("matches.dismissed_toast"), {
+        label: t("matches.undo"),
+        run: async () => {
+          try {
+            await saveTriage(m, { dismissed_at: null });
+          } catch (err) {
+            toast(t("matches.could_not_save", { message: err.message }));
+          }
+          location.hash = `#/listing/${encodeURIComponent(id)}`;
+          route();
+        },
+      });
+      location.hash = `#/listing/${around.next}`;
     } catch (err) {
       toast(t("matches.could_not_save", { message: err.message }));
     }
@@ -142,6 +190,7 @@ export async function renderListing(id) {
       "p",
       { class: "crumbs" },
       el("a", { href: listBackHref() }, t("listing.back_matches")),
+      around ? listingNav(around) : null,
     ),
     el(
       "h1",

@@ -86,16 +86,34 @@ def parse_price(text: str | None) -> tuple[Decimal | None, str]:
         return None, currency
 
 
+_M2_UNIT_RE = re.compile(r"(?<![a-z])(?:mts?|m)[2²]", re.IGNORECASE)
+# Two figures joined by a range/slash connector ("65 - 80 m²", "80 / cubierta 65"):
+# which one is meant is ambiguous, so there is no value.
+_M2_RANGE_RE = re.compile(
+    r"\d[\d.,]*\s*(?:m(?:ts?|etros)?\.?)?\s*"
+    r"(?:(?:-|–|—|/|\ba\b|\bal\b|\by\b|\bo\b)\s*\d|/\s*[a-záéíóú.]+\s+\d)",
+    re.IGNORECASE,
+)
+_THOUSANDS_RE = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+")
+
+
 def parse_m2(text: str | None) -> Decimal | None:
-    """('47.46 m2') -> Decimal('47.46'). Dot is the decimal separator here."""
+    """('47.46 m2') -> Decimal('47.46'). A dot followed by two digits (or one) is
+    the decimal separator; dots that only group thousands ('1.200 m²') are dropped.
+    Ranges and two-figure texts ('65 - 80 m²') are ambiguous and give None."""
     if not text:
+        return None
+    if _M2_RANGE_RE.search(_M2_UNIT_RE.sub(" ", text)):
         return None
     # Some catalog templates prefix the value with ``mts.``; the trailing dot
     # in that unit must not be mistaken for the numeric value itself.
     m = re.search(r"\d[\d.,]*", text)
     if not m:
         return None
-    num = m.group(0).replace(",", ".")
+    num = m.group(0)
+    if _THOUSANDS_RE.fullmatch(num):
+        num = num.replace(".", "")
+    num = num.replace(",", ".")
     # Defensive: if several dots appear, treat only the last as decimal.
     if num.count(".") > 1:
         head, tail = num.rsplit(".", 1)
@@ -120,12 +138,24 @@ def compute_cost_per_m2(usd_price: Decimal | None, m2: Decimal | None) -> Decima
     return (usd_price / m2).quantize(Decimal("0.01"))
 
 
+_ROOMS_LABEL_RE = re.compile(
+    r"\s*(?:ph\s+)?(?:(\d+)\s*amb(?:ientes?)?\.?|mono\s*ambientes?)\s*", re.IGNORECASE
+)
+
+
 def parse_rooms(text: str | None) -> int | None:
-    """Pure integer -> int, else None (expensas '$ 60.000' / 'Este' yield None)."""
+    """Pure integer -> int; also '2 amb.', '3 ambientes', 'PH 3 amb' and
+    'monoambiente' (= 1). Else None (expensas '$ 60.000', 'Este', '2 dormitorios',
+    ranges like '2 a 3 amb' yield None)."""
     if not text:
         return None
     m = re.fullmatch(r"\s*(\d+)\s*", text)
-    return int(m.group(1)) if m else None
+    if m:
+        return int(m.group(1))
+    m = _ROOMS_LABEL_RE.fullmatch(text)
+    if m:
+        return int(m.group(1)) if m.group(1) else 1
+    return None
 
 
 def normalize_neighborhood(raw: str | None) -> str:

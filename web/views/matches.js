@@ -231,7 +231,11 @@ export async function renderMatches(params) {
             ": ",
           ),
           sinceNew.length
-            ? el("strong", {}, `${num(sinceNew.length)} ${t("matches.new")}`)
+            ? el(
+                "strong",
+                {},
+                `${num(sinceNew.length)} ${t(sinceNew.length === 1 ? "matches.new_one" : "matches.new_many")}`,
+              )
             : null,
           sinceNew.length && sinceDrops.length ? " · " : null,
           sinceDrops.length

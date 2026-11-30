@@ -78,6 +78,13 @@ export function shortcutsDialog() {
   return dialog;
 }
 
+export function openShortcuts() {
+  if (document.querySelector("dialog[open]")) return;
+  const dialog = shortcutsDialog();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 export function installShortcuts() {
   let pendingG = false;
   let timer;
@@ -93,9 +100,7 @@ export function installShortcuts() {
       }, GO_TIMEOUT_MS);
     if (result.action === "help") {
       e.preventDefault();
-      const dialog = shortcutsDialog();
-      document.body.append(dialog);
-      dialog.showModal();
+      openShortcuts();
     } else if (result.action === "go") {
       e.preventDefault();
       location.hash = /** @type {string} */ (result.hash);

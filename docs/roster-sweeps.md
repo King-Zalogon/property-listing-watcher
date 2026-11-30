@@ -8,6 +8,27 @@ Each sweep runs a single shared, robots-respecting fetcher with a ≥5s throttle
 between **every** request across the whole batch — which also satisfies the
 shared-host discipline for any Xintel candidates (`xintelapi.com.ar`).
 
+## From roster candidate to watched site
+
+1. `sync_roster` (the in-app "Check for new agencies" button) diffs the public
+   `agencies.txt` against Sites and `RosterCandidate` rows, and triages the new
+   URLs live. Clean passes are onboarded by the add_site gates (Issue #108);
+   the rest become `needs_review` or `rejected` candidates.
+2. `needs_review` candidates are mirrored to the web viewer's `site_requests`
+   (`source = 'roster'`) by `publish_candidates`; a human approves (fresh
+   dry-run first) or rejects them.
+3. Gap found: URLs in `batch_candidates.yaml` or a local roster file that no
+   one had evaluated were in no queue. `manage.py queue_candidates` fills it:
+   offline, no crawl, no Site created. It writes each new URL as a
+   `needs_review` `RosterCandidate` (reason "Queued ... not evaluated yet"),
+   skipping any URL already a Site (www/apex-insensitive) or a candidate in any
+   status, at most `--limit` (default 10, max 50) per run; `--dry-run` writes
+   nothing. No migration needed (existing status). Activation stays human.
+
+Not done, needs an owner decision: running it inside `cycle` (it would also
+need to skip URLs already in `site_requests`, via the `known=` argument), and
+having `sync_roster` triage queued rows (today it skips any existing candidate).
+
 ## Prompt #23 — batch 2 (32 user-added candidates), 2026-07-29 · LAPTOP-LD37CGUE
 
 32 new URLs added to the roster from street-level recon. Roster 75→107; DB 21→27.

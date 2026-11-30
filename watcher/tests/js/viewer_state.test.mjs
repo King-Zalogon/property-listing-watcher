@@ -38,3 +38,20 @@ test('only list routes are remembered for the listing back link, filters intact'
   assert.equal(rememberableList('#/listing/5'), null);
   assert.equal(rememberableList('#/account'), null);
 });
+
+import {listingIdsFromHrefs, listingNeighbors} from '../../../web/navigation-state.js';
+
+test('listingIdsFromHrefs keeps order, drops repeats and non-listing links', () => {
+  assert.deepEqual(
+    listingIdsFromHrefs(['#/listing/a', '#/all', '#/listing/b?x=1', '#/listing/a', null]),
+    ['a', 'b'],
+  );
+});
+
+test('listingNeighbors gives prev/next/position, null at the ends or when unknown', () => {
+  const ids = ['a', 'b', 'c'];
+  assert.deepEqual(listingNeighbors(ids, 'a'), {prev: null, next: 'b', index: 1, total: 3});
+  assert.deepEqual(listingNeighbors(ids, 'c'), {prev: 'b', next: null, index: 3, total: 3});
+  assert.equal(listingNeighbors(ids, 'z'), null);
+  assert.equal(listingNeighbors(undefined, 'a'), null);
+});
