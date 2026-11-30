@@ -3,10 +3,16 @@
 The service_role key bypasses row-level security, so it lives only in the
 laptop's .env (PW_SUPABASE_SERVICE_KEY) and is never sent to the web viewer.
 """
+import time
+
 import httpx
 from django.conf import settings
 
 CHUNK = 500  # rows per upsert request
+# Waits before retrying a request whose connection dropped (Issue #365): a TLS record corrupted in transit
+# (SSLV3_ALERT_BAD_RECORD_MAC on a flaky Wi-Fi, a VPN or an HTTPS-inspecting antivirus), a reset or a timeout.
+# The broken connection leaves the pool, so each retry opens a fresh one. Only idempotent requests retry.
+RETRY_DELAYS = (2, 5, 15)
 
 
 class CloudError(RuntimeError):
@@ -47,6 +53,19 @@ class CloudClient:
     def __exit__(self, *exc):
         self.close()
 
+    def _send(self, method, path, retry=True, **kwargs):
+        """One request; when ``retry`` (idempotent requests only), a transport error is retried after each of
+        ``RETRY_DELAYS`` before it is raised. An HTTP error response is never retried: it is an answer."""
+        delays = RETRY_DELAYS if retry else ()
+        for attempt in range(len(delays) + 1):
+            try:
+                return self._http.request(method, path, **kwargs)
+            except httpx.TransportError:
+                if attempt == len(delays):
+                    raise
+                time.sleep(delays[attempt])
+        raise AssertionError("unreachable")
+
     def _check(self, resp):
         if resp.status_code >= 400:
             raise CloudError(f"{resp.request.method} {resp.request.url.path}: "
@@ -57,8 +76,9 @@ class CloudClient:
         """Insert-or-update ``rows`` (all with the same keys); returns count."""
         rows = list(rows)
         for i in range(0, len(rows), CHUNK):
-            self._check(self._http.post(
-                f"/{table}", params={"on_conflict": on_conflict}, json=rows[i:i + CHUNK],
+            # merge-duplicates: sending the same rows twice leaves the table as once, so it may retry
+            self._check(self._send(
+                "POST", f"/{table}", params={"on_conflict": on_conflict}, json=rows[i:i + CHUNK],
                 headers={"Prefer": "resolution=merge-duplicates,return=minimal"}))
         return len(rows)
 
@@ -66,23 +86,24 @@ class CloudClient:
         """Plain insert (tables without a natural key); returns count."""
         rows = list(rows)
         for i in range(0, len(rows), chunk_size):
-            self._check(self._http.post(f"/{table}", json=rows[i:i + chunk_size],
-                                        headers={"Prefer": "return=minimal"}))
+            self._check(self._send("POST", f"/{table}", retry=False, json=rows[i:i + chunk_size],
+                                   headers={"Prefer": "return=minimal"}))     # a retry could insert twice
         return len(rows)
 
     def select(self, table, params=None):
-        return self._check(self._http.get(f"/{table}", params=params or {})).json()
+        return self._check(self._send("GET", f"/{table}", params=params or {})).json()
 
     def update(self, table, filters, values, returning=False):
         """PATCH the rows matching ``filters``. With ``returning`` the updated rows come back, so a
-        caller can tell whether its filter (e.g. ``status=eq.pending``) still matched anything."""
-        resp = self._check(self._http.patch(
-            f"/{table}", params=filters, json=values,
+        caller can tell whether its filter (e.g. ``status=eq.pending``) still matched anything; such a
+        conditional update is not retried (a lost reply to one that applied would read as "taken")."""
+        resp = self._check(self._send(
+            "PATCH", f"/{table}", retry=not returning, params=filters, json=values,
             headers={"Prefer": "return=representation" if returning else "return=minimal"}))
         return resp.json() if returning else None
 
     def delete(self, table, filters):
-        self._check(self._http.delete(f"/{table}", params=filters))
+        self._check(self._send("DELETE", f"/{table}", params=filters))
 
     def rpc(self, function, params=None):
         """Call a service-only Postgres RPC and return its JSON result."""
