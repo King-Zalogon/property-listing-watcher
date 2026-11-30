@@ -162,7 +162,7 @@ def test_beigel_fields():
     assert c.canonical_url == "https://beigel.com.ar/inmueble/paraguay-2525-3-a-semipiso-3-amb-c-dependencia"
     assert c.neighborhood == "Recoleta" and c.address_block == "paraguay 2525"
     assert c.native_price == Decimal("259000") and c.native_currency == "USD"
-    assert [x.property_type for x in cards] == ["", "", "Depto", "Local", "", "cochera", "Oficina", "Cochera"]
+    assert [x.property_type for x in cards] == ["Departamento", "Departamento", "Depto", "Local", "Departamento", "cochera", "Oficina", "Cochera"]
     assert c.rooms == 3
     assert all(c.has_core_fields() for c in cards)
 

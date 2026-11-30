@@ -27,7 +27,7 @@ from urllib.parse import urlencode, urljoin
 from ..fetch.fetcher import RobotsDisallowed
 from ..fetch.robots import RobotsPolicy
 from ..models import Currency, Platform
-from ..normalize import normalize_neighborhood, normalize_operation
+from ..normalize import infer_property_type, normalize_neighborhood, normalize_operation
 from .base import Adapter, CrawlResult, ParsedListing
 
 _XINTEL_BASE = "https://xintelapi.com.ar/"
@@ -142,6 +142,7 @@ class XintelAdapter(Adapter):
         property_type = (raw.get("tipo") or "").strip()
         neighborhood = normalize_neighborhood(raw.get("in_bar") or "")
         address_block = (raw.get("direccion_completa") or "").strip()
+        property_type = property_type or infer_property_type(canonical_url)
 
         # "Consultar" means the agency chose not to publish a price publicly --
         # respect that and store null, never fall back to the backend value
