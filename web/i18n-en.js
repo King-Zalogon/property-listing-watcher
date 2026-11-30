@@ -577,6 +577,9 @@ export default {
     "Ask your laptop for a full cycle: apply your filter edits, check requested sites, crawl, and publish the results here. A run refreshes everyone's data, so it is limited to admins and runs cannot follow each other within 5 minutes.",
   "run.never_seen":
     "The laptop has never checked in for run requests. Set up the poller (scheduled_poll.bat, see the manual).",
+  "run.poller_down":
+    "The laptop synced {synced}, but the task that handles “Run now” has not checked in since {when}: check the “PropertyWatcher poll” scheduled task on that laptop (manual, section 8). Meanwhile, the next scheduled run takes over the request.",
+  "msg.covered": "Covered by a scheduled run.",
   "run.last_seen": "Laptop last checked in {when}.",
   "run.asleep": "It may be off or asleep: a request waits until it is back.",
   "run.working": "The laptop is working on it.",

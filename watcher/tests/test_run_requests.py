@@ -1,7 +1,7 @@
 """Issue #125: the laptop side of the web "Run now" button, against an in-memory cloud.
 
 The real RLS, the one-open-request index and PostgREST behavior are covered in test_cloud.py (CI)."""
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from io import StringIO
 
 import pytest
@@ -143,6 +143,20 @@ def test_a_run_left_running_by_a_dead_laptop_is_closed_but_a_fresh_one_is_not(cl
     assert _row(cloud, stale["id"])["status"] == "error"
     assert "stopped before this run finished" in _row(cloud, stale["id"])["result"]
     assert _row(cloud, fresh["id"])["status"] == "running"
+
+
+def test_a_cycle_closes_the_requests_asked_before_it_started_and_only_those(cloud):
+    """Issue #362: with the poll task down, the next scheduled cycle fulfils the request."""
+    before = cloud.add()                                   # requested_at 2026-10-04T10:01
+    running = cloud.add("running", started_at="2026-10-04T10:02:30+00:00")
+    after = cloud.add(requested_at="2026-10-04T12:00:00+00:00")
+    started = datetime(2026, 10, 4, 11, tzinfo=UTC)
+    assert run_requests.close_covered(cloud, started, "Hakim: 40 listings checked, 2 new, 1 price changes") == 1
+    row = _row(cloud, before["id"])
+    assert row["status"] == "done" and row["finished_at"]
+    assert row["result"] == "Covered by a scheduled run. | Hakim: 40 listings checked, 2 new, 1 price changes"
+    assert _row(cloud, running["id"])["status"] == "running"        # the poller's own run: not ours to close
+    assert _row(cloud, after["id"])["status"] == "pending"          # asked after the pull: the next run's
 
 
 # --- run_cycle: what the real runner reports ---------------------------------------------------------

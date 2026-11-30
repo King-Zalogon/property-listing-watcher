@@ -587,6 +587,9 @@ export default {
     "Pedile a tu computadora que haga una corrida completa: aplique tus cambios de búsqueda, revise los sitios propuestos, rastree y publique los resultados acá. La corrida actualiza los datos de todos; por eso solo pueden pedirla los administradores y deben pasar 5 minutos entre corridas.",
   "run.never_seen":
     "La computadora nunca consultó si había pedidos de corrida. Configurá el proceso programado (scheduled_poll.bat; consultá el manual).",
+  "run.poller_down":
+    "La computadora sincronizó {synced}, pero la tarea que atiende «Ejecutar ahora» no consulta desde {when}: revisá la tarea programada «PropertyWatcher poll» en esa computadora (manual, sección 8). Mientras tanto, la próxima corrida programada se hace cargo del pedido.",
+  "msg.covered": "Hecha por una corrida programada.",
   "run.last_seen": "La computadora consultó {when}.",
   "run.asleep":
     "Puede estar apagada o suspendida; el pedido queda pendiente hasta que vuelva.",

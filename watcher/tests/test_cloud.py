@@ -637,6 +637,33 @@ def test_cycle_pulls_crawls_and_pushes(configured, match_world, monkeypatch):
     assert configured.psql("select trigger from runs") == "scheduled"
 
 
+def test_a_scheduled_cycle_covers_a_pending_run_request_and_the_pollers_cycle_does_not(configured, match_world,
+                                                                                       monkeypatch):
+    """Issue #362: a request left pending (poll task down) is closed by the next cycle that crawled and pushed;
+    the poller's own cycle (trigger manual) reports on the request it claimed, so it closes nothing."""
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    from watcher.management.commands import run_watch as rw
+    from watcher.services.ingest import RunReport
+
+    class _F:
+        def close(self):
+            pass
+    monkeypatch.setattr(rw, "build_fetcher", _F)
+    monkeypatch.setattr(rw, "ingest_site", lambda site, **kw: RunReport(site=site, complete=True, seen=1))
+    configured.psql("insert into run_requests (status, requested_at) values ('pending', now() - interval '1 hour')")
+    call_command("cycle", "--trigger", "manual", stdout=StringIO())
+    assert configured.psql("select status from run_requests") == "pending"
+    out = StringIO()
+    call_command("cycle", "--trigger", "scheduled", stdout=out)
+    assert "1 pending run request(s) covered by this run" in out.getvalue()
+    assert configured.psql("select status || ' ' || (finished_at is not null)::text from run_requests") == "done true"
+    assert configured.psql("select result from run_requests").startswith("Covered by a scheduled run. | ")
+    configured.psql("delete from run_requests")
+
+
 def test_cycle_without_cloud_config_still_crawls(settings, db, monkeypatch):
     from django.core.management import call_command
 
