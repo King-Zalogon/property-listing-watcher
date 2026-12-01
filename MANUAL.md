@@ -396,6 +396,11 @@ Why those options: `-RepetitionDuration` keeps the 5-minute repetition from endi
 run on a laptop that is unplugged (Task Scheduler's defaults skip it then); `-ExecutionTimeLimit` stops a hung
 check after 4 hours, because with `IgnoreNew` a hung instance blocks every later one. If you registered the task
 with the older snippet, run `Unregister-ScheduledTask -TaskName "PropertyWatcher poll" -Confirm:$false` first.
+**No window every 5 minutes:** double-click **`toggle_poll_window.bat`** in the project folder (Windows asks for
+administrator permission). It switches the poll task to run in the background ("whether the user is logged on or
+not", as you, with no stored password) and says so; run it again to bring the window back
+(`toggle_poll_window.bat -Mode hidden` or `-Mode visible` sets one explicitly). Only the poll task changes: the crawl
+tasks keep their window so their Windows pop-up alerts still show.
 Even when this task is down, a request is not lost: the next scheduled run does what it asks and closes it
 ("Covered by a scheduled run").
 
