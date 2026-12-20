@@ -468,7 +468,7 @@ def test_cards_can_be_picked_and_compared_side_by_side(page, cloud):
     first.click()
     expect(first).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#compare-bar")).to_contain_text("1 listing picked to compare")
-    assert page.url.endswith("#/")                                     # the button does not open the card
+    assert "#/listing/" not in page.url                                # the button does not open the card
     cards.nth(1).locator(".compare-pick").click()
     bar = page.locator("#compare-bar")
     expect(bar).to_contain_text("2 listings picked to compare.")
