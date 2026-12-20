@@ -147,6 +147,8 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .match-badges { display:flex; gap:var(--space-1); flex-wrap:wrap; min-height:1.3rem; }
 .match-price { font-size:1.35rem; font-weight:700; }
 .match-price .kind { font-weight:400; margin-left:var(--space-2); }
+.cost-filters { display:flex; flex-wrap:wrap; gap:var(--space-2) var(--space-4); width:100%; }
+.cost-filters input[type=number] { width:9rem; }
 .match-price .spark { width:64px; height:18px; margin-left:var(--space-2); vertical-align:middle; overflow:visible; }
 .spark path { fill:none; stroke:var(--text-2); stroke-width:1.5; stroke-linejoin:round; stroke-linecap:round; }
 .spark.down path { stroke:var(--ok-ink, var(--text-2)); }

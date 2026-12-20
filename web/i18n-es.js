@@ -308,6 +308,12 @@ export default {
   "matches.drops_only_title": "Mostrar solo las que bajaron de precio",
   "matches.new_only": "Nuevas ({count})",
   "matches.new_only_title": "Mostrar solo las publicaciones nuevas",
+  "matches.max_monthly": "Cuota + expensas hasta (ARS/mes)",
+  "matches.max_monthly_no_rate":
+    "Sin cotización del dólar todavía: la cuota en pesos no se puede calcular",
+  "matches.max_total": "Costo total hasta (USD)",
+  "matches.no_limit": "sin tope",
+  "matches.monthly_outlay": "≈ ARS {ars}/mes",
   "matches.below_only": "Bajo lo esperado ({count})",
   "matches.below_only_title":
     "Mostrar solo las unidades más baratas que casi todas las parecidas",

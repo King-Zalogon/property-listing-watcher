@@ -299,6 +299,12 @@ export default {
   "matches.drops_only_title": "Show only the ones whose price dropped",
   "matches.new_only": "New ({count})",
   "matches.new_only_title": "Show only new listings",
+  "matches.max_monthly": "Instalment + expensas up to (ARS/month)",
+  "matches.max_monthly_no_rate":
+    "No dollar quote yet: the instalment in pesos cannot be worked out",
+  "matches.max_total": "All-in cost up to (USD)",
+  "matches.no_limit": "no limit",
+  "matches.monthly_outlay": "≈ ARS {ars}/month",
   "matches.below_only": "Below expected ({count})",
   "matches.below_only_title":
     "Show only units cheaper than nearly all similar ones",
