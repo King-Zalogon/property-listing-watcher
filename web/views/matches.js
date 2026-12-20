@@ -71,6 +71,17 @@ export async function renderMatches(params) {
   const belowCards = groupByProperty(visible.filter(isBelow)).length;
   const belowOnly = params.get("deal") === "below";
   if (belowOnly) visible = visible.filter(isBelow);
+  // Price dropped / new (Issue #373): what the laptop marked on the listing, and the person's own drop dates.
+  const dropped = (r) =>
+    (r.price_change_pct !== null && Number(r.price_change_pct) < 0) ||
+    drops.has(r.id);
+  const isNew = (r) => Boolean(r.is_new);
+  const dropCards = groupByProperty(visible.filter(dropped)).length;
+  const newCards = groupByProperty(visible.filter(isNew)).length;
+  const dropsOnly = params.get("drops") === "1";
+  const newOnly = params.get("new") === "1";
+  if (dropsOnly) visible = visible.filter(dropped);
+  if (newOnly) visible = visible.filter(isNew);
   const dir =
     params.get("dir") === "asc" || params.get("dir") === "desc"
       ? params.get("dir")
@@ -158,6 +169,22 @@ export async function renderMatches(params) {
     },
     t("matches.hide_seen", { count: num(seenN) }),
   );
+  // A filter chip that shows itself while it has something to narrow to, or while it is on.
+  const toggle = (id, on, count, key, label) =>
+    count || on
+      ? el(
+          "button",
+          {
+            type: "button",
+            id,
+            class: on ? "on" : "",
+            "aria-pressed": String(on),
+            title: t(`${label}_title`),
+            onclick: () => update(key, on ? null : "1"),
+          },
+          t(label, { count: num(count) }),
+        )
+      : null;
   const onSeenChange = (delta) => {
     seenN += delta;
     hideSeenBtn.textContent = t("matches.hide_seen", { count: num(seenN) });
@@ -210,6 +237,8 @@ export async function renderMatches(params) {
             t("matches.below_only", { count: num(belowCards) }),
           )
         : null,
+      toggle("drops-only", dropsOnly, dropCards, "drops", "matches.drops_only"),
+      toggle("new-only", newOnly, newCards, "new", "matches.new_only"),
     ),
   );
 
@@ -277,6 +306,12 @@ export async function renderMatches(params) {
           )
         : null;
 
+  // One request for the whole page's price history; a failure only costs the sparklines.
+  const history = cards.length
+    ? await api
+        .pricePointsFor(cards.map((g) => g.lead.id))
+        .catch(() => new Map())
+    : new Map();
   const noSearches =
     !rows.length && (await api.searches().catch(() => [null])).length === 0;
   const list = cards.length
@@ -284,7 +319,13 @@ export async function renderMatches(params) {
         "div",
         { class: "matches" },
         cards.map((g) =>
-          matchCard(g.lead, searches.length > 1, onSeenChange, g.others),
+          matchCard(
+            g.lead,
+            searches.length > 1,
+            onSeenChange,
+            g.others,
+            history.get(g.lead.id),
+          ),
         ),
       )
     : noSearches
