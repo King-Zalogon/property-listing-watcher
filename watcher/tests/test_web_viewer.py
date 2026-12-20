@@ -403,6 +403,35 @@ def test_matches_can_show_only_the_units_below_expected(page, cloud):
     expect(page.locator("article.match")).to_have_count(total)
 
 
+def test_cards_show_their_price_trend_and_filter_to_drops_or_new(page, cloud):
+    """Issue #373: demo 7002 went 84,000 -> 82,000 -> 78,500: a sparkline with words; chips narrow to drops / new."""
+    was_new = cloud.psql("select coalesce(string_agg(id::text, ','), '') from listings where is_new")
+    cloud.psql("update listings set is_new = (id = 2)")
+    try:
+        _sign_in(page)
+        page.wait_for_selector("article.match")
+        total = page.locator("article.match").count()
+        card = page.locator("article.match", has=page.locator('a[href="#/listing/2"]'))
+        spark = card.locator("svg.spark")
+        expect(spark).to_have_attribute("aria-label", "3 asking prices, -6.5% overall")
+        expect(spark).to_have_class(re.compile(r"\bdown\b"))
+        drops = page.locator("#drops-only")
+        expect(drops).to_have_text(re.compile(r"^Price dropped \(\d+\)$"))
+        drops.click()
+        expect(card).to_be_visible()
+        assert "drops=1" in page.url and page.locator("article.match").count() <= total
+        page.locator("#drops-only").click()
+        expect(page.locator("article.match")).to_have_count(total)
+        new = page.locator("#new-only")
+        expect(new).to_have_text("New (1)")
+        new.click()
+        expect(page.locator("article.match")).to_have_count(1)
+        expect(page.locator("article.match")).to_contain_text("78,500")
+    finally:
+        cloud.psql("update listings set is_new = false;"
+                   + (f"update listings set is_new = true where id in ({was_new})" if was_new else ""))
+
+
 def test_flags_only_say_below_expected_and_never_a_price(page, cloud):
     """Option B (2026-10-14): a calibrated but imprecise model pushes only the floor, for listings under it."""
     cloud.psql("update listings set estimate_usd = null, estimate_high_usd = null where estimate_usd is not null;"

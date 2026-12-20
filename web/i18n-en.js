@@ -294,6 +294,11 @@ export default {
   "deal.inside": "Asking {price}: within the range.",
   "deal.caveat":
     "Estimated from asking prices (not closing prices), with 80% confidence.",
+  "matches.trend": "{count} asking prices, {change} overall",
+  "matches.drops_only": "Price dropped ({count})",
+  "matches.drops_only_title": "Show only the ones whose price dropped",
+  "matches.new_only": "New ({count})",
+  "matches.new_only_title": "Show only new listings",
   "matches.below_only": "Below expected ({count})",
   "matches.below_only_title":
     "Show only units cheaper than nearly all similar ones",

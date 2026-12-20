@@ -303,6 +303,11 @@ export default {
   "deal.inside": "Pide {price}: dentro del rango.",
   "deal.caveat":
     "Estimado sobre precios publicados (no de cierre), con un 80% de confianza.",
+  "matches.trend": "{count} precios publicados, {change} en total",
+  "matches.drops_only": "Bajó de precio ({count})",
+  "matches.drops_only_title": "Mostrar solo las que bajaron de precio",
+  "matches.new_only": "Nuevas ({count})",
+  "matches.new_only_title": "Mostrar solo las publicaciones nuevas",
   "matches.below_only": "Bajo lo esperado ({count})",
   "matches.below_only_title":
     "Mostrar solo las unidades más baratas que casi todas las parecidas",
