@@ -148,7 +148,7 @@ def test_each_cycle_step_is_an_event_with_its_duration_and_result(lines):
     good, bad = [r for r in lines() if r["event"] == "cycle_step"]
     assert (good["step"], good["ok"], good["result"]) == ("ok step", True, "3 things done") and good["seconds"] >= 0
     assert (bad["step"], bad["ok"], bad["error"]) == ("bad step", False, "RuntimeError: nope")
-    assert failures == ["bad step"]
+    assert failures == ["bad step (RuntimeError: nope)"]       # the error rides in the final message (#371)
 
 
 def test_rotation_is_a_standard_rotating_handler():

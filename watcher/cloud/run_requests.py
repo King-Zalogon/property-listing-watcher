@@ -12,6 +12,7 @@ laptop's poller (``manage.py poll_run_requests``, scheduled every few minutes or
      the outcome back. A crawl already in progress puts the request back to pending instead of
      failing it, and every politeness rule of the cycle applies unchanged.
 """
+import sys
 from datetime import timedelta
 from io import StringIO
 
@@ -76,13 +77,34 @@ def latest_run_id():
     return run.id if run else 0
 
 
+class _Tee:
+    """A writable stream that copies everything to each of ``streams``."""
+
+    def __init__(self, *streams):
+        self.streams = streams
+
+    def write(self, text):
+        for stream in self.streams:
+            stream.write(text)
+        return len(text)
+
+    def flush(self):
+        for stream in self.streams:
+            stream.flush()
+
+    def isatty(self):   # Django's OutputWrapper asks, to decide on colours: plain text
+        return False
+
+
 def run_cycle():
     """One full cycle, exactly what the scheduled task runs. Returns the one-line outcome of the
     crawl it performed (a run created by this call, never an older one)."""
     before = latest_run_id()
     out = StringIO()
     try:
-        call_command("cycle", trigger=WatchRun.Trigger.MANUAL, stdout=out, stderr=out)
+        # Into the summary and, through the poller's stdout, into poll.log: the whole run stays readable (#371).
+        tee = _Tee(out, sys.stdout)
+        call_command("cycle", trigger=WatchRun.Trigger.MANUAL, stdout=tee, stderr=tee)
         failure = ""
     except CommandError as exc:   # some step failed; the others still ran, so report both
         failure = f"{exc}. "
