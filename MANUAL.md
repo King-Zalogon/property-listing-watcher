@@ -452,6 +452,16 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
 **Read `python manage.py status` first.** Each site shows `enabled`, `paused`,
 `last_run`, `last_success`, and counts.
 
+- **Something wrote bad data and you want yesterday's database back** — every `cycle` makes one copy a day of
+  `db.sqlite3` before it writes anything, into `backups\` in the project folder (7 daily + 4 weekly copies
+  are kept; compressed; never committed). With no crawl running, in the project folder:
+  ```powershell
+  python manage.py backup_db --list
+  python manage.py restore_db db-20261220-080000.sqlite3.gz --yes
+  ```
+  The current database is kept next to it as `db.sqlite3.before-restore-<time>`, so a restore can be undone.
+  `python manage.py backup_db` makes a copy right now; `PW_BACKUP_DIR` moves the folder (OneDrive, for example)
+  and `PW_BACKUP_EVERY_DAYS=0` turns the daily copy off.
 - **"Run now" waits forever; the card says the laptop synced recently but "the task that handles Run now has not
   checked in since …"** (or "checked in N days ago") — the **PropertyWatcher poll** task is not running, while
   the scheduled cycle still is. In PowerShell from the project folder:
