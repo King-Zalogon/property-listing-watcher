@@ -27,7 +27,7 @@ from watcher.cloud.state import StateLease, publish_snapshot, restore_snapshot
 from watcher.cloud.sync import SyncReport, pull, push
 from watcher.market import index as market
 from watcher.models import WatchRun
-from watcher.services import crawl_lock, preflight, uva
+from watcher.services import backup, crawl_lock, preflight, uva
 from watcher.services.currency import backfill, backfill_due, mark_backfilled
 from watcher.services.run_log import summarize
 from watcher.valuation.service import valuation_due
@@ -88,6 +88,9 @@ class Command(BaseCommand):
         covers = cloud and not opts["no_crawl"] and opts["trigger"] != WatchRun.Trigger.MANUAL
         started, before = timezone.now(), run_requests.latest_run_id() if covers else None
         try:
+            if not opts["no_crawl"] and backup.due():
+                # Before anything writes: a run that goes wrong can be undone from this copy (Issue #372).
+                self._step("backup", failures, self._backup)
             if cloud:
                 self._step("pull", failures, lambda: pull(client, SyncReport()).line())
             self._crawl_steps(opts, cloud, client, failures)
@@ -229,6 +232,11 @@ class Command(BaseCommand):
     def _close_covered(self, client, started, run):
         closed = run_requests.close_covered(client, started, summarize(run))
         return f"{closed} pending run request(s) covered by this run" if closed else "no pending run request"
+
+    def _backup(self):
+        made = backup.take()
+        backup.mark_taken(made)
+        return f"{made.path.name} ({backup.human_size(made.size)}); {len(backup.backups())} kept"
 
     def _uva(self):
         """The UVA index for the viewer's mortgage simulator (Issue #237): one request to the BCRA, once a day,

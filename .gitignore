@@ -11,6 +11,7 @@ db.sqlite3-journal
 *.db
 *.db-journal
 fx_cache.json
+/backups/
 *.log
 run_watch.log
 
