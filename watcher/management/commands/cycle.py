@@ -33,6 +33,12 @@ from watcher.services.run_log import summarize
 from watcher.valuation.service import valuation_due
 
 
+def _short_error(exc, limit=160):
+    """'ReadError: [SSL: ...] bad record mac' on one line, cut to ``limit`` characters."""
+    text = " ".join(f"{type(exc).__name__}: {exc}".split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
 class Command(BaseCommand):
     help = "Pull web triage, process site requests, crawl, push results (one scheduled cycle)."
 
@@ -252,7 +258,8 @@ class Command(BaseCommand):
         try:
             result = fn()
         except Exception as exc:  # isolate steps
-            failures.append(name)
+            # The error rides in the final message, so a Run now result or the task's log says why (Issue #371).
+            failures.append(f"{name} ({_short_error(exc)})")
             self.stdout.write(self.style.ERROR(f"   {name} failed: {type(exc).__name__}: {exc}"))
             logs.event("cycle_step", step=name, ok=False, seconds=round(time.monotonic() - started, 2),
                        error=f"{type(exc).__name__}: {exc}"[:300])
