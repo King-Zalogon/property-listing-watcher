@@ -3,7 +3,9 @@
 The real RLS, the one-open-request index and PostgREST behavior are covered in test_cloud.py (CI)."""
 from datetime import UTC, datetime, timedelta
 from io import StringIO
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from django.core.management import CommandError, call_command
 from django.utils import timezone
@@ -187,6 +189,53 @@ def test_run_cycle_keeps_the_detail_when_a_step_failed(monkeypatch):
     monkeypatch.setattr(run_requests, "call_command", fake_cycle)
     with pytest.raises(CommandError, match=r"failed step\(s\): push\. Run completed"):
         run_requests.run_cycle()
+
+
+@pytest.mark.django_db
+def test_run_cycle_copies_the_cycles_output_to_the_pollers_log(monkeypatch, capsys):
+    """Issue #371: poll.log is the poller's stdout; the cycle's lines land there, not only in the summary."""
+    def fake_cycle(name, **kw):
+        kw["stdout"].write("== push\n   push failed: ReadError: bad record mac\n")
+        WatchRun.objects.create(trigger=WatchRun.Trigger.MANUAL, status=WatchRun.Status.OK)
+
+    monkeypatch.setattr(run_requests, "call_command", fake_cycle)
+    run_requests.run_cycle()
+    assert "push failed: ReadError: bad record mac" in capsys.readouterr().out
+
+
+@pytest.mark.django_db
+def test_a_failed_step_names_its_error_in_the_request_result(cloud, monkeypatch):
+    """Issue #371: the result says why the push failed, not only that it did (the real cycle, a failing push)."""
+    from watcher.management.commands import cycle as cycle_command
+
+    class _Client:
+        def close(self):
+            pass
+
+    def bad_push(*args):
+        raise httpx.ReadError("[SSL: SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac (_ssl.c:2590)")
+
+    monkeypatch.setattr(cycle_command, "is_configured", lambda: True)
+    monkeypatch.setattr(cycle_command, "CloudClient", _Client)
+    monkeypatch.setattr(cycle_command, "pull", lambda *a: SimpleNamespace(line=lambda: "pulled"))
+    monkeypatch.setattr(cycle_command, "push", bad_push)
+    monkeypatch.setattr(cycle_command, "call_command", lambda *a, **k: None)   # no crawl: nothing leaves the box
+    monkeypatch.setattr(cycle_command, "process_site_requests",
+                        lambda *a, **k: SimpleNamespace(processed=[], line=lambda: "none"))
+    cloud.add()
+    assert run_requests.process(cloud).startswith("request 1 failed")
+    row = _row(cloud, 1)
+    assert row["status"] == "error"
+    assert row["result"].startswith("cycle finished with failed step(s): push (ReadError: [SSL: "
+                                    "SSLV3_ALERT_BAD_RECORD_MAC] ssl/tls alert bad record mac")
+
+
+def test_a_long_error_is_shortened_to_one_line():
+    from watcher.management.commands.cycle import _short_error
+
+    assert _short_error(ValueError("a\n  b")) == "ValueError: a b"
+    long = _short_error(RuntimeError("x" * 500))
+    assert len(long) == 160 and long.endswith("…")
 
 
 # --- the command ----------------------------------------------------------------------------------------
