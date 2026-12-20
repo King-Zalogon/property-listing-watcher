@@ -1,6 +1,11 @@
 import { api } from "../api.js";
 import { priceChart } from "../chart.js";
 import { COST_DEFAULTS, closingCosts, mortgage } from "../cost.js";
+import {
+  costParams,
+  loadCostAssumptions,
+  saveCostAssumptions,
+} from "../cost-prefs.js";
 import { comparableStats } from "../market.js";
 import { agencyFacts, marketPosition, priceSignals } from "../negotiation.js";
 import { distanceText, nearbyPlaces } from "../places.js";
@@ -516,30 +521,7 @@ export function negotiationShell(lines) {
 }
 
 // What it really costs (Issue #237): price plus the buyer's closing costs, and a UVA mortgage's first instalment.
-// The assumptions are editable on the card and kept per viewer (this browser only).
-const COST_KEY = "pw-cost";
-const COST_FIELDS = ["loanPct", "years", "tnaPct", "incomeArs", "singleHome"];
-
-/** @returns {{ loanPct?: number, years?: number, tnaPct?: number, incomeArs?: number, singleHome?: boolean }} */
-function costAssumptions() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(COST_KEY) || "{}");
-    const out = {};
-    for (const k of COST_FIELDS) if (k in saved) out[k] = saved[k];
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function saveCostAssumptions(values) {
-  try {
-    localStorage.setItem(COST_KEY, JSON.stringify(values));
-  } catch {
-    // private window or blocked storage: the card still works for this visit
-  }
-}
-
+// The assumptions are editable on the card and kept per viewer (this browser only, web/cost-prefs.js).
 export function costCard(m, fx) {
   if (m.operation_type !== "sale" || !(Number(m.usd_price) > 0)) return null;
   const mepRow = fx && fx.mep,
@@ -548,7 +530,7 @@ export function costCard(m, fx) {
   const uvaArs = uvaRow ? Number(uvaRow.sell) : null;
   const day = (row) => fmtDate(`${row.day}T12:00:00`); // a calendar day, not UTC midnight
   const body = el("div");
-  const opts = { ...costAssumptions() };
+  const opts = { ...loadCostAssumptions() };
   const field = (key, label, attrs) => {
     const input = el("input", {
       id: `cost-${key}`,
@@ -585,9 +567,7 @@ export function costCard(m, fx) {
   const usd = (v) => `USD ${num(v)}`;
   const ars = (v) => `ARS ${num(v)}`;
   function paint() {
-    const p = { ...COST_DEFAULTS };
-    for (const [k, v] of Object.entries(opts))
-      if (v !== undefined && k !== "incomeArs") p[k] = v;
+    const p = costParams(opts);
     const costs = closingCosts(m.usd_price, rate, p);
     const loan = mortgage(m.usd_price, rate, {
       ...p,

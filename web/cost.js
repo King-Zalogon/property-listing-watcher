@@ -146,3 +146,25 @@ export function mortgage(priceUsd, arsPerUsd, opts = {}) {
         : null,
   };
 }
+
+// For the Matches cost filters (Issue #375): a listing's monthly outlay in pesos (first instalment + expensas) and
+// its all-in cost in USD (price + the high end of the closing costs). null when it cannot be told (no USD price,
+// or no dollar rate for pesos).
+export function monthlyOutlayArs(
+  listing,
+  arsPerUsd,
+  uvaArs,
+  params = COST_DEFAULTS,
+) {
+  const sim = mortgage(listing && listing.usd_price, arsPerUsd, {
+    ...params,
+    uvaArs,
+    expensasArs: listing && listing.expensas_ars,
+  });
+  return sim ? sim.monthlyArs : null;
+}
+
+export function allInHighUsd(listing, arsPerUsd, params = COST_DEFAULTS) {
+  const costs = closingCosts(listing && listing.usd_price, arsPerUsd, params);
+  return costs ? costs.high : null;
+}

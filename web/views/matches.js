@@ -10,6 +10,8 @@ import {
   matchCard,
 } from "../listing-ui.js";
 import { trackVisit } from "../visits.js";
+import { allInHighUsd, monthlyOutlayArs } from "../cost.js";
+import { costParams, loadCostAssumptions } from "../cost-prefs.js";
 import {
   SORTS,
   loadHideSeen,
@@ -20,11 +22,12 @@ import {
 
 export async function renderMatches(params) {
   const seq = routeSeq;
-  const [rows, fresh, drops, baseline] = await Promise.all([
+  const [rows, fresh, drops, baseline, fx] = await Promise.all([
     api.matches(),
     freshnessLine(),
     api.priceDrops(),
     trackVisit(),
+    api.fxLatest().catch(() => /** @type {Record<string, any>} */ ({})),
   ]);
   for (const r of rows) {
     r.eff_dismissed = isDismissed(r, drops);
@@ -82,6 +85,30 @@ export async function renderMatches(params) {
   const newOnly = params.get("new") === "1";
   if (dropsOnly) visible = visible.filter(dropped);
   if (newOnly) visible = visible.filter(isNew);
+  // What it costs (Issue #375): the same formulas and per-browser assumptions as the Total cost card.
+  const rate = fx.mep ? (Number(fx.mep.buy) + Number(fx.mep.sell)) / 2 : null;
+  const uvaArs = fx.uva ? Number(fx.uva.sell) : null;
+  const costP = costParams(loadCostAssumptions());
+  const amount = (key) => {
+    const v = Number(params.get(key));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  };
+  const maxMonthly = rate ? amount("max_monthly") : null;
+  const maxTotal = amount("max_total");
+  const monthly = new Map();
+  if (maxMonthly !== null) {
+    for (const r of visible)
+      monthly.set(r.id, monthlyOutlayArs(r, rate, uvaArs, costP));
+    visible = visible.filter((r) => {
+      const v = monthly.get(r.id);
+      return v !== null && v <= maxMonthly;
+    });
+  }
+  if (maxTotal !== null)
+    visible = visible.filter((r) => {
+      const v = allInHighUsd(r, rate, costP);
+      return v !== null && v <= maxTotal;
+    });
   const dir =
     params.get("dir") === "asc" || params.get("dir") === "desc"
       ? params.get("dir")
@@ -185,6 +212,35 @@ export async function renderMatches(params) {
           t(label, { count: num(count) }),
         )
       : null;
+  // A cost ceiling: applied on change (Enter or leaving the field), empty clears it.
+  const ceiling = (id, key, label, value, attrs = {}) => {
+    const input = el("input", {
+      id,
+      type: "number",
+      inputmode: "numeric",
+      min: 0,
+      step: 1000,
+      placeholder: t("matches.no_limit"),
+      ...attrs,
+    });
+    input.value = value === null ? "" : String(value);
+    input.addEventListener("change", () =>
+      update(key, input.value && Number(input.value) > 0 ? input.value : null),
+    );
+    return el("label", { class: "inline-field", for: id }, t(label), input);
+  };
+  const costFilters = el(
+    "div",
+    { class: "cost-filters" },
+    ceiling(
+      "max-monthly",
+      "max_monthly",
+      "matches.max_monthly",
+      maxMonthly,
+      rate ? {} : { disabled: true, title: t("matches.max_monthly_no_rate") },
+    ),
+    ceiling("max-total", "max_total", "matches.max_total", maxTotal),
+  );
   const onSeenChange = (delta) => {
     seenN += delta;
     hideSeenBtn.textContent = t("matches.hide_seen", { count: num(seenN) });
@@ -240,6 +296,7 @@ export async function renderMatches(params) {
       toggle("drops-only", dropsOnly, dropCards, "drops", "matches.drops_only"),
       toggle("new-only", newOnly, newCards, "new", "matches.new_only"),
     ),
+    costFilters,
   );
 
   renderNewBadge(true);
@@ -318,15 +375,28 @@ export async function renderMatches(params) {
     ? el(
         "div",
         { class: "matches" },
-        cards.map((g) =>
-          matchCard(
+        cards.map((g) => {
+          const card = matchCard(
             g.lead,
             searches.length > 1,
             onSeenChange,
             g.others,
             history.get(g.lead.id),
-          ),
-        ),
+          );
+          // While the monthly ceiling is on, each card says what it is measured by.
+          const outlay = monthly.get(g.lead.id);
+          if (outlay !== undefined && outlay !== null)
+            card
+              .querySelector(".match-price")
+              ?.append(
+                el(
+                  "span",
+                  { class: "kind monthly-outlay" },
+                  t("matches.monthly_outlay", { ars: num(outlay) }),
+                ),
+              );
+          return card;
+        }),
       )
     : noSearches
       ? (await import("../onboarding.js")).welcomeCard() // first-run only: kept off the usual load

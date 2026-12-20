@@ -432,6 +432,29 @@ def test_cards_show_their_price_trend_and_filter_to_drops_or_new(page, cloud):
                    + (f"update listings set is_new = true where id in ({was_new})" if was_new else ""))
 
 
+def test_matches_filter_by_monthly_outlay_and_all_in_cost(page, cloud):
+    """Issue #375: demo 7002 asks USD 78,500; at the demo MEP (1,225) its all-in high end is USD 85,714."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    total = page.locator("article.match").count()
+    card = page.locator("article.match", has=page.locator('a[href="#/listing/2"]'))
+    page.goto(cloud.url + "/#/?max_total=85715")
+    expect(card).to_be_visible()
+    page.goto(cloud.url + "/#/?max_total=85713")
+    expect(card).to_have_count(0)
+    assert page.locator("#max-total").input_value() == "85713"
+    page.goto(cloud.url + "/#/?max_monthly=1000000000")
+    expect(page.locator("article.match")).to_have_count(total)
+    expect(card.locator(".monthly-outlay")).to_have_text(re.compile(r"^≈ ARS [\d,]+/month$"))
+    page.fill("#max-monthly", "1")
+    page.press("#max-monthly", "Enter")
+    expect(page.locator("article.match")).to_have_count(0)
+    assert "max_monthly=1" in page.url
+    page.fill("#max-monthly", "")
+    page.press("#max-monthly", "Enter")
+    expect(page.locator("article.match")).to_have_count(total)
+
+
 def test_flags_only_say_below_expected_and_never_a_price(page, cloud):
     """Option B (2026-10-14): a calibrated but imprecise model pushes only the floor, for listings under it."""
     cloud.psql("update listings set estimate_usd = null, estimate_high_usd = null where estimate_usd is not null;"
