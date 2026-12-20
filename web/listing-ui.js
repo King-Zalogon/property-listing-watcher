@@ -15,6 +15,7 @@ import {
   toast,
 } from "./ui.js";
 import { priceTrend, sparkPath } from "./price-trend.js";
+import { COMPARE_MAX, loadCompare, saveCompare, toggleId } from "./compare.js";
 import { route } from "./runtime.js";
 import { triageOf } from "./shell.js";
 
@@ -371,6 +372,7 @@ export function matchCard(
       { class: "match-actions" },
       el("label", { class: "seen-toggle" }, seen, t("matches.seen")),
       dismissBtn,
+      compareButton(m),
       source
         ? el(
             "a",
@@ -381,6 +383,41 @@ export function matchCard(
     ),
   );
   return card;
+}
+
+// Pick a card for the Compare page (Issue #376): at most COMPARE_MAX, kept in this browser. The Matches page
+// listens for "pw-compare" to update its bar.
+export function compareButton(m) {
+  const label = (on) => t(on ? "compare.picked" : "compare.pick");
+  const on = loadCompare().includes(m.id);
+  const btn = el(
+    "button",
+    {
+      type: "button",
+      class: `btn btn-small compare-pick${on ? " on" : ""}`,
+      "aria-pressed": String(on),
+      "aria-label": `${label(on)}: ${m.address_block || m.property_type || ""}`,
+    },
+    label(on),
+  );
+  btn.addEventListener("click", () => {
+    const { ids, full } = toggleId(loadCompare(), m.id);
+    if (full) {
+      toast(t("compare.full", { max: COMPARE_MAX }));
+      return;
+    }
+    saveCompare(ids);
+    const now = ids.includes(m.id);
+    btn.classList.toggle("on", now);
+    btn.setAttribute("aria-pressed", String(now));
+    btn.setAttribute(
+      "aria-label",
+      `${label(now)}: ${m.address_block || m.property_type || ""}`,
+    );
+    btn.textContent = label(now);
+    document.dispatchEvent(new CustomEvent("pw-compare", { detail: ids }));
+  });
+  return btn;
 }
 
 // The card's price history at a glance (Issue #373): a small line, its words for screen readers and on hover.

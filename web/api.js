@@ -246,6 +246,14 @@ export const api = {
       throw new ApiError("Could not read the filters", 500);
     return rows;
   },
+  // Several listings by id, for the Compare page (Issue #376); the order is the caller's to restore.
+  listingsByIds: async (ids) => {
+    const clean = [...new Set(ids)].filter((id) => Number.isInteger(id));
+    if (!clean.length) return [];
+    return ownTriage(
+      await rest(`/listings?select=${LISTING_COLS}&id=in.(${clean.join(",")})`),
+    );
+  },
   listing: async (id) => {
     const rows = ownTriage(
       await rest(

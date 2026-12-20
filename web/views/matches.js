@@ -1,7 +1,8 @@
 import { api } from "../api.js";
 import { t } from "../i18n.js";
 import { ago, el, fmtDate, num } from "../ui.js";
-import { setParams, routeSeq, paintRoute } from "../runtime.js";
+import { setParams, routeSeq, paintRoute, route } from "../runtime.js";
+import { loadCompare, saveCompare } from "../compare.js";
 import { renderNewBadge, triageOf } from "../shell.js";
 import {
   dealPosition,
@@ -406,6 +407,57 @@ export async function renderMatches(params) {
           t(rows.length ? "matches.no_listings" : "matches.none_yet"),
         );
 
+  // The Compare bar (Issue #376): shows while 1+ cards are picked; 2+ open the page.
+  const compareBar = el("div", {
+    class: "compare-bar",
+    id: "compare-bar",
+    role: "status",
+  });
+  const paintCompareBar = (ids) => {
+    compareBar.replaceChildren(
+      ...(ids.length
+        ? [
+            el(
+              "span",
+              {},
+              t(ids.length === 1 ? "compare.bar_one" : "compare.bar_many", {
+                count: num(ids.length),
+              }),
+            ),
+            ids.length >= 2
+              ? el(
+                  "a",
+                  {
+                    class: "btn btn-primary",
+                    href: `#/compare?ids=${ids.join(",")}`,
+                  },
+                  t("compare.open"),
+                )
+              : null,
+            el(
+              "button",
+              {
+                type: "button",
+                class: "btn btn-small",
+                onclick: () => {
+                  saveCompare([]);
+                  route();
+                },
+              },
+              t("compare.clear"),
+            ),
+          ]
+        : []),
+    );
+    compareBar.hidden = !ids.length;
+  };
+  paintCompareBar(loadCompare());
+  const onCompare = (e) =>
+    document.body.contains(compareBar)
+      ? paintCompareBar(e.detail)
+      : document.removeEventListener("pw-compare", onCompare);
+  document.addEventListener("pw-compare", onCompare);
+
   paintRoute(
     seq,
     el("h1", {}, t("matches.title")),
@@ -431,5 +483,6 @@ export async function renderMatches(params) {
     strip,
     rows.length ? filters : null,
     list,
+    compareBar,
   );
 }

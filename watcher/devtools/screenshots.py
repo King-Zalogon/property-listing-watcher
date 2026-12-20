@@ -63,6 +63,7 @@ WEB_PAGES = {
     "account": "/?p=account#/account",
     "feedback": "/?p=feedback#/feedback",
     "listing": "/?p=listing#/listing/2",
+    "compare": "/?p=compare#/compare?ids=2,3,6",
     "sites": "/?p=sites#/sites",
     "requests": "/?p=requests#/requests",
 }
