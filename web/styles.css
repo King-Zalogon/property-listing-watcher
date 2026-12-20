@@ -152,6 +152,14 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .compare-table thead th { vertical-align:top; }
 .compare-table thead th .btn { margin-top:var(--space-2); }
 .compare-table tbody th { color:var(--text-1); font-weight:600; white-space:nowrap; }
+/* The fact names stay in view while the listings scroll sideways. */
+.compare-table tbody th, .compare-table thead th:first-child { position:sticky; left:0; z-index:1; background:var(--bg-2); }
+@media (max-width:640px) {
+  .compare-table { min-width:0; }
+  .compare-table tbody th { white-space:normal; width:6.5rem; min-width:6.5rem; font-size:.8rem; }
+  .compare-table td, .compare-table thead th { min-width:9.5rem; }
+  .compare-table thead th:first-child { min-width:6.5rem; }
+}
 .compare-table td.best { background:var(--ok-bg); }
 .compare-table .best-note { color:var(--ok-ink); font-size:.8rem; font-weight:600; }
 .compare-pick.on { border-color:var(--accent); color:var(--accent); }
