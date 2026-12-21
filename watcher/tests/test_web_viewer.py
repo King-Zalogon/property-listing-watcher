@@ -505,6 +505,20 @@ def test_a_compare_link_is_shareable_and_marks_the_cheapest(page, cloud):
         "href", f"#/listing/{cheapest}")
 
 
+def test_on_a_phone_the_filter_chips_keep_their_labels_on_one_line(page, cloud):
+    """Issue #383: at 390px the chips wrap onto rows instead of squeezing each label over two or three lines."""
+    page.set_viewport_size({"width": 390, "height": 844})
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    chips = page.locator(".segmented.chips button")
+    assert chips.count() >= 3
+    for i in range(chips.count()):
+        box = chips.nth(i).bounding_box()
+        assert 44 <= box["height"] <= 52, (chips.nth(i).inner_text(), box)      # one line, a full touch target
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390         # no sideways page scroll
+
+
 def test_flags_only_say_below_expected_and_never_a_price(page, cloud):
     """Option B (2026-10-14): a calibrated but imprecise model pushes only the floor, for listings under it."""
     cloud.psql("update listings set estimate_usd = null, estimate_high_usd = null where estimate_usd is not null;"
