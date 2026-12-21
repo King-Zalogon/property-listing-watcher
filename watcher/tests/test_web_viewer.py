@@ -271,6 +271,11 @@ def test_the_market_page_shows_each_barrio_and_says_when_there_are_too_few(page,
     expect(table.locator("tr", has_text="Coghlan").locator(".badge-up")).to_contain_text("+3.1%")
     expect(table.locator("tr", has_text="Saavedra")).to_contain_text("—")
     expect(page.locator("main")).to_contain_text("fewer than 10 units")
+    # Issue #384: the path of the weekly median, with words; a barrio without medians draws nothing.
+    expect(vu.locator("svg.spark")).to_have_attribute("aria-label", "5 weeks, -3.3% overall")
+    expect(vu.locator("svg.spark")).to_have_class(re.compile(r"\bdown\b"))
+    expect(table.locator("tr", has_text="Coghlan").locator("svg.spark.up")).to_have_count(1)
+    expect(table.locator("tr", has_text="Saavedra").locator("svg.spark")).to_have_count(0)
 
 
 def test_the_admin_sites_page_shows_run_health_and_members_do_not(open_as, cloud):

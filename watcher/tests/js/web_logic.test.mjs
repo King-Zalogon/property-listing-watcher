@@ -727,3 +727,25 @@ test("stale-sync banner and robots-blocked notice have day and robots texts in E
     assert.ok(!/ago/.test(t(k, {}, "en")), k);
   }
 });
+
+test("market trend: each barrio's weekly medians oldest first, weeks without one skipped (#384)", async () => {
+  const { marketTable, trendSummary } = await import("../../../web/market.js");
+  const week = (d, median) => ({
+    week_end: `2026-11-${String(d).padStart(2, "0")}`,
+    barrio: "Coghlan",
+    kind: "",
+    active: 18,
+    usd_m2_median: median,
+  });
+  const [row] = marketTable(
+    [week(22, 3040), week(1, 2950), week(15, null), week(8, 2960)],
+    4,
+    "",
+  );
+  assert.deepEqual(row.trend, [2950, 2960, 3040]);
+  const s = trendSummary(row.trend);
+  assert.equal(s.count, 3);
+  assert.equal(s.changePct.toFixed(1), "3.1");
+  assert.equal(trendSummary([2950]), null);
+  assert.equal(trendSummary([]), null);
+});

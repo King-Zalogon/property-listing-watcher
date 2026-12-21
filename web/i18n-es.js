@@ -161,6 +161,7 @@ export default {
   "health.outcome.anomaly": "Anomalía",
   "health.outcome.timed_out": "Cortada por tiempo",
   "health.outcome.incomplete": "Incompleta",
+  "market.trend": "{count} semanas, {change} en total",
   "market.title": "Mercado",
   "market.sub":
     "Lo que muestran las inmobiliarias que seguimos, por barrio: departamentos, PH y casas en venta. Cada unidad cuenta una vez aunque la publiquen varias. Precios publicados, no de cierre.",
