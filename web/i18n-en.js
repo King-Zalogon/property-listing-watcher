@@ -157,6 +157,7 @@ export default {
   "health.outcome.anomaly": "Anomaly",
   "health.outcome.timed_out": "Timed out",
   "health.outcome.incomplete": "Incomplete",
+  "market.trend": "{count} weeks, {change} overall",
   "market.title": "Market",
   "market.sub":
     "What the agencies we follow show, per barrio: flats, PHs and houses for sale. Each unit counts once even when several agencies list it. Asking prices, not closing prices.",
@@ -338,6 +339,7 @@ export default {
   "compare.full": "Up to {max} listings can be compared.",
   "compare.bar_one": "1 listing picked to compare: pick another.",
   "compare.bar_many": "{count} listings picked to compare.",
+  "compare.open_n": "Compare ({count})",
   "compare.open": "Compare",
   "compare.clear": "Clear",
   "sort.affinity": "For you",

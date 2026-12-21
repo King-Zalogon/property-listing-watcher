@@ -161,6 +161,7 @@ export default {
   "health.outcome.anomaly": "Anomalía",
   "health.outcome.timed_out": "Cortada por tiempo",
   "health.outcome.incomplete": "Incompleta",
+  "market.trend": "{count} semanas, {change} en total",
   "market.title": "Mercado",
   "market.sub":
     "Lo que muestran las inmobiliarias que seguimos, por barrio: departamentos, PH y casas en venta. Cada unidad cuenta una vez aunque la publiquen varias. Precios publicados, no de cierre.",
@@ -347,6 +348,7 @@ export default {
   "compare.full": "Se pueden comparar hasta {max} avisos.",
   "compare.bar_one": "1 aviso elegido para comparar: elegí otro.",
   "compare.bar_many": "{count} avisos elegidos para comparar.",
+  "compare.open_n": "Comparar ({count})",
   "compare.open": "Comparar",
   "compare.clear": "Limpiar",
   "sort.affinity": "Para vos",

@@ -132,6 +132,13 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
                     min-height:36px; cursor:pointer; font:inherit; }
 .segmented button + button { border-left:1px solid var(--border-strong); }
 .segmented button.on { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
+/* The filter chips (Hide seen, Below expected, Price dropped, New) wrap onto rows on a phone instead of squeezing
+   into narrow columns (Issue #383); each keeps its label on one line and a 44px touch target. */
+@media (max-width:640px) {
+  .segmented.chips { display:flex; flex-wrap:wrap; gap:var(--space-2); border:none; border-radius:0; overflow:visible; width:100%; }
+  .segmented.chips button { border:1px solid var(--border-strong); border-radius:var(--radius); white-space:nowrap; min-height:44px; }
+  .segmented.chips button + button { border-left:1px solid var(--border-strong); }
+}
 .inline-field { display:inline-flex; align-items:center; gap:var(--space-2); font-size:.9rem; color:var(--text-1); min-height:36px; max-width:100%; }
 .inline-field select { width:auto; min-width:0; max-width:100%; min-height:36px; text-overflow:ellipsis; }
 
@@ -169,6 +176,7 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .compare-bar[hidden] { display:none; }
 .cost-filters { display:flex; flex-wrap:wrap; gap:var(--space-2) var(--space-4); width:100%; }
 .cost-filters input[type=number] { width:9rem; }
+#market-table .spark { width:56px; height:16px; margin-left:var(--space-2); vertical-align:middle; overflow:visible; }
 .match-price .spark { width:64px; height:18px; margin-left:var(--space-2); vertical-align:middle; overflow:visible; }
 .spark path { fill:none; stroke:var(--text-2); stroke-width:1.5; stroke-linejoin:round; stroke-linecap:round; }
 .spark.down path { stroke:var(--ok-ink, var(--text-2)); }

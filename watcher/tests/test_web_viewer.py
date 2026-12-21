@@ -271,6 +271,11 @@ def test_the_market_page_shows_each_barrio_and_says_when_there_are_too_few(page,
     expect(table.locator("tr", has_text="Coghlan").locator(".badge-up")).to_contain_text("+3.1%")
     expect(table.locator("tr", has_text="Saavedra")).to_contain_text("—")
     expect(page.locator("main")).to_contain_text("fewer than 10 units")
+    # Issue #384: the path of the weekly median, with words; a barrio without medians draws nothing.
+    expect(vu.locator("svg.spark")).to_have_attribute("aria-label", "5 weeks, -3.3% overall")
+    expect(vu.locator("svg.spark")).to_have_class(re.compile(r"\bdown\b"))
+    expect(table.locator("tr", has_text="Coghlan").locator("svg.spark.up")).to_have_count(1)
+    expect(table.locator("tr", has_text="Saavedra").locator("svg.spark")).to_have_count(0)
 
 
 def test_the_admin_sites_page_shows_run_health_and_members_do_not(open_as, cloud):
@@ -531,6 +536,38 @@ def test_for_you_waits_for_enough_decisions_then_ranks_with_reasons(page, cloud)
         expect(page.locator("article.match .affinity-reasons").first).to_contain_text("with a balcony")
     finally:
         cloud.psql("delete from listings where id between 9401 and 9460")
+def test_the_listing_page_can_pick_for_comparison_and_compare_shows_each_history(page, cloud):
+    """Issue #385: pick from two listing pages, open Compare from the second; demo 7002's column draws its history."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.evaluate("localStorage.removeItem('pw-compare')")
+    page.goto(cloud.url + "/#/listing/2")
+    pick = page.locator(".status-line .compare-pick")
+    expect(pick).to_have_text("Compare")
+    expect(page.locator("#compare-open")).to_be_hidden()
+    pick.click()
+    expect(pick).to_have_attribute("aria-pressed", "true")
+    page.goto(cloud.url + "/#/listing/3")
+    page.locator(".status-line .compare-pick").click()
+    link = page.locator("#compare-open")
+    expect(link).to_have_text("Compare (2)")
+    link.click()
+    row = page.locator("table.compare-table tbody tr", has_text="Asking price")
+    expect(row.locator("td").nth(0).locator("svg.spark")).to_have_attribute(
+        "aria-label", "3 asking prices, -6.5% overall")
+    page.evaluate("localStorage.removeItem('pw-compare')")
+def test_on_a_phone_the_filter_chips_keep_their_labels_on_one_line(page, cloud):
+    """Issue #383: at 390px the chips wrap onto rows instead of squeezing each label over two or three lines."""
+    page.set_viewport_size({"width": 390, "height": 844})
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    chips = page.locator(".segmented.chips button")
+    assert chips.count() >= 3
+    for i in range(chips.count()):
+        box = chips.nth(i).bounding_box()
+        assert 44 <= box["height"] <= 52, (chips.nth(i).inner_text(), box)      # one line, a full touch target
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390         # no sideways page scroll
 
 
 def test_flags_only_say_below_expected_and_never_a_price(page, cloud):

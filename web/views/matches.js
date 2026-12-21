@@ -303,7 +303,7 @@ export async function renderMatches(params) {
     el(
       "div",
       {
-        class: "segmented",
+        class: "segmented chips",
         role: "group",
         "aria-label": t("matches.seen_group"),
       },
