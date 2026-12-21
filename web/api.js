@@ -1,6 +1,8 @@
 // Supabase access without a client library: Auth (GoTrue) for the session,
 // PostgREST for data. Only the public anon key is used; row-level security
 // decides what the signed-in viewer may read or write.
+import { pointsByListing } from "./price-trend.js";
+
 const CONFIG = window.PW_CONFIG || {};
 const SESSION_KEY = "pw-session";
 
@@ -244,6 +246,14 @@ export const api = {
       throw new ApiError("Could not read the filters", 500);
     return rows;
   },
+  // Several listings by id, for the Compare page (Issue #376); the order is the caller's to restore.
+  listingsByIds: async (ids) => {
+    const clean = [...new Set(ids)].filter((id) => Number.isInteger(id));
+    if (!clean.length) return [];
+    return ownTriage(
+      await rest(`/listings?select=${LISTING_COLS}&id=in.(${clean.join(",")})`),
+    );
+  },
   listing: async (id) => {
     const rows = ownTriage(
       await rest(
@@ -254,6 +264,20 @@ export const api = {
   },
   pricePoints: (id) =>
     rest(`/price_points?listing_id=eq.${encodeURIComponent(id)}&order=at.asc`),
+  // The price history of a page of cards in few requests (Issue #373): Map id -> points, oldest first. An empty Map
+  // when it fails: the cards then simply show no sparkline.
+  pricePointsFor: async (ids) => {
+    const out = new Map();
+    const unique = [...new Set(ids)].filter((id) => Number.isInteger(id));
+    for (let i = 0; i < unique.length; i += 150) {
+      const chunk = unique.slice(i, i + 150);
+      const rows = await rest(
+        `/price_points?select=listing_id,at,price,currency&listing_id=in.(${chunk.join(",")})&order=at.asc`,
+      ).catch(() => []);
+      for (const [id, points] of pointsByListing(rows)) out.set(id, points);
+    }
+    return out;
+  },
   // The weekly market index per barrio, every home ("" kind), newest weeks first (Issue #234).
   marketIndex: (kind = "") =>
     restAll(

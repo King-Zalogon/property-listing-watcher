@@ -14,6 +14,8 @@ import {
   shouldOpenCard,
   toast,
 } from "./ui.js";
+import { priceTrend, sparkPath } from "./price-trend.js";
+import { COMPARE_MAX, loadCompare, saveCompare, toggleId } from "./compare.js";
 import { route } from "./runtime.js";
 import { triageOf } from "./shell.js";
 
@@ -227,6 +229,7 @@ export function matchCard(
   showSearches,
   onSeenChange = (_delta) => {},
   others = [],
+  history = null,
 ) {
   const triage = triageOf(m);
   const members = [m, ...others]; // seen / dismiss apply to the whole Property
@@ -315,6 +318,7 @@ export function matchCard(
       m.cost_per_m2
         ? el("span", { class: "kind" }, `USD ${num(m.cost_per_m2)}/m²`)
         : null,
+      priceSparkline(history),
     ),
     vsArea(m) || dealTag(m)
       ? el("div", { class: "price-context" }, vsArea(m), dealTag(m))
@@ -368,6 +372,7 @@ export function matchCard(
       { class: "match-actions" },
       el("label", { class: "seen-toggle" }, seen, t("matches.seen")),
       dismissBtn,
+      compareButton(m),
       source
         ? el(
             "a",
@@ -378,6 +383,62 @@ export function matchCard(
     ),
   );
   return card;
+}
+
+// Pick a card for the Compare page (Issue #376): at most COMPARE_MAX, kept in this browser. The Matches page
+// listens for "pw-compare" to update its bar.
+export function compareButton(m) {
+  const label = (on) => t(on ? "compare.picked" : "compare.pick");
+  const on = loadCompare().includes(m.id);
+  const btn = el(
+    "button",
+    {
+      type: "button",
+      class: `btn btn-small compare-pick${on ? " on" : ""}`,
+      "aria-pressed": String(on),
+      "aria-label": `${label(on)}: ${m.address_block || m.property_type || ""}`,
+    },
+    label(on),
+  );
+  btn.addEventListener("click", () => {
+    const { ids, full } = toggleId(loadCompare(), m.id);
+    if (full) {
+      toast(t("compare.full", { max: COMPARE_MAX }));
+      return;
+    }
+    saveCompare(ids);
+    const now = ids.includes(m.id);
+    btn.classList.toggle("on", now);
+    btn.setAttribute("aria-pressed", String(now));
+    btn.setAttribute(
+      "aria-label",
+      `${label(now)}: ${m.address_block || m.property_type || ""}`,
+    );
+    btn.textContent = label(now);
+    document.dispatchEvent(new CustomEvent("pw-compare", { detail: ids }));
+  });
+  return btn;
+}
+
+// The card's price history at a glance (Issue #373): a small line, its words for screen readers and on hover.
+export function priceSparkline(points) {
+  const trend = priceTrend(points);
+  if (!trend) return null;
+  const label = t("matches.trend", {
+    count: num(trend.count),
+    change: pct(trend.changePct),
+  });
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", `spark ${trend.changePct < 0 ? "down" : "up"}`);
+  svg.setAttribute("viewBox", "0 0 64 18");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", label);
+  const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+  title.textContent = label;
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", sparkPath(trend.values));
+  svg.append(title, path);
+  return svg;
 }
 
 export function alsoAt(others) {

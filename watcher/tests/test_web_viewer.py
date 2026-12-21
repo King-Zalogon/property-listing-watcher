@@ -403,6 +403,103 @@ def test_matches_can_show_only_the_units_below_expected(page, cloud):
     expect(page.locator("article.match")).to_have_count(total)
 
 
+def test_cards_show_their_price_trend_and_filter_to_drops_or_new(page, cloud):
+    """Issue #373: demo 7002 went 84,000 -> 82,000 -> 78,500: a sparkline with words; chips narrow to drops / new."""
+    was_new = cloud.psql("select coalesce(string_agg(id::text, ','), '') from listings where is_new")
+    cloud.psql("update listings set is_new = (id = 2)")
+    try:
+        _sign_in(page)
+        page.wait_for_selector("article.match")
+        total = page.locator("article.match").count()
+        card = page.locator("article.match", has=page.locator('a[href="#/listing/2"]'))
+        spark = card.locator("svg.spark")
+        expect(spark).to_have_attribute("aria-label", "3 asking prices, -6.5% overall")
+        expect(spark).to_have_class(re.compile(r"\bdown\b"))
+        drops = page.locator("#drops-only")
+        expect(drops).to_have_text(re.compile(r"^Price dropped \(\d+\)$"))
+        drops.click()
+        expect(card).to_be_visible()
+        assert "drops=1" in page.url and page.locator("article.match").count() <= total
+        page.locator("#drops-only").click()
+        expect(page.locator("article.match")).to_have_count(total)
+        new = page.locator("#new-only")
+        expect(new).to_have_text("New (1)")
+        new.click()
+        expect(page.locator("article.match")).to_have_count(1)
+        expect(page.locator("article.match")).to_contain_text("78,500")
+    finally:
+        cloud.psql("update listings set is_new = false;"
+                   + (f"update listings set is_new = true where id in ({was_new})" if was_new else ""))
+
+
+def test_matches_filter_by_monthly_outlay_and_all_in_cost(page, cloud):
+    """Issue #375: demo 7002 asks USD 78,500; at the demo MEP (1,225) its all-in high end is USD 85,714."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    total = page.locator("article.match").count()
+    card = page.locator("article.match", has=page.locator('a[href="#/listing/2"]'))
+    page.goto(cloud.url + "/#/?max_total=85715")
+    expect(card).to_be_visible()
+    page.goto(cloud.url + "/#/?max_total=85713")
+    expect(card).to_have_count(0)
+    assert page.locator("#max-total").input_value() == "85713"
+    page.goto(cloud.url + "/#/?max_monthly=1000000000")
+    expect(page.locator("article.match")).to_have_count(total)
+    expect(card.locator(".monthly-outlay")).to_have_text(re.compile(r"^≈ ARS [\d,]+/month$"))
+    page.fill("#max-monthly", "1")
+    page.press("#max-monthly", "Enter")
+    expect(page.locator("article.match")).to_have_count(0)
+    assert "max_monthly=1" in page.url
+    page.fill("#max-monthly", "")
+    page.press("#max-monthly", "Enter")
+    expect(page.locator("article.match")).to_have_count(total)
+
+
+def test_cards_can_be_picked_and_compared_side_by_side(page, cloud):
+    """Issue #376: pick two cards on Matches, open Compare: one column each, the best value marked in words."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.evaluate("localStorage.removeItem('pw-compare')")
+    page.reload()
+    page.wait_for_selector("article.match")
+    cards = page.locator("article.match")
+    expect(page.locator("#compare-bar")).to_be_hidden()
+    first = cards.nth(0).locator(".compare-pick")
+    first.click()
+    expect(first).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#compare-bar")).to_contain_text("1 listing picked to compare")
+    assert "#/listing/" not in page.url                                # the button does not open the card
+    cards.nth(1).locator(".compare-pick").click()
+    bar = page.locator("#compare-bar")
+    expect(bar).to_contain_text("2 listings picked to compare.")
+    bar.get_by_role("link", name="Compare").click()
+    table = page.locator("table.compare-table")
+    expect(table.locator("thead th")).to_have_count(3)                 # the facts column + two listings
+    expect(table.locator("tbody th").first).to_have_text("Asking price")
+    expect(table.locator("td.best").first).to_contain_text("(best)")
+    expect(page.locator("table.compare-table tbody tr", has_text="All-in cost")).to_contain_text("USD")
+    # Removing one leaves too few to compare; the choice persists in the browser.
+    table.locator("thead").get_by_role("button", name="Remove").first.click()
+    expect(page.locator("#compare-empty")).to_have_text("Pick at least two listings to compare.")
+    assert page.evaluate("JSON.parse(localStorage.getItem('pw-compare')).length") == 1
+    page.evaluate("localStorage.removeItem('pw-compare')")
+
+
+def test_a_compare_link_is_shareable_and_marks_the_cheapest(page, cloud):
+    """The ids in the URL win over the browser's own picks; the cheapest asking price is the best of its row."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    prices = dict(row.split("|") for row in cloud.psql(
+        "select string_agg(id || '|' || usd_price, ',') from listings where id in (2, 3)").split(","))
+    page.goto(cloud.url + "/#/compare?ids=2,3")
+    row = page.locator("table.compare-table tbody tr", has_text="Asking price")
+    cheapest = min(("2", "3"), key=lambda i: float(prices[i]))
+    column = 1 if cheapest == "2" else 2
+    expect(row.locator("td").nth(column - 1)).to_have_class(re.compile(r"\bbest\b"))
+    expect(page.locator("table.compare-table thead th").nth(column).locator("a").first).to_have_attribute(
+        "href", f"#/listing/{cheapest}")
+
+
 def test_flags_only_say_below_expected_and_never_a_price(page, cloud):
     """Option B (2026-10-14): a calibrated but imprecise model pushes only the floor, for listings under it."""
     cloud.psql("update listings set estimate_usd = null, estimate_high_usd = null where estimate_usd is not null;"

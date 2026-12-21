@@ -147,6 +147,31 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .match-badges { display:flex; gap:var(--space-1); flex-wrap:wrap; min-height:1.3rem; }
 .match-price { font-size:1.35rem; font-weight:700; }
 .match-price .kind { font-weight:400; margin-left:var(--space-2); }
+.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
+.compare-table { min-width:36rem; }
+.compare-table thead th { vertical-align:top; }
+.compare-table thead th .btn { margin-top:var(--space-2); }
+.compare-table tbody th { color:var(--text-1); font-weight:600; white-space:nowrap; }
+/* The fact names stay in view while the listings scroll sideways. */
+.compare-table tbody th, .compare-table thead th:first-child { position:sticky; left:0; z-index:1; background:var(--bg-2); }
+@media (max-width:640px) {
+  .compare-table { min-width:0; }
+  .compare-table tbody th { white-space:normal; width:6.5rem; min-width:6.5rem; font-size:.8rem; }
+  .compare-table td, .compare-table thead th { min-width:9.5rem; }
+  .compare-table thead th:first-child { min-width:6.5rem; }
+}
+.compare-table td.best { background:var(--ok-bg); }
+.compare-table .best-note { color:var(--ok-ink); font-size:.8rem; font-weight:600; }
+.compare-pick.on { border-color:var(--accent); color:var(--accent); }
+.compare-bar { position:sticky; bottom:var(--space-3); display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2) var(--space-3);
+               margin-top:var(--space-4); padding:var(--space-2) var(--space-3); background:var(--bg-2); border:1px solid var(--border-strong);
+               border-radius:var(--radius); box-shadow:var(--shadow); z-index:5; }
+.compare-bar[hidden] { display:none; }
+.cost-filters { display:flex; flex-wrap:wrap; gap:var(--space-2) var(--space-4); width:100%; }
+.cost-filters input[type=number] { width:9rem; }
+.match-price .spark { width:64px; height:18px; margin-left:var(--space-2); vertical-align:middle; overflow:visible; }
+.spark path { fill:none; stroke:var(--text-2); stroke-width:1.5; stroke-linejoin:round; stroke-linecap:round; }
+.spark.down path { stroke:var(--ok-ink, var(--text-2)); }
 .match-title { font-weight:600; }
 .match-title a { color:var(--text-0); }
 .match-meta { color:var(--text-1); font-size:.88rem; }

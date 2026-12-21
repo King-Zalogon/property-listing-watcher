@@ -68,9 +68,10 @@ async function renderRoute() {
   if (!isSignedIn()) return renderLogin();
   topbar.hidden = false;
   const { path, params } = parseHash();
-  const section = path.startsWith("/listing/")
-    ? "matches"
-    : path.slice(1) || "matches";
+  const section =
+    path.startsWith("/listing/") || path === "/compare"
+      ? "matches"
+      : path.slice(1) || "matches";
   /** @type {NodeListOf<HTMLElement>} */ (
     document.querySelectorAll("[data-nav]")
   ).forEach((a) => {
@@ -96,6 +97,13 @@ async function renderRoute() {
         () => import("./views/listing.js"),
         "renderListing",
         path.split("/")[2],
+        seq,
+      );
+    else if (path === "/compare")
+      await loadView(
+        () => import("./views/compare.js"),
+        "renderCompare",
+        params,
         seq,
       );
     else if (path === "/all")
