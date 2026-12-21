@@ -157,6 +157,7 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
 .compare-table { min-width:36rem; }
 .compare-table thead th { vertical-align:top; }
+.compare-table thead .kind a { text-decoration:underline; }   /* told apart from the text by more than colour (WCAG 1.4.1) */
 .compare-table thead th .btn { margin-top:var(--space-2); }
 .compare-table tbody th { color:var(--text-1); font-weight:600; white-space:nowrap; }
 /* The fact names stay in view while the listings scroll sideways. */
