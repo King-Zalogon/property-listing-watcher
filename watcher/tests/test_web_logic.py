@@ -109,12 +109,13 @@ def test_all_match_sort_keys_and_directions_agree_with_python():
                  "listing": SimpleNamespace(neighborhood=r["neighborhood"], address_block=r["address_block"],
                                             site=SimpleNamespace(**r["site"])),
                  "observation": SimpleNamespace(match_m2=r["m2"], rooms=r["rooms"])}) for r in rows]
-    js = _js("import {SORTS,sortRows} from './web/listing-state.js';"
+    js = _js("import {SORTS,sortRows,VIEWER_ONLY_SORTS} from './web/listing-state.js';"
              f"const rows={json.dumps(rows)};"
-             "console.log(JSON.stringify({keys:Object.keys(SORTS), orders:Object.fromEntries("
+             "console.log(JSON.stringify({viewerOnly:VIEWER_ONLY_SORTS, keys:Object.keys(SORTS), orders:Object.fromEntries("
              "Object.keys(SORTS).map(key=>[key,Object.fromEntries(['asc','desc'].map(dir=>"
              "[dir,sortRows(rows,key,dir).map(r=>r.id)]))]))}));")
-    assert set(js["keys"]) == set(SORTS)
+    assert js["viewerOnly"] == ["affinity"]                      # the personal ranking (#238) lives in the browser
+    assert set(js["keys"]) - set(js["viewerOnly"]) == set(SORTS)
     for key in SORTS:
         for direction in ("asc", "desc"):
             assert js["orders"][key][direction] == [m.id for m in sort_matches(matches, key, direction)], (key, direction)
