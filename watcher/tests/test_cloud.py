@@ -2446,3 +2446,21 @@ def test_a_project_without_the_market_table_still_syncs_the_rest(sb, cloud, matc
         assert push(cloud).pushed["listings"] >= 1          # the rest of the push is untouched
     finally:
         sb.psql("alter table public.market_index_later rename to market_index;")
+
+
+def test_the_gateway_takes_its_port_when_it_binds_it():
+    # Issue #401: a port chosen in __init__ and bound after Postgres started could be taken meanwhile.
+    import socket
+
+    stack = cloudstack.LocalSupabase(serve_web=False)
+    assert stack.port is None and stack.url is None
+    stack._start_gateway()
+    try:
+        assert stack.port and stack.url == f"http://127.0.0.1:{stack.port}"
+        with socket.socket() as s:
+            assert s.connect_ex(("127.0.0.1", stack.port)) == 0          # listening on the port it reports
+    finally:
+        stack._httpd.shutdown()
+        stack._httpd.server_close()
+    fixed = cloudstack.LocalSupabase(serve_web=False, port=54321)
+    assert fixed.port == 54321 and fixed.url == "http://127.0.0.1:54321"   # web_dev --port still works
