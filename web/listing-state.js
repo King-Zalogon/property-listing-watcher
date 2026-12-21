@@ -28,6 +28,8 @@ export const SORTS = {
   neighborhood: ["sort.neighborhood", (m) => sortText(m.neighborhood), "asc"],
   address: ["sort.address", (m) => sortText(m.address_block), "asc"],
   site: ["sort.site", (m) => sortText(m.site && m.site.name), "asc"],
+  // The personal ranking (Issue #238): Matches sets `affinity` on each row when the model is ready.
+  affinity: ["sort.affinity", (m) => sortNum(m.affinity), "desc"],
 };
 
 export function sortRows(rows, sort, dir) {
