@@ -170,6 +170,12 @@ def _t_property_type_label(text):
     return ""
 
 
+def _t_infer_type(text):
+    """The one property type a free text names (a detail page's heading, "Paternal Departamento
+    ZP-M-57017834 ..."), via ``infer_property_type``: "" when it names none or several."""
+    return infer_property_type(text)
+
+
 def _t_positive_int(text):
     """First integer, but 0 means "not filled in" (some CMSs send rooms: 0), so None."""
     return _t_first_int(text) or None
@@ -179,6 +185,7 @@ _TRANSFORMS = {
     "positive_int": _t_positive_int,
     "tokko_type_code": _t_tokko_type_code,
     "property_type_label": _t_property_type_label,
+    "infer_type": _t_infer_type,
     "price_amount": _t_price_amount,
     "price_amount_intl": _t_price_amount_intl,
     "currency": _t_currency,

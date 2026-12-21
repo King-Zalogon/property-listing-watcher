@@ -1188,6 +1188,22 @@ def test_security_headers_served(cloud):
     assert "img-src 'self' data: https://tile.openstreetmap.org;" in csp      # the map's tiles, and only those
 
 
+def test_text_assets_are_gzipped_for_browsers_that_accept_it_like_vercel(cloud):
+    # Issue #392: the Lighthouse budget must measure the compressed bytes production serves.
+    import gzip
+    import urllib.request
+
+    raw = (cloudstack.WEB_DIR / "styles.css").read_bytes()
+    req = urllib.request.Request(cloud.url + "/styles.css", headers={"Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(req) as resp:
+        assert resp.headers["Content-Encoding"] == "gzip" and resp.headers["Vary"] == "Accept-Encoding"
+        assert resp.headers["Content-Security-Policy"]                       # still the production headers
+        body = resp.read()
+    assert gzip.decompress(body) == raw and len(body) < len(raw) / 2
+    with urllib.request.urlopen(cloud.url + "/styles.css") as resp:          # no Accept-Encoding: as is
+        assert resp.headers["Content-Encoding"] is None and resp.read() == raw
+
+
 def test_no_csp_violations(new_context, cloud):
     ctx, pg = new_context()
     violations = []
