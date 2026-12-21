@@ -24,7 +24,7 @@ Vendored Leaflet stays unmodified and has its independent hash test.
 Node tests cover sorting missing values, property grouping, URL parsing, visit
 thresholds, paging and market/negotiation helpers; pytest retains JS/Python parity.
 Both full check scripts run the npm checks and authenticated local-demo mobile
-Lighthouse (95/95). Reports and traces are ignored under .reports/. Static gzip
+Lighthouse (95/95, on every main page: Matches, listing, Compare, Mercado, All, Searches, Sites). Reports and traces are ignored under .reports/. Static gzip
 budgets cover all shipped JS (200 KB) and CSS (50 KB), including vendor assets.
 
 The initial HTML preloads the eager module graph. Leaflet and optional views load
