@@ -48,6 +48,8 @@ from .base import Adapter, CrawlResult, ParsedListing
 SENTINEL = "--NoMoreProperties--"
 _PRICE_RE = re.compile(r"(?:USD|U\$S|US\$|\$)\s*[\d.,]+")
 _ID_RE = re.compile(r"/p/(\d+)-")
+# Theme B's price element: .fp_price, or .price-list-tag on its "card-prop-short-wide" variant (Issue #396).
+_THEME_B_PRICE = ".fp_price, .price-list-tag"
 # "{Type} en {Operation}   en {Neighborhood}, {Province}"
 _TIPO_UB_RE = re.compile(
     r"^(?P<type>.+?)\s+en\s+(?P<op>Venta|Alquiler(?:\s+[Tt]emporario)?)\s+en\s+(?P<loc>.+)$",
@@ -191,7 +193,7 @@ class TokkoAdapter(Adapter):
         switching themes is picked up automatically; Prompt #26 Part A)."""
         if tree.css_first("li[prop-id]"):
             return "classic"
-        if any(d.css_first(".fp_price") for d in tree.css("div[prop-id]")):
+        if any(d.css_first(_THEME_B_PRICE) for d in tree.css("div[prop-id]")):
             return "b"
         if any(a.css_first(".propiedad") for a in tree.css("a[prop-id]")):
             return "c"
@@ -207,7 +209,7 @@ class TokkoAdapter(Adapter):
         if theme == "classic":
             nodes, parse = tree.css("li[prop-id]"), self._parse_classic_card
         elif theme == "b":
-            nodes = [d for d in tree.css("div[prop-id]") if d.css_first(".fp_price")]
+            nodes = [d for d in tree.css("div[prop-id]") if d.css_first(_THEME_B_PRICE)]
             parse = self._parse_theme_b_card
         elif theme == "c":
             nodes = [a for a in tree.css("a[prop-id]") if a.css_first(".propiedad")]
@@ -384,6 +386,8 @@ class TokkoAdapter(Adapter):
         return property_type, operation, neighborhood
 
     # --- Theme B: div[prop-id].feat_property (.fp_price/.card-address/...) ---
+    # Also its "card-prop-short-wide" variant (arochapropiedades, Issue #396): the price in
+    # .price-list-tag, the type in p.text-thm, the address beside a .flaticon-placeholder pin.
 
     def _parse_theme_b_card(self, div):
         pub_id = (div.attributes.get("prop-id") or "").strip()
@@ -397,13 +401,17 @@ class TokkoAdapter(Adapter):
         canonical_url = urljoin(self.site.base_url, href) if href else ""
 
         stype, sop, tail = _slug_fields(href)
-        # price: .fp_price is an isolated element (no expensas trap here).
-        price_node = div.css_first(".fp_price")
+        # price: .fp_price (.price-list-tag on the "card-prop-short-wide" variant) is an isolated
+        # element (no expensas trap here).
+        price_node = div.css_first(_THEME_B_PRICE)
         native_price, native_currency = (parse_price(price_node.text(strip=True))
                                          if price_node else (None, ""))
         addr_node = div.css_first(".card-address")
+        if addr_node is None:                 # the variant: <p><span class="flaticon-placeholder"> Pringles al 1000</p>
+            pin = div.css_first(".flaticon-placeholder")
+            addr_node = pin.parent if pin is not None else None
         address_block = addr_node.text(strip=True) if addr_node else ""
-        type_node = div.css_first(".prop-card-red-text")
+        type_node = div.css_first(".prop-card-red-text, p.text-thm")
         property_type = (type_node.text(strip=True) if type_node else "") or stype
 
         chips = [n.text(strip=True) for n in div.css(".prop_details .list-inline-item")]
