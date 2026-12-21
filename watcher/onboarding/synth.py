@@ -27,6 +27,7 @@ from urllib.parse import urljoin, urlsplit
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from ..fetch.exceptions import CrawlBudgetExceeded
+from ..models import Operation
 from ..normalize import KNOWN_NEIGHBORHOODS
 from ..platforms.generic import GenericConfigAdapter, _extract
 
@@ -349,6 +350,7 @@ class Score:
     m2: float = 0.0
     kind: float = 0.0
     extra: float = 0.0   # rooms / neighborhood / address coverage
+    sale: float = 1.0    # share of the listings that are not rentals
     value: float = 0.0
     listings: list = field(default_factory=list)
 
@@ -375,9 +377,12 @@ def score_spec(html, spec, base_url="https://example.com"):
               m2=frac(lambda pl: (pl.total_m2 or pl.covered_m2) is not None),
               kind=frac(lambda pl: bool(pl.property_type)),
               extra=(frac(lambda pl: pl.rooms is not None) + frac(lambda pl: bool(pl.neighborhood))
-                     + frac(lambda pl: bool(pl.address_block))) / 3)
+                     + frac(lambda pl: bool(pl.address_block))) / 3,
+              sale=frac(lambda pl: pl.operation_type != Operation.RENT))
+    # Weighted by the sale share: a sale-only filter ("/propiedades?operation[]=1") beats the mixed
+    # catalog it filters, whose rentals (ARS prices) would fail the site gate (Issue #397).
     s.value = (0.35 * s.price + 0.2 * s.url + 0.2 * s.unique + 0.15 * s.m2 + 0.1 * s.kind
-               + 0.1 * s.extra) * min(n, 40) / 40
+               + 0.1 * s.extra) * min(n, 40) / 40 * s.sale
     return s
 
 
