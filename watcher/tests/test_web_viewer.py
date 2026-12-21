@@ -505,6 +505,37 @@ def test_a_compare_link_is_shareable_and_marks_the_cheapest(page, cloud):
         "href", f"#/listing/{cheapest}")
 
 
+def test_for_you_waits_for_enough_decisions_then_ranks_with_reasons(page, cloud):
+    """Issue #238: with the demo's few decisions the page says how many are missing and keeps cost/m2; with 60
+    decisions (balcony + cheap for the area kept, the rest dismissed) it ranks and says why."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    first = lambda: page.locator("article.match .match-title a").first.get_attribute("href")   # noqa: E731
+    by_cost = first()
+    page.goto(cloud.url + "/#/?sort=affinity")
+    expect(page.locator("#affinity-note")).to_contain_text("more decisions")
+    assert first() == by_cost                                           # not ready: the usual order
+    owner = cloudstack.user_id_for(cloudstack.DEMO_VIEWER[0])
+    cloud.psql(
+        "insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, status, "
+        "first_seen, rooms, m2, usd_price, cost_per_m2, operation_type, vs_area_pct, balcony) "
+        "select 9400 + g, (select min(id) from sites), 'rk' || g, 'Villa Urquiza', 'Departamento', 'Rank ' || g, "
+        "'active', now(), 2, 50, 80000, 1600, 'sale', case when g % 3 = 0 then 10 else -12 end, g % 2 = 0 "
+        "from generate_series(1, 60) g;"
+        f"insert into user_matches (user_id, listing_id) select '{owner}', 9400 + g from generate_series(1, 60) g;"
+        "insert into triage (listing_id, user_id, seen, dismissed_at, updated_at) "
+        f"select 9400 + g, '{owner}', g % 2 = 0 and g % 3 <> 0, "
+        "case when g % 2 = 0 and g % 3 <> 0 then null else now() end, now() - (g || ' minutes')::interval "
+        "from generate_series(1, 60) g")
+    try:
+        page.goto(cloud.url + "/#/")
+        page.goto(cloud.url + "/#/?sort=affinity")
+        note = page.locator("#affinity-note")
+        expect(note).to_contain_text(re.compile(r"learned in this browser from \d+ of your decisions"))
+        expect(page.locator("article.match .affinity-reasons").first).to_contain_text("For you:")
+        expect(page.locator("article.match .affinity-reasons").first).to_contain_text("with a balcony")
+    finally:
+        cloud.psql("delete from listings where id between 9401 and 9460")
 def test_the_listing_page_can_pick_for_comparison_and_compare_shows_each_history(page, cloud):
     """Issue #385: pick from two listing pages, open Compare from the second; demo 7002's column draws its history."""
     _sign_in(page)

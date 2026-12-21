@@ -11,6 +11,7 @@ import {
   matchCard,
 } from "../listing-ui.js";
 import { trackVisit } from "../visits.js";
+import { buildRanking } from "../ranking.js";
 import { allInHighUsd, monthlyOutlayArs } from "../cost.js";
 import { costParams, loadCostAssumptions } from "../cost-prefs.js";
 import {
@@ -110,19 +111,46 @@ export async function renderMatches(params) {
       const v = allInHighUsd(r, rate, costP);
       return v !== null && v <= maxTotal;
     });
+  // "For you" (Issue #238): learned in this browser from the person's own decisions; until there are enough, the
+  // page says how many are missing and keeps the usual order.
+  const ranking = sort === "affinity" ? buildRanking(rows, triageOf) : null;
+  if (ranking && ranking.ready)
+    for (const r of rows) r.affinity = ranking.score(r);
+  const order = ranking && !ranking.ready ? "cost_m2" : sort;
   const dir =
     params.get("dir") === "asc" || params.get("dir") === "desc"
       ? params.get("dir")
-      : SORTS[sort][2];
+      : SORTS[order][2];
   // What the toggle would hide: cards whose lead is seen (ticking a card marks all its listings).
   const seenCount = groupByProperty(visible).filter(
     (g) => triageOf(g.lead).seen,
   ).length;
   const cards = propertyCards(
     hideSeen ? visible.filter((r) => !triageOf(r).seen) : visible,
-    sort,
+    order,
     dir,
   );
+  const rankingNote = ranking
+    ? el(
+        "p",
+        { class: "muted kind", id: "affinity-note", role: "status" },
+        ranking.ready
+          ? ranking.auc === null
+            ? t("rank.ready_no_auc", { count: num(ranking.labels) })
+            : t("rank.ready", {
+                count: num(ranking.labels),
+                auc: `${num(Math.round(ranking.auc * 100))}%`,
+              })
+          : t("rank.not_ready", {
+              need: num(ranking.need),
+              count: num(ranking.labels),
+            }),
+      )
+    : null;
+  const reasonText = (r) =>
+    r.key === "barrio"
+      ? t(`rank.reason.barrio.${r.direction}`, { barrio: r.barrio })
+      : t(`rank.reason.${r.key}.${r.direction}`);
   const openCards = groupByProperty(
     scoped.filter((r) => !r.eff_dismissed),
   ).length;
@@ -384,6 +412,18 @@ export async function renderMatches(params) {
             g.others,
             history.get(g.lead.id),
           );
+          // Ranked for the person: the facts that put this card up the list.
+          const why = ranking && ranking.ready ? ranking.reasons(g.lead) : [];
+          if (why.length)
+            card
+              .querySelector(".match-title")
+              ?.after(
+                el(
+                  "div",
+                  { class: "kind affinity-reasons" },
+                  t("rank.reasons", { list: why.map(reasonText).join(" · ") }),
+                ),
+              );
           // While the monthly ceiling is on, each card says what it is measured by.
           const outlay = monthly.get(g.lead.id);
           if (outlay !== undefined && outlay !== null)
@@ -482,6 +522,7 @@ export async function renderMatches(params) {
     fresh,
     strip,
     rows.length ? filters : null,
+    rankingNote,
     list,
     compareBar,
   );

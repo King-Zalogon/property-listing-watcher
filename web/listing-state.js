@@ -28,7 +28,12 @@ export const SORTS = {
   neighborhood: ["sort.neighborhood", (m) => sortText(m.neighborhood), "asc"],
   address: ["sort.address", (m) => sortText(m.address_block), "asc"],
   site: ["sort.site", (m) => sortText(m.site && m.site.name), "asc"],
+  // The personal ranking (Issue #238): Matches sets `affinity` on each row when the model is ready.
+  affinity: ["sort.affinity", (m) => sortNum(m.affinity), "desc"],
 };
+
+// Sorts that exist only in the viewer (no Python twin to keep in parity): "For you" is learned in the browser.
+export const VIEWER_ONLY_SORTS = ["affinity"];
 
 export function sortRows(rows, sort, dir) {
   const [, value] = SORTS[sort];
