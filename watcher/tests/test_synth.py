@@ -248,3 +248,86 @@ def test_sitemap_skipped_when_catalog_already_paginates():
     assert spec and url == "https://agency.example/venta"
     assert spec["enumeration"]["pagination"]["type"] == "query"
     assert not any("sitemap" in c for c in client.calls)
+
+
+# --- detail pages for what the cards lack (Issue #395) -----------------------------------------
+
+CCACCIA = "https://www.ccacciapropiedades.com.ar"
+CCACCIA_INDEX = "/propiedades.aspx?operacion=Venta"
+
+
+def _ccaccia():
+    return synth.synthesize(fixture("ccaccia_venta.html"), index_url=CCACCIA_INDEX, base_url=CCACCIA)
+
+
+def test_ccaccia_cards_have_no_type_or_surface():
+    spec, score = _ccaccia()
+    assert spec and score.cards == 12 and score.kind == 0.0 and score.m2 == 0.0
+
+
+def test_detail_fetch_reads_a_labelled_type_and_surfaces():
+    _spec, score = _ccaccia()
+    urls = [pl.canonical_url for pl in score.listings]
+    client = _SitemapClient({urls[0]: fixture("ccaccia_ficha_261.html"),
+                             urls[1]: fixture("ccaccia_ficha_275.html")})   # the third is a 404
+    detail = synth.detail_fetch_for(client, score, CCACCIA)
+    assert client.calls == urls[:3]                                         # a small sample, nothing more
+    assert detail["only_if_missing"] == ["property_type"] and detail["max_per_run"] == 60
+    assert detail["fields"]["property_type"]["transform"] == "property_type_label"
+    assert set(detail["fields"]) == {"property_type", "covered_m2", "total_m2"}
+
+
+def test_detail_fetch_reads_the_heading_when_there_is_no_label():
+    _spec, score = _ccaccia()
+    urls = [pl.canonical_url for pl in score.listings]
+    client = _SitemapClient({urls[0]: fixture("desimonegrillo_detalle_cochera.html"),
+                             urls[1]: fixture("desimonegrillo_detalle_depto.html")})
+    detail = synth.detail_fetch_for(client, score, CCACCIA)
+    assert detail["fields"]["property_type"] == {"source": "selector_text", "selector": "h1",
+                                                 "transform": "infer_type"}
+
+
+def test_detail_fetch_needs_two_thirds_of_the_sample():
+    _spec, score = _ccaccia()
+    urls = [pl.canonical_url for pl in score.listings]
+    blank = "<html><body><h1>Propiedad</h1><p>Consultar</p></body></html>"
+    client = _SitemapClient({urls[0]: fixture("ccaccia_ficha_261.html"), urls[1]: blank, urls[2]: blank})
+    assert synth.detail_fetch_for(client, score, CCACCIA) is None
+
+
+def test_detail_fetch_skips_cards_that_have_it_and_other_hosts():
+    full = synth.Score(cards=5, kind=1.0, m2=1.0, listings=[object()])
+    client = _SitemapClient({})
+    assert synth.detail_fetch_for(client, full, CCACCIA) is None and client.calls == []
+    _spec, score = _ccaccia()
+    assert synth.detail_fetch_for(client, score, "https://another.example") is None
+    assert client.calls == []                                               # never fetches off-site
+
+
+def test_synthesized_ccaccia_spec_crawls_typed_listings_with_surfaces():
+    routes = {CCACCIA: fixture("ccaccia_venta.html"), CCACCIA + "/": fixture("ccaccia_venta.html")}
+    _spec, score = _ccaccia()
+    for pl in score.listings:
+        routes[pl.canonical_url] = fixture("ccaccia_ficha_261.html")
+    client = _SitemapClient(routes)
+    spec, _score, url = synth.synthesize_site(client, CCACCIA, fixture("ccaccia_venta.html"))
+    assert url == CCACCIA and spec["detail_fetch"]["only_if_missing"] == ["property_type"]
+
+    from types import SimpleNamespace
+
+    from watcher.platforms.generic import GenericConfigAdapter
+
+    site = SimpleNamespace(base_url=CCACCIA, platform="other")
+    result = GenericConfigAdapter(site, client, spec=spec).crawl()
+    assert result.complete and len(result.listings) == 12
+    assert all(pl.property_type == "Departamento" for pl in result.listings)
+    assert all(pl.covered_m2 == 58 and pl.total_m2 == 60 for pl in result.listings)
+
+
+def test_infer_type_transform():
+    from watcher.platforms.generic import _TRANSFORMS
+
+    assert _TRANSFORMS["infer_type"]("Paternal Departamento ZP-M-57017834 Manuel Ricardo Trelles 1962") == (
+        "Departamento")
+    assert _TRANSFORMS["infer_type"]("Paternal Cochera DGA7970658 Camarones al 1400") == "Cochera"
+    assert _TRANSFORMS["infer_type"]("Casa o PH en venta") == ""                  # ambiguous: no type
