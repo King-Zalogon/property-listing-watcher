@@ -500,6 +500,28 @@ def test_a_compare_link_is_shareable_and_marks_the_cheapest(page, cloud):
         "href", f"#/listing/{cheapest}")
 
 
+def test_the_listing_page_can_pick_for_comparison_and_compare_shows_each_history(page, cloud):
+    """Issue #385: pick from two listing pages, open Compare from the second; demo 7002's column draws its history."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.evaluate("localStorage.removeItem('pw-compare')")
+    page.goto(cloud.url + "/#/listing/2")
+    pick = page.locator(".status-line .compare-pick")
+    expect(pick).to_have_text("Compare")
+    expect(page.locator("#compare-open")).to_be_hidden()
+    pick.click()
+    expect(pick).to_have_attribute("aria-pressed", "true")
+    page.goto(cloud.url + "/#/listing/3")
+    page.locator(".status-line .compare-pick").click()
+    link = page.locator("#compare-open")
+    expect(link).to_have_text("Compare (2)")
+    link.click()
+    row = page.locator("table.compare-table tbody tr", has_text="Asking price")
+    expect(row.locator("td").nth(0).locator("svg.spark")).to_have_attribute(
+        "aria-label", "3 asking prices, -6.5% overall")
+    page.evaluate("localStorage.removeItem('pw-compare')")
+
+
 def test_flags_only_say_below_expected_and_never_a_price(page, cloud):
     """Option B (2026-10-14): a calibrated but imprecise model pushes only the floor, for listings under it."""
     cloud.psql("update listings set estimate_usd = null, estimate_high_usd = null where estimate_usd is not null;"

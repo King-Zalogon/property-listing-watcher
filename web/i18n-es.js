@@ -347,6 +347,7 @@ export default {
   "compare.full": "Se pueden comparar hasta {max} avisos.",
   "compare.bar_one": "1 aviso elegido para comparar: elegí otro.",
   "compare.bar_many": "{count} avisos elegidos para comparar.",
+  "compare.open_n": "Comparar ({count})",
   "compare.open": "Comparar",
   "compare.clear": "Limpiar",
   "matches.below_only": "Bajo lo esperado ({count})",
