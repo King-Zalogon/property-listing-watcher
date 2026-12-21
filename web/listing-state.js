@@ -32,6 +32,9 @@ export const SORTS = {
   affinity: ["sort.affinity", (m) => sortNum(m.affinity), "desc"],
 };
 
+// Sorts that exist only in the viewer (no Python twin to keep in parity): "For you" is learned in the browser.
+export const VIEWER_ONLY_SORTS = ["affinity"];
+
 export function sortRows(rows, sort, dir) {
   const [, value] = SORTS[sort];
   const sign = dir === "desc" ? -1 : 1;
