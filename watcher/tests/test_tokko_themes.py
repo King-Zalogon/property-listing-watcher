@@ -186,3 +186,30 @@ def test_theme_d_never_follows_an_off_site_next_link():
     result = TokkoAdapter(_civile_site(), client).crawl()
     assert client.calls == [CIVILE + "/comprar"]
     assert result.complete is False and "off-site" in result.note
+
+
+# --- Theme B "card-prop-short-wide" variant (arochapropiedades, Issue #396) --
+
+def test_theme_b_short_wide_variant(fake_site):
+    a, cards = _cards(fake_site, "tokko_theme_b_short_wide.html")
+    assert a.detected_theme == "b" and len(cards) == 20
+    c = {x.publication_id: x for x in cards}["14555341"]
+    assert c.operation_type == "sale"
+    assert c.property_type == "Casa"                  # p.text-thm
+    assert c.address_block == "Pringles  al 1000"     # beside the .flaticon-placeholder pin
+    assert c.native_price == Decimal("245000") and c.native_currency == "USD"   # .price-list-tag
+    assert c.canonical_url.endswith("/p/14555341-Casa-en-Venta-en-Don-Bosco-Pringles--al-1000")
+    by_id = {x.publication_id: x for x in cards}
+    assert by_id["2834560"].covered_m2 == Decimal("253")
+    assert by_id["5621194"].native_price is None      # "Consulte el precio"
+    assert sum(x.has_core_fields() for x in cards) >= 19
+
+
+def test_theme_b_short_wide_crawl_walks_fragments_to_the_sentinel(fake_site):
+    page = fixture("tokko_theme_b_short_wide.html")
+    client = FakeClient({
+        f"{BASE_URL}/Venta": page,
+        f"{BASE_URL}/Venta?p=2": "--NoMoreProperties--",
+    })
+    result = TokkoAdapter(fake_site, client=client).crawl()
+    assert not result.anomaly and result.complete and len(result.listings) == 20

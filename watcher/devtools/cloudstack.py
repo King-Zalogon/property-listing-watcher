@@ -17,6 +17,7 @@ Needs the ``postgres``/``initdb``/``pg_ctl`` binaries (PG_BIN or
 """
 import base64
 import glob
+import gzip
 import hashlib
 import hmac
 import json
@@ -492,7 +493,16 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                  ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json",
                  ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain"}.get(
                      file.suffix, "application/octet-stream")
-        self._send(200, file.read_bytes(), ctype, extra)
+        body = file.read_bytes()
+        if ctype.startswith(_COMPRESSIBLE) and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+            # Vercel compresses text assets for browsers that accept it; so does the emulator, so the
+            # Lighthouse audit measures the bytes users download, not 29 KB of raw CSS (Issue #392).
+            body = gzip.compress(body, compresslevel=6, mtime=0)
+            extra = {**extra, "Content-Encoding": "gzip", "Vary": "Accept-Encoding"}
+        self._send(200, body, ctype, extra)
+
+
+_COMPRESSIBLE = ("text/", "application/json", "image/svg+xml")
 
 
 def _vercel_headers():
