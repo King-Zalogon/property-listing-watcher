@@ -398,6 +398,28 @@ def test_small_empty_page_ends_without_retry_or_lookahead():
     assert result.complete and len(client.calls) == 2
 
 
+# --- a page the site would not serve is no end of the catalog (Issue #398) ------------------
+
+@pytest.mark.parametrize("status", [202, 403, 429, 500, 503])
+def test_non_200_mid_catalog_is_not_a_complete_enumeration(status):
+    base = "https://desimonegrillo.com.ar/propiedades.php?operacion%5B%5D=1"
+    page2 = base + "&pageNum_propiedades=1"
+    client = FakeClient({base: fixture("desimonegrillo_venta.html"), page2: FakeResponse("", status_code=status)})
+    result = _adapter("desimonegrillo.com.ar", client).crawl()
+    assert len(result.listings) == 20
+    assert not result.complete                        # listings past page 1 unseen: never delist
+    assert f"page 2 -> HTTP {status}" in result.note
+
+
+@pytest.mark.parametrize("status", [400, 404, 410])
+def test_missing_page_past_the_end_still_ends_the_catalog(status):
+    base = "https://desimonegrillo.com.ar/propiedades.php?operacion%5B%5D=1"
+    page2 = base + "&pageNum_propiedades=1"
+    client = FakeClient({base: fixture("desimonegrillo_venta.html"), page2: FakeResponse("", status_code=status)})
+    result = _adapter("desimonegrillo.com.ar", client).crawl()
+    assert result.complete and len(result.listings) == 20
+
+
 def test_desimone_reads_the_type_from_the_detail_heading_when_the_card_has_none():
     # Issue #395: "3 amb Primer piso a refaccionar..." titles name no type; the detail <h1> does.
     base = "https://desimonegrillo.com.ar"
