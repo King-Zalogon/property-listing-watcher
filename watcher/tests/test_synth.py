@@ -248,3 +248,28 @@ def test_sitemap_skipped_when_catalog_already_paginates():
     assert spec and url == "https://agency.example/venta"
     assert spec["enumeration"]["pagination"]["type"] == "query"
     assert not any("sitemap" in c for c in client.calls)
+
+
+# --- a sale-only catalog beats the mixed one it filters (Issue #397) ---------------------------
+
+def test_rentals_lower_a_catalog_score():
+    base = "https://www.dlaurenzano.com"
+    _, mixed = synth.synthesize(fixture("dlaurenzano_propiedades.html"), index_url="/propiedades", base_url=base)
+    _, sale = synth.synthesize(fixture("dlaurenzano_propiedades_venta.html"),
+                               index_url="/propiedades?operation[]=1", base_url=base)
+    assert mixed.sale == 0.7 and sale.sale == 1.0
+    assert sale.value > mixed.value
+
+
+def test_synthesize_site_picks_the_sale_filter():
+    base = "https://www.dlaurenzano.com"
+    home = ('<html><body><a href="/propiedades">Propiedades</a>'
+            '<a href="/propiedades?operation[]=1">Venta</a></body></html>')
+    client = _SitemapClient({
+        f"{base}/propiedades": fixture("dlaurenzano_propiedades.html"),
+        f"{base}/propiedades?operation[]=1": fixture("dlaurenzano_propiedades_venta.html"),
+    })
+    spec, score, url = synth.synthesize_site(client, base, home)
+    assert url == f"{base}/propiedades?operation[]=1"
+    assert spec["enumeration"]["index_urls"] == ["/propiedades?operation[]=1"]
+    assert all(pl.operation_type == "sale" for pl in score.listings)
