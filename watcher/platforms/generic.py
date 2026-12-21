@@ -27,6 +27,16 @@ from .base import Adapter, CrawlResult, ParsedListing
 
 _MAX_PAGES = 50
 _MIN_PAGE_BYTES = 5000
+
+
+def _ends_catalog(status):
+    """Whether a non-200 answer past page 1 means "no such page" (a client error such as 404, 410 or
+    400) rather than a page the site would not serve right now: an auth wall or anti-bot (401, 403,
+    407), a timeout or throttle (408, 429), a server error (5xx) or a non-200 success such as an
+    empty 202 (Issue #398)."""
+    return 400 <= status < 500 and status not in (401, 403, 407, 408, 429)
+
+
 _GENERIC_CITIES = {"capital-federal", "buenos-aires", "gran-buenos-aires", "caba"}
 _INTL_NUM_RE = re.compile(r"[\d,.]+")
 
@@ -469,7 +479,13 @@ class GenericConfigAdapter(Adapter):
                     if page == 1:
                         result.note = f"{idx} page 1 -> HTTP {resp.status_code}"
                         return result
-                    break  # pagination exhausted
+                    if _ends_catalog(resp.status_code):
+                        break  # pagination exhausted
+                    # Throttled, failing or challenged mid-catalog (dlaurenzano: page 7 of 12 -> 202
+                    # with no body): the pages after it were never seen, so this is no complete
+                    # enumeration and nothing may be delisted from it (Issue #398).
+                    result.note = f"{idx} page {page} -> HTTP {resp.status_code}: rest of the catalog unseen"
+                    return result
                 cards = self.parse_cards(resp.text)
                 substantial = len(resp.text) > _MIN_PAGE_BYTES
                 if not cards and substantial:
