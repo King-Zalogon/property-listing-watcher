@@ -396,3 +396,20 @@ def test_small_empty_page_ends_without_retry_or_lookahead():
     client = _ScriptedClient({U: [_page(1)], U + "?page=2": ["<html><body>no more</body></html>"]})
     result = _paged(client).crawl()
     assert result.complete and len(client.calls) == 2
+
+
+def test_desimone_reads_the_type_from_the_detail_heading_when_the_card_has_none():
+    # Issue #395: "3 amb Primer piso a refaccionar..." titles name no type; the detail <h1> does.
+    base = "https://desimonegrillo.com.ar"
+    client = FakeClient({
+        f"{base}/propiedades.php?operacion%5B%5D=1": fixture("desimonegrillo_venta.html"),
+        f"{base}/propiedades_detalle.php?id=7970658": fixture("desimonegrillo_detalle_cochera.html"),
+        f"{base}/propiedades_detalle.php?id=7959699": fixture("desimonegrillo_detalle_depto.html"),
+    })
+    result = _adapter("desimonegrillo.com.ar", client).crawl()
+    by_id = {pl.publication_id: pl for pl in result.listings}
+    assert by_id["7970658"].property_type == "Cochera"
+    assert by_id["7959699"].property_type == "Departamento"
+    assert by_id["7985195"].property_type == ""                       # its detail page was a 404
+    details = [u for u in client.calls if "detalle" in u]
+    assert len(details) == 3                                          # only the three untyped cards

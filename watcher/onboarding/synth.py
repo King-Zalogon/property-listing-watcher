@@ -17,6 +17,7 @@ never auto-enabled before).
 Pure functions on HTML strings; fetching lives in ``synthesize_site``.
 """
 import json
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -27,7 +28,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from ..fetch.exceptions import CrawlBudgetExceeded
 from ..normalize import KNOWN_NEIGHBORHOODS
-from ..platforms.generic import GenericConfigAdapter
+from ..platforms.generic import GenericConfigAdapter, _extract
 
 PRICE_RE = re.compile(
     r"(U\$S|USD|US\$|u\$s|\$)\s*\d{1,3}(?:[.\s]\d{3})+|(U\$S|USD|US\$)\s*\d{4,}"
@@ -671,6 +672,86 @@ def sitemap_catalog_urls(client, base_url, limit=MAX_SITEMAP_CATALOGS):
     return [u for u, _ in ranked if not _SITEMAP_NOISE.search(u)][:limit]
 
 
+# Generic ways a detail page publishes what the catalog cards don't (Issue #395), most specific first.
+# Type: a labelled fact ("Tipo de unidad : Departamento", ccaccia's ficha.aspx; the colon keeps a search
+# form's "Tipo de propiedad" select out), then the page heading read for one type word (Desimone:
+# "<h1>Paternal Departamento ZP-M-57017834 ...</h1>"). Surfaces: labelled facts ("Superficie cubierta
+# propia : 54 m2", "Superficie total: 60 m²"); only read on a page fetched anyway or when cards lack them.
+DETAIL_CANDIDATES = {
+    "property_type": (
+        {"source": "card_text",
+         "regex": r"(?i)tipo\s+de\s+(?:propiedad|unidad|inmueble)\s*:\s*([^:]{1,40})",
+         "transform": "property_type_label"},
+        {"source": "selector_text", "selector": "h1", "transform": "infer_type"},
+    ),
+    "covered_m2": (
+        {"source": "card_text", "regex": r"(?i)superficie\s+cubierta[^:\d]{0,25}:\s*([\d.,]+)\s*m",
+         "transform": "m2"},
+    ),
+    "total_m2": (
+        {"source": "card_text", "regex": r"(?i)superficie\s+total[^:\d]{0,25}:\s*([\d.,]+)\s*m",
+         "transform": "m2"},
+    ),
+}
+DETAIL_SAMPLE = 3          # detail pages fetched to choose the extractors (through the polite client)
+DETAIL_MIN_KIND = 0.9      # card type coverage from which the type needs no detail fetch
+DETAIL_MIN_M2 = 0.5        # card surface coverage from which surfaces need no detail fetch
+DETAIL_MAX_PER_RUN = 60    # same cap as the reviewed specs: a backlog fills over a few runs
+
+
+def _host(url):
+    return (urlsplit(url).hostname or "").removeprefix("www.")
+
+
+def detail_fetch_for(client, score, base_url, sample=DETAIL_SAMPLE):
+    """A ``detail_fetch`` block for what the cards of ``score`` lack (type, surface), or None.
+
+    Fetches up to ``sample`` detail pages (on the site's own host) of listings lacking it and keeps,
+    per field, the first candidate extractor that reads it on at least two thirds of them. Whether
+    the spec is good enough is still decided by the crawl and the quality gates, as for any
+    synthesized spec; this only lets the crawl see what the detail page publishes."""
+    need_type, need_m2 = score.kind < DETAIL_MIN_KIND, score.m2 < DETAIL_MIN_M2
+    if not (need_type or need_m2):
+        return None
+
+    def lacking(pl):
+        return ((need_type and not pl.property_type)
+                or (need_m2 and pl.covered_m2 is None and pl.total_m2 is None))
+
+    todo = [pl for pl in score.listings
+            if lacking(pl) and pl.canonical_url and _host(pl.canonical_url) == _host(base_url)]
+    bodies = []
+    for pl in todo[:sample]:
+        try:
+            resp = client.get(pl.canonical_url)
+        except CrawlBudgetExceeded:
+            raise
+        except Exception:
+            continue
+        body = HTMLParser(resp.text).body if resp.status_code == 200 and resp.text else None
+        if body is not None:
+            bodies.append(body)
+    if not bodies:
+        return None
+    need = math.ceil(len(bodies) * 2 / 3)
+    fields = {}
+    for name, candidates in DETAIL_CANDIDATES.items():
+        if name == "property_type" and not need_type:
+            continue
+        for fs in candidates:
+            if sum(1 for body in bodies if _extract(body, fs, base_url)) >= need:
+                fields[name] = dict(fs)
+                break
+    if "property_type" in fields:
+        targets, any_ok = ["property_type"], False
+    elif need_m2 and fields:
+        targets, any_ok = [n for n in ("covered_m2", "total_m2") if n in fields], True
+    else:
+        return None
+    return {"enabled": True, "only_if_missing": targets, "satisfied_by_any": any_ok,
+            "max_per_run": DETAIL_MAX_PER_RUN, "fields": fields}
+
+
 def synthesize_site(client, base_url, homepage_html):
     """Try the homepage and its likely catalog pages; return (spec, Score, url).
 
@@ -713,4 +794,9 @@ def synthesize_site(client, base_url, homepage_html):
             if resp.status_code == 200:
                 extra.append((url, resp.text))
         consider(extra)
+    spec, score, _url = best
+    if spec and score.listings and "detail_fetch" not in spec:
+        detail = detail_fetch_for(client, score, base_url)
+        if detail:
+            spec["detail_fetch"] = detail
     return best
