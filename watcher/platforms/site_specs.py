@@ -307,6 +307,14 @@ _DESIMONE = {
         "neighborhood": {"source": "selector_text", "selector": "span.titulo", "transform": "neighborhood"},
         "address_block": {"source": "selector_text", "selector": "div.caption > small", "transform": "strip"},
     },
+    # Some card titles are free text with no type ("3 amb Primer piso a refaccionar..."); the detail
+    # page's heading always names it ("Paternal Departamento ZP-M-57017834 ...", Issue #395).
+    "detail_fetch": {
+        "enabled": True,
+        "only_if_missing": ["property_type"],
+        "max_per_run": 60,
+        "fields": {"property_type": {"source": "selector_text", "selector": "h1", "transform": "infer_type"}},
+    },
     "notes": (
         "Sale filter operacion[]=1; zero-based page param pageNum_propiedades (20 per page). "
         "Cards have no operation text, so the sale-only URL is what keeps rentals out."

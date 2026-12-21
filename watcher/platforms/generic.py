@@ -27,6 +27,16 @@ from .base import Adapter, CrawlResult, ParsedListing
 
 _MAX_PAGES = 50
 _MIN_PAGE_BYTES = 5000
+
+
+def _ends_catalog(status):
+    """Whether a non-200 answer past page 1 means "no such page" (a client error such as 404, 410 or
+    400) rather than a page the site would not serve right now: an auth wall or anti-bot (401, 403,
+    407), a timeout or throttle (408, 429), a server error (5xx) or a non-200 success such as an
+    empty 202 (Issue #398)."""
+    return 400 <= status < 500 and status not in (401, 403, 407, 408, 429)
+
+
 _GENERIC_CITIES = {"capital-federal", "buenos-aires", "gran-buenos-aires", "caba"}
 _INTL_NUM_RE = re.compile(r"[\d,.]+")
 
@@ -170,6 +180,12 @@ def _t_property_type_label(text):
     return ""
 
 
+def _t_infer_type(text):
+    """The one property type a free text names (a detail page's heading, "Paternal Departamento
+    ZP-M-57017834 ..."), via ``infer_property_type``: "" when it names none or several."""
+    return infer_property_type(text)
+
+
 def _t_positive_int(text):
     """First integer, but 0 means "not filled in" (some CMSs send rooms: 0), so None."""
     return _t_first_int(text) or None
@@ -179,6 +195,7 @@ _TRANSFORMS = {
     "positive_int": _t_positive_int,
     "tokko_type_code": _t_tokko_type_code,
     "property_type_label": _t_property_type_label,
+    "infer_type": _t_infer_type,
     "price_amount": _t_price_amount,
     "price_amount_intl": _t_price_amount_intl,
     "currency": _t_currency,
@@ -469,7 +486,13 @@ class GenericConfigAdapter(Adapter):
                     if page == 1:
                         result.note = f"{idx} page 1 -> HTTP {resp.status_code}"
                         return result
-                    break  # pagination exhausted
+                    if _ends_catalog(resp.status_code):
+                        break  # pagination exhausted
+                    # Throttled, failing or challenged mid-catalog (dlaurenzano: page 7 of 12 -> 202
+                    # with no body): the pages after it were never seen, so this is no complete
+                    # enumeration and nothing may be delisted from it (Issue #398).
+                    result.note = f"{idx} page {page} -> HTTP {resp.status_code}: rest of the catalog unseen"
+                    return result
                 cards = self.parse_cards(resp.text)
                 substantial = len(resp.text) > _MIN_PAGE_BYTES
                 if not cards and substantial:
