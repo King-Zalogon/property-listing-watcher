@@ -1,9 +1,9 @@
 import { api } from "../api.js";
-import { marketTable } from "../market.js";
+import { marketTable, trendSummary } from "../market.js";
 import { t } from "../i18n.js";
 import { el, fmtDate, num, pct } from "../ui.js";
 import { routeSeq, paintRoute } from "../runtime.js";
-import { freshnessLine } from "../listing-ui.js";
+import { freshnessLine, sparklineSvg } from "../listing-ui.js";
 
 // ---- market (Issue #234) ------------------------------------------------------------
 
@@ -54,7 +54,25 @@ export async function renderMarket(params = new URLSearchParams()) {
       el(
         "td",
         { class: "num", "data-label": t("market.median") },
-        dash(r.median, (v) => `USD ${num(v)}`),
+        dash(r.median, (v) => {
+          const trend = trendSummary(r.trend);
+          // One unit, so the stacked phone layout keeps the value and its line together (Issue #386).
+          return el(
+            "span",
+            { class: "median-cell" },
+            `USD ${num(v)}`,
+            trend
+              ? sparklineSvg(
+                  r.trend,
+                  trend.changePct,
+                  t("market.trend", {
+                    count: num(trend.count),
+                    change: pct(trend.changePct),
+                  }),
+                )
+              : null,
+          );
+        }),
       ),
       el(
         "td",

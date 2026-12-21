@@ -6,6 +6,7 @@ import {
   loadCostAssumptions,
   saveCostAssumptions,
 } from "../cost-prefs.js";
+import { loadCompare } from "../compare.js";
 import { comparableStats } from "../market.js";
 import { agencyFacts, marketPosition, priceSignals } from "../negotiation.js";
 import { distanceText, nearbyPlaces } from "../places.js";
@@ -38,6 +39,7 @@ import {
   badges,
   listingFactsSection,
   stat,
+  compareButton,
 } from "../listing-ui.js";
 
 function listingNav(around) {
@@ -182,6 +184,20 @@ export async function renderListing(id) {
     t("listing.save_note"),
   );
 
+  // Compare from here too (Issue #385): the link shows once two or more listings are picked.
+  const compareLink = el("a", { class: "btn btn-small", id: "compare-open" });
+  const paintCompareLink = (ids) => {
+    compareLink.hidden = ids.length < 2;
+    compareLink.setAttribute("href", `#/compare?ids=${ids.join(",")}`);
+    compareLink.textContent = t("compare.open_n", { count: num(ids.length) });
+  };
+  paintCompareLink(loadCompare());
+  const onCompare = (e) =>
+    document.body.contains(compareLink)
+      ? paintCompareLink(e.detail)
+      : document.removeEventListener("pw-compare", onCompare);
+  document.addEventListener("pw-compare", onCompare);
+
   const chartBox = el("div");
   const card = el(
     "div",
@@ -226,6 +242,8 @@ export async function renderListing(id) {
         t("matches.seen"),
       ),
       dismissBtn,
+      compareButton(m),
+      compareLink,
     ),
     el(
       "div",

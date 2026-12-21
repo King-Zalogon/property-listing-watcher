@@ -424,19 +424,27 @@ export function compareButton(m) {
 export function priceSparkline(points) {
   const trend = priceTrend(points);
   if (!trend) return null;
-  const label = t("matches.trend", {
-    count: num(trend.count),
-    change: pct(trend.changePct),
-  });
+  return sparklineSvg(
+    trend.values,
+    trend.changePct,
+    t("matches.trend", {
+      count: num(trend.count),
+      change: pct(trend.changePct),
+    }),
+  );
+}
+
+// A small line through `values` (oldest first), coloured by its direction, with `label` for screen readers and hover.
+export function sparklineSvg(values, changePct, label) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", `spark ${trend.changePct < 0 ? "down" : "up"}`);
+  svg.setAttribute("class", `spark ${changePct < 0 ? "down" : "up"}`);
   svg.setAttribute("viewBox", "0 0 64 18");
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", label);
   const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
   title.textContent = label;
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", sparkPath(trend.values));
+  path.setAttribute("d", sparkPath(values));
   svg.append(title, path);
   return svg;
 }

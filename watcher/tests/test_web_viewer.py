@@ -271,6 +271,11 @@ def test_the_market_page_shows_each_barrio_and_says_when_there_are_too_few(page,
     expect(table.locator("tr", has_text="Coghlan").locator(".badge-up")).to_contain_text("+3.1%")
     expect(table.locator("tr", has_text="Saavedra")).to_contain_text("—")
     expect(page.locator("main")).to_contain_text("fewer than 10 units")
+    # Issue #384: the path of the weekly median, with words; a barrio without medians draws nothing.
+    expect(vu.locator("svg.spark")).to_have_attribute("aria-label", "5 weeks, -3.3% overall")
+    expect(vu.locator("svg.spark")).to_have_class(re.compile(r"\bdown\b"))
+    expect(table.locator("tr", has_text="Coghlan").locator("svg.spark.up")).to_have_count(1)
+    expect(table.locator("tr", has_text="Saavedra").locator("svg.spark")).to_have_count(0)
 
 
 def test_the_admin_sites_page_shows_run_health_and_members_do_not(open_as, cloud):
@@ -498,6 +503,73 @@ def test_a_compare_link_is_shareable_and_marks_the_cheapest(page, cloud):
     expect(row.locator("td").nth(column - 1)).to_have_class(re.compile(r"\bbest\b"))
     expect(page.locator("table.compare-table thead th").nth(column).locator("a").first).to_have_attribute(
         "href", f"#/listing/{cheapest}")
+
+
+def test_for_you_waits_for_enough_decisions_then_ranks_with_reasons(page, cloud):
+    """Issue #238: with the demo's few decisions the page says how many are missing and keeps cost/m2; with 60
+    decisions (balcony + cheap for the area kept, the rest dismissed) it ranks and says why."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    first = lambda: page.locator("article.match .match-title a").first.get_attribute("href")   # noqa: E731
+    by_cost = first()
+    page.goto(cloud.url + "/#/?sort=affinity")
+    expect(page.locator("#affinity-note")).to_contain_text("more decisions")
+    assert first() == by_cost                                           # not ready: the usual order
+    owner = cloudstack.user_id_for(cloudstack.DEMO_VIEWER[0])
+    cloud.psql(
+        "insert into listings (id, site_id, publication_id, neighborhood, property_type, address_block, status, "
+        "first_seen, rooms, m2, usd_price, cost_per_m2, operation_type, vs_area_pct, balcony) "
+        "select 9400 + g, (select min(id) from sites), 'rk' || g, 'Villa Urquiza', 'Departamento', 'Rank ' || g, "
+        "'active', now(), 2, 50, 80000, 1600, 'sale', case when g % 3 = 0 then 10 else -12 end, g % 2 = 0 "
+        "from generate_series(1, 60) g;"
+        f"insert into user_matches (user_id, listing_id) select '{owner}', 9400 + g from generate_series(1, 60) g;"
+        "insert into triage (listing_id, user_id, seen, dismissed_at, updated_at) "
+        f"select 9400 + g, '{owner}', g % 2 = 0 and g % 3 <> 0, "
+        "case when g % 2 = 0 and g % 3 <> 0 then null else now() end, now() - (g || ' minutes')::interval "
+        "from generate_series(1, 60) g")
+    try:
+        page.goto(cloud.url + "/#/")
+        page.goto(cloud.url + "/#/?sort=affinity")
+        note = page.locator("#affinity-note")
+        expect(note).to_contain_text(re.compile(r"learned in this browser from \d+ of your decisions"))
+        expect(page.locator("article.match .affinity-reasons").first).to_contain_text("For you:")
+        expect(page.locator("article.match .affinity-reasons").first).to_contain_text("with a balcony")
+    finally:
+        cloud.psql("delete from listings where id between 9401 and 9460")
+def test_the_listing_page_can_pick_for_comparison_and_compare_shows_each_history(page, cloud):
+    """Issue #385: pick from two listing pages, open Compare from the second; demo 7002's column draws its history."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.evaluate("localStorage.removeItem('pw-compare')")
+    page.goto(cloud.url + "/#/listing/2")
+    pick = page.locator(".status-line .compare-pick")
+    expect(pick).to_have_text("Compare")
+    expect(page.locator("#compare-open")).to_be_hidden()
+    pick.click()
+    expect(pick).to_have_attribute("aria-pressed", "true")
+    page.goto(cloud.url + "/#/listing/3")
+    other = page.locator(".status-line .compare-pick")
+    expect(other).to_have_attribute("aria-pressed", "false")           # listing 3's own button, not 2's still on screen
+    other.click()
+    link = page.locator("#compare-open")
+    expect(link).to_have_text("Compare (2)")
+    link.click()
+    row = page.locator("table.compare-table tbody tr", has_text="Asking price")
+    expect(row.locator("td").nth(0).locator("svg.spark")).to_have_attribute(
+        "aria-label", "3 asking prices, -6.5% overall")
+    page.evaluate("localStorage.removeItem('pw-compare')")
+def test_on_a_phone_the_filter_chips_keep_their_labels_on_one_line(page, cloud):
+    """Issue #383: at 390px the chips wrap onto rows instead of squeezing each label over two or three lines."""
+    page.set_viewport_size({"width": 390, "height": 844})
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    chips = page.locator(".segmented.chips button")
+    assert chips.count() >= 3
+    for i in range(chips.count()):
+        box = chips.nth(i).bounding_box()
+        assert 44 <= box["height"] <= 52, (chips.nth(i).inner_text(), box)      # one line, a full touch target
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390         # no sideways page scroll
 
 
 def test_flags_only_say_below_expected_and_never_a_price(page, cloud):

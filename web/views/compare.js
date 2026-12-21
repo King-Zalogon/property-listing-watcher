@@ -3,7 +3,13 @@ import { allInHighUsd, closingCosts, monthlyOutlayArs } from "../cost.js";
 import { costParams, loadCostAssumptions } from "../cost-prefs.js";
 import { bestIndex, loadCompare, parseIds, saveCompare } from "../compare.js";
 import { getLang, t } from "../i18n.js";
-import { dealTag, hoodText, marketSince, vsArea } from "../listing-ui.js";
+import {
+  dealTag,
+  hoodText,
+  marketSince,
+  priceSparkline,
+  vsArea,
+} from "../listing-ui.js";
 import { distanceText } from "../places.js";
 import { priceTrend } from "../price-trend.js";
 import { routeSeq, paintRoute, route } from "../runtime.js";
@@ -69,6 +75,7 @@ export async function renderCompare(params) {
         const trend = priceTrend(history.get(m.id));
         return [
           money("USD", m.usd_price),
+          priceSparkline(history.get(m.id)),
           trend
             ? el(
                 "div",
