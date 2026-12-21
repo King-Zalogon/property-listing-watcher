@@ -505,6 +505,28 @@ def test_a_compare_link_is_shareable_and_marks_the_cheapest(page, cloud):
         "href", f"#/listing/{cheapest}")
 
 
+def test_the_listing_page_can_pick_for_comparison_and_compare_shows_each_history(page, cloud):
+    """Issue #385: pick from two listing pages, open Compare from the second; demo 7002's column draws its history."""
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.evaluate("localStorage.removeItem('pw-compare')")
+    page.goto(cloud.url + "/#/listing/2")
+    pick = page.locator(".status-line .compare-pick")
+    expect(pick).to_have_text("Compare")
+    expect(page.locator("#compare-open")).to_be_hidden()
+    pick.click()
+    expect(pick).to_have_attribute("aria-pressed", "true")
+    page.goto(cloud.url + "/#/listing/3")
+    other = page.locator(".status-line .compare-pick")
+    expect(other).to_have_attribute("aria-pressed", "false")           # listing 3's own button, not 2's still on screen
+    other.click()
+    link = page.locator("#compare-open")
+    expect(link).to_have_text("Compare (2)")
+    link.click()
+    row = page.locator("table.compare-table tbody tr", has_text="Asking price")
+    expect(row.locator("td").nth(0).locator("svg.spark")).to_have_attribute(
+        "aria-label", "3 asking prices, -6.5% overall")
+    page.evaluate("localStorage.removeItem('pw-compare')")
 def test_on_a_phone_the_filter_chips_keep_their_labels_on_one_line(page, cloud):
     """Issue #383: at 390px the chips wrap onto rows instead of squeezing each label over two or three lines."""
     page.set_viewport_size({"width": 390, "height": 844})

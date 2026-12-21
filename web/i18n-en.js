@@ -339,6 +339,7 @@ export default {
   "compare.full": "Up to {max} listings can be compared.",
   "compare.bar_one": "1 listing picked to compare: pick another.",
   "compare.bar_many": "{count} listings picked to compare.",
+  "compare.open_n": "Compare ({count})",
   "compare.open": "Compare",
   "compare.clear": "Clear",
   "matches.below_only": "Below expected ({count})",
