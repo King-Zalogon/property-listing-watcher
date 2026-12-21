@@ -548,7 +548,9 @@ def test_the_listing_page_can_pick_for_comparison_and_compare_shows_each_history
     pick.click()
     expect(pick).to_have_attribute("aria-pressed", "true")
     page.goto(cloud.url + "/#/listing/3")
-    page.locator(".status-line .compare-pick").click()
+    other = page.locator(".status-line .compare-pick")
+    expect(other).to_have_attribute("aria-pressed", "false")           # listing 3's own button, not 2's still on screen
+    other.click()
     link = page.locator("#compare-open")
     expect(link).to_have_text("Compare (2)")
     link.click()
