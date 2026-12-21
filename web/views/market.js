@@ -56,7 +56,10 @@ export async function renderMarket(params = new URLSearchParams()) {
         { class: "num", "data-label": t("market.median") },
         dash(r.median, (v) => {
           const trend = trendSummary(r.trend);
-          return [
+          // One unit, so the stacked phone layout keeps the value and its line together (Issue #386).
+          return el(
+            "span",
+            { class: "median-cell" },
             `USD ${num(v)}`,
             trend
               ? sparklineSvg(
@@ -68,7 +71,7 @@ export async function renderMarket(params = new URLSearchParams()) {
                   }),
                 )
               : null,
-          ];
+          );
         }),
       ),
       el(
