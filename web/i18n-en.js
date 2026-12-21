@@ -157,6 +157,7 @@ export default {
   "health.outcome.anomaly": "Anomaly",
   "health.outcome.timed_out": "Timed out",
   "health.outcome.incomplete": "Incomplete",
+  "market.trend": "{count} weeks, {change} overall",
   "market.title": "Market",
   "market.sub":
     "What the agencies we follow show, per barrio: flats, PHs and houses for sale. Each unit counts once even when several agencies list it. Asking prices, not closing prices.",
