@@ -81,6 +81,60 @@ def _no_geocoding_in_cycle(settings, tmp_path):
                         "SNAPSHOT_DIR": str(tmp_path / "snapshots")}      # crawl snapshots (Issue #223) never land in the repo
 
 
+PROXY_VARS = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy")
+
+
+class NetworkBlocked(RuntimeError):
+    """A test tried to reach a host that is not this machine (Issue #382)."""
+
+
+def _is_loopback(address):
+    import ipaddress
+
+    host = address[0] if isinstance(address, tuple) else address
+    if host in ("localhost", ""):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """The suite runs offline (Issue #382): every outbound connection that is not loopback fails at once and names
+    its host. The local Supabase emulator, PostgREST and Chromium stay reachable. The proxy variables are cleared too,
+    so a stray call cannot slip out through a local proxy. A test that needs a real site stubs it instead."""
+    import socket
+
+    for name in PROXY_VARS:
+        monkeypatch.delenv(name, raising=False)
+    real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
+
+    blocked = []
+
+    def guard(sock, address):
+        if sock.family in (socket.AF_INET, socket.AF_INET6) and not _is_loopback(address):
+            blocked.append(f"{address[0]}:{address[1]}")
+            raise NetworkBlocked(f"a test tried to reach {address[0]}:{address[1]}; stub the call instead")
+
+    def connect(sock, address):
+        guard(sock, address)
+        return real_connect(sock, address)
+
+    def connect_ex(sock, address):
+        guard(sock, address)
+        return real_connect_ex(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    yield blocked
+    # Code under test may catch the error and fall back (a stale FX rate, say): the attempt still fails the test.
+    # A test that checks the guard itself clears the list.
+    if blocked:
+        pytest.fail(f"the test tried to reach the internet: {', '.join(blocked)}", pytrace=False)
+
+
 @pytest.fixture(autouse=True)
 def _no_cloud_retry_wait(monkeypatch):
     """The cloud client retries a dropped connection after a few seconds (Issue #365): no waiting in tests."""

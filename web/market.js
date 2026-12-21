@@ -2,6 +2,14 @@
 // (watcher/market/index.py); this picks each barrio's latest week and its change against `back` weeks
 // earlier. A median is null under 10 units, so the change is null too.
 
+// The words for a barrio's median path ("8 weeks, -3.3%"), or null under two medians (Issue #384).
+export function trendSummary(values) {
+  if (!values || values.length < 2) return null;
+  const first = values[0],
+    last = values[values.length - 1];
+  return { count: values.length, changePct: ((last - first) / first) * 100 };
+}
+
 export function marketTable(rows, back = 4, kind = "") {
   const byBarrio = new Map();
   for (const r of rows) {
@@ -36,6 +44,11 @@ export function marketTable(rows, back = 4, kind = "") {
       cutShare: num(latest.cut_share),
       cutMedianPct: num(latest.cut_median_pct),
       domDays: num(latest.dom_median_days),
+      // The path of the weekly median, oldest first; weeks without one (under the minimum of units) are skipped.
+      trend: weeks
+        .map((w) => num(w.usd_m2_median))
+        .filter((v) => v !== null)
+        .reverse(),
     });
   }
   return out.sort(
