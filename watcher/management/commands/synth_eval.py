@@ -4,7 +4,7 @@
 
 Each saved catalog page in watcher/tests/fixtures is parsed twice: by its
 real adapter (ground truth) and by a spec the synthesizer builds with no
-knowledge of the platform. Reports, per page, listing count recall, price
+knowledge of the platform. Reports, per page, identity precision and recall, price/currency
 agreement and m² coverage. Use it to improve synth.py heuristics and to
 check a change doesn't regress other sites.
 """
@@ -21,12 +21,13 @@ class Command(BaseCommand):
 
     def handle(self, *args, **opts):
         rows = evaluate()
-        self.stdout.write(f"{'page':28} {'truth':>5} {'found':>5} {'recall':>6} {'prices':>6} {'m2':>5}  card selector")
+        self.stdout.write(
+            f"{'page':28} {'truth':>5} {'found':>5} {'prec':>6} {'recall':>6} {'prices':>6} {'m2':>5}  card selector")
         for r in rows:
-            self.stdout.write(f"{r.page:28} {r.truth:5} {r.found:5} {r.recall:6.0%} {r.price_agree:6.0%} "
-                              f"{r.m2:5.0%}  {r.card_selector or '-'}")
+            self.stdout.write(f"{r.page:28} {r.truth:5} {r.found:5} {r.precision:6.0%} {r.recall:6.0%} "
+                              f"{r.price_agree:6.0%} {r.m2:5.0%}  {r.card_selector or '-'}")
             if opts["verbose"] and r.spec:
                 for name, fs in r.spec["fields"].items():
                     self.stdout.write(f"      {name:15} {fs}")
-        mean = sum(r.recall * r.price_agree for r in rows) / len(rows)
-        self.stdout.write(self.style.SUCCESS(f"overall (mean recall x price agreement): {mean:.0%}"))
+        mean = sum(r.precision * r.recall * r.price_agree for r in rows) / len(rows)
+        self.stdout.write(f"overall (mean precision x recall x price agreement): {mean:.0%}")

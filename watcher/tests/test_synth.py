@@ -1,11 +1,13 @@
 """Config synthesizer for unknown sites (onboarding/synth.py) + its wiring
 into triage. The evaluation over saved pages is a regression guard: a change
 to the heuristics must keep every known page at full recall and prices."""
+from types import SimpleNamespace
+
 import pytest
 
 from watcher.models import Platform, RosterCandidate, Site, SiteConfig
 from watcher.onboarding import synth
-from watcher.onboarding.eval import evaluate
+from watcher.onboarding.eval import agreement, evaluate
 
 from .conftest import FakeResponse, fixture
 
@@ -17,6 +19,7 @@ ISSUE_112_PAGES = {
 
 def test_synthesizer_matches_every_known_adapter():
     for row in evaluate():
+        assert row.precision == 1.0, f"{row.page}: unexpected publications"
         assert row.recall == 1.0, f"{row.page}: found {row.found} of {row.truth}"
         assert row.price_agree == 1.0, f"{row.page}: prices disagree"
         if row.page in ISSUE_112_PAGES:
@@ -356,3 +359,30 @@ def test_infer_type_transform():
         "Departamento")
     assert _TRANSFORMS["infer_type"]("Paternal Cochera DGA7970658 Camarones al 1400") == "Cochera"
     assert _TRANSFORMS["infer_type"]("Casa o PH en venta") == ""                  # ambiguous: no type
+
+
+def test_synth_agreement_checks_identity_price_and_currency_together():
+    def item(key, price, currency="USD", url=""):
+        return SimpleNamespace(publication_id=key, canonical_url=url, native_price=price, native_currency=currency)
+
+    base = "https://example.org/"
+    a, b = item("a", 10), item("b", 20)
+    truth = [a, b]
+    assert agreement(truth, [b, a], base) == (1, 1, 1)
+    assert agreement(truth, [item("x", 10), item("y", 20)], base) == (0, 0, 0)
+    assert agreement(truth, [item("a", 20), item("b", 10)], base) == (1, 1, 0)
+    assert agreement(truth, [a, item("b", 20, "ARS")], base) == (1, 1, 0.5)
+    assert agreement(truth, [a, a], base) == (0, 0, 0)
+    assert agreement(truth, [a], base) == (1, 0.5, 0.5)
+    assert agreement(truth, [a, b, item("c", 30)], base) == (2 / 3, 1, 1)
+    assert agreement([item("a", None)], [a], base) == (1, 1, 0)
+    assert agreement([], [], base) == (0, 0, 0)
+    assert agreement([item("1", 10, url="/p?id=1")],
+                     [item("other", 10, url=base + "p?id=1#photos")], base) == (1, 1, 1)
+    assert agreement([item("1", 10, url="/p?id=1")],
+                     [item("other", 10, url="/p?id=2")], base) == (0, 0, 0)
+    aliases = [item("a", 10, url="/first"), item("a", 10, url="/second")]
+    assert agreement(aliases, aliases, base) == (0, 0, 0)
+    linked = [item("a", 10, url="/a"), item("b", 20, url="/b")]
+    conflicting = [item("a", 10, url="/b"), item("b", 20, url="/a")]
+    assert agreement(linked, conflicting, base) == (0, 0, 0)
