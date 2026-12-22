@@ -33,6 +33,7 @@ class Command(BaseCommand):
     help = "Crawl enabled sites, record observations, detect changes/delistings."
 
     def add_arguments(self, parser):
+        parser.add_argument("--full-catalog", action="store_true", help="Ignore staging and conditional GETs.")
         parser.add_argument("--site", help="Limit to one site by name (substring).")
         parser.add_argument(
             "--no-fx", action="store_true", help="Skip FX fetch (ARS not converted)."
@@ -114,6 +115,7 @@ class Command(BaseCommand):
         # boundary between two agencies too — the hard cross-agency rule.
         fetcher = build_fetcher()
         fetcher.watch_run_id = run.pk
+        fetcher.full_catalog = options.get("full_catalog", False)
         try:
             for site in sites:
                 run.current_site = site.name

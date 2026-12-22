@@ -264,6 +264,8 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
         report.http_error_count = telemetry.http_error_count
         report.last_progress = telemetry.last_progress
         report.quality_metrics = {
+            "transferred_bytes": telemetry.transferred_bytes,
+            "validated_pages": telemetry.validated_pages,
             "requests_attempted": telemetry.requests_attempted,
             "retry_count": telemetry.retry_count,
             "http_errors": telemetry.http_error_count,
@@ -319,7 +321,7 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
         min_duration_baseline=settings.WATCHER["QUALITY_DURATION_MIN_BASELINE"],
     )
     report.quality_verdict = quality.verdict
-    report.quality_metrics = quality.metrics
+    report.quality_metrics.update(quality.metrics)
     drift_row = _observe_drift(site, telemetry, clean=quality.verdict == "ok")
     metrics = quality.metrics
     metric_note = (
@@ -418,6 +420,9 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
             reason = "incomplete enumeration: delisting skipped"
             report.note = (report.note + " | " if report.note else "") + reason
 
+        journal = getattr(adapter, "journal", None)
+        if journal and journal.cache and not journal.skipped and result.complete and quality.verdict == "ok":
+            journal.cache.commit()
         CatalogStage.objects.filter(site=site).delete()
         if run_id:
             CatalogCommit.objects.create(site=site, run_id=run_id, seen=report.seen, complete=result.complete)
@@ -429,6 +434,7 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
             health.probation_runs_left -= 1
         health.save()
 
-    if result.complete and quality.verdict == "ok" and not getattr(getattr(adapter, "journal", None), "skipped", []):
+    partial_capture = (journal and journal.skipped) or (telemetry and telemetry.validated_pages)
+    if result.complete and quality.verdict == "ok" and not partial_capture:
         _keep_snapshot(site, telemetry, "good", report)
     return report

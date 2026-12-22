@@ -71,3 +71,27 @@ and 300 seconds within the site window. Repair discovery and proposal validation
 share another ceiling of 24 attempts and 180 seconds within the remaining time.
 Nested limits include retries and redirects. No wait starts past the optional
 deadline. As for catalogs, an in-flight request may finish after the deadline.
+
+## Incremental catalogs (#413)
+
+Apply Django migration 0046 locally (`python manage.py migrate`). Eligible public
+catalog GETs through SiteClient revalidate ETag or Last-Modified. The cache stores
+normalized rows, pagination metadata and a validator for up to 200 pages or 8 MiB
+per site. Its key covers the source configuration, parser revision, exact request
+URL and representation headers. No POST, private, cookie-dependent, redirected
+or unrecognized Vary response is reused. Each page still needs a paced request.
+All pages are checked, even when page one is unchanged.
+
+A missing, invalid or contradictory 304 triggers an unconditional request.
+Potential misses after a reused page force full reconciliation before delisting.
+An otherwise undetectably broken validator can delay updates until the weekly
+full read. The scheduled operator can request one earlier with the
+`--full-catalog` flag of `run_watch` (live traffic, skips staged prefixes too).
+A bodyless validation does not replace the last good snapshot.
+
+Compare `crawl_report` request totals, transferred response body bytes (including
+robots, retries and detail requests, excluding headers), validated pages and
+elapsed percentiles separately. Transfer sample counts exclude legacy runs.
+The offline Tokko fixture produced 40 rows from 4 requests in both cases.
+A cold read transferred 166,308 body bytes and a warm read 22 (robots only).
+Mock transport disables pacing, so elapsed time there cannot predict live speed.
