@@ -151,7 +151,7 @@ def test_generic_crawl_stops_when_pages_repeat():
 
     result = GenericConfigAdapter(SimpleNamespace(base_url="https://x", platform="other"), Same(), spec=spec).crawl()
     assert len(calls) == 2                      # page 1, then page 2 added nothing new -> stop
-    assert len(result.listings) == 9 and result.complete
+    assert len(result.listings) == 9 and not result.complete  # duplicate pages cannot prove absence
 
 
 @pytest.mark.parametrize("html, expected", [

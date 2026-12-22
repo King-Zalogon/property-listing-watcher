@@ -29,6 +29,7 @@ from ..fetch.robots import RobotsPolicy
 from ..models import Currency, Platform
 from ..normalize import infer_property_type, normalize_neighborhood, normalize_operation
 from .base import Adapter, CrawlResult, ParsedListing
+from .catalog import read_page
 
 _XINTEL_BASE = "https://xintelapi.com.ar/"
 _XINTEL_ROBOTS_URL = _XINTEL_BASE + "robots.txt"
@@ -190,23 +191,28 @@ class XintelAdapter(Adapter):
             availability=availability,
         )
 
+    def _catalog_page(self, body):
+        try:
+            result = json.loads(body)["resultado"]
+            items = result["fichas"]
+            total = result.get("datos", {}).get("cantidadFichas")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return [], {"invalid": True}
+        rows = [self._build_listing(raw) for raw in items or []]
+        return [r for r in rows if r is not None], {"total": total, "empty": not items}
+
     def crawl(self):
         result = CrawlResult()
         seen = set()
         page = 0
         total_expected = None
         while page < _MAX_PAGES:
-            resp = self._fetch_page(page)
+            resp = read_page(self, page, self._catalog_page, request=lambda page=page: self._fetch_page(page))
             result.pages_fetched += 1
-            if resp.status_code != 200:
-                result.note = f"page {page} returned HTTP {resp.status_code}"
+            if resp.status != 200:
+                result.note = f"page {page} returned HTTP {resp.status}"
                 return result
-            try:
-                payload = json.loads(resp.text)
-                resultado = payload["resultado"]
-                fichas = resultado["fichas"]
-                datos = resultado.get("datos", {})
-            except (ValueError, KeyError, TypeError):
+            if resp.meta.get("invalid"):
                 # Confirmed live (Prompt #13): past the last real page, the API
                 # does NOT reliably return a clean empty result -- it can
                 # return a differently-shaped (or malformed) body instead. If
@@ -222,21 +228,20 @@ class XintelAdapter(Adapter):
                 return result
 
             if page == 0:
-                total_expected = datos.get("cantidadFichas")
-                if total_expected not in (0, None) and not fichas:
+                total_expected = resp.meta["total"]
+                if total_expected not in (0, None) and resp.meta["empty"]:
                     result.anomaly = True
                     result.note = (
                         f"page 0: API reports {total_expected} listings but returned none"
                     )
                     return result
 
-            if not fichas:
-                result.complete = True
+            if resp.meta["empty"]:
+                result.complete = total_expected is None or len(seen) >= total_expected
                 return result
 
-            for raw in fichas:
-                pl = self._build_listing(raw)
-                if pl is not None and pl.publication_id not in seen:
+            for pl in resp.rows:
+                if pl.publication_id not in seen:
                     seen.add(pl.publication_id)
                     result.listings.append(pl)
 
