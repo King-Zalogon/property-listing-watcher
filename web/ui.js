@@ -55,20 +55,30 @@ export function safeUrl(url) {
   }
 }
 
+// Reuse the formatter across cards while respecting live language changes.
+const numberFormats = new Map();
+function numberFormat(maximumFractionDigits) {
+  const locale = getLocale();
+  const key = `${locale}:${maximumFractionDigits}`;
+  if (!numberFormats.has(key)) {
+    numberFormats.set(
+      key,
+      new Intl.NumberFormat(locale, { maximumFractionDigits }),
+    );
+  }
+  return numberFormats.get(key);
+}
+
 export function num(v) {
   return v === null || v === undefined || v === ""
     ? "—"
-    : new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 0 }).format(
-        Number(v),
-      );
+    : numberFormat(0).format(Number(v));
 }
 
 export function dec(v) {
   return v === null || v === undefined || v === ""
     ? "—"
-    : new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 2 }).format(
-        Number(v),
-      );
+    : numberFormat(2).format(Number(v));
 }
 
 export function money(currency, v) {

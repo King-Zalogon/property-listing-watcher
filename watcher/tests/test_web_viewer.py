@@ -598,11 +598,14 @@ def test_an_inferred_barrio_is_marked(page, cloud):
     expect(page.locator("p.sub")).to_contain_text("Villa Urquiza (inferred from the block)")
 
 
-def test_listing_page_chart_and_note(page, cloud):
+@pytest.mark.parametrize(("width", "view_box"), [(617, "0 0 360 220"), (618, "0 0 720 240")])
+def test_listing_page_chart_and_note(page, cloud, width, view_box):
+    page.set_viewport_size({"width": width, "height": 860})
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/listing/2")
     page.wait_for_selector(".price-chart svg")
+    assert page.locator(".price-chart svg").get_attribute("viewBox") == view_box
     assert page.locator(".price-chart svg circle.marker").count() == 3
     page.fill("#note", "Call Monday")
     page.get_by_role("button", name="Save note").click()
