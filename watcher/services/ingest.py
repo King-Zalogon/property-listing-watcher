@@ -260,6 +260,7 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
     # A timeout is an incomplete observation, never evidence that listings
     # disappeared or that a parser is broken (including during probation).
     if report.timed_out:
+        _keep_snapshot(site, telemetry, "failed", report)
         health.save(update_fields=["last_run_at"])
         return report
 
