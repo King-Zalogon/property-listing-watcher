@@ -385,6 +385,9 @@ def user_id_for(email):
 class _GatewayHandler(BaseHTTPRequestHandler):
     sb = None  # set per stack
     protocol_version = "HTTP/1.1"
+    # Headers and body are separate writes. On reused HTTP/1.1 sockets,
+    # Nagle can hold a small body until the delayed header ACK (~40 ms).
+    disable_nagle_algorithm = True
 
     def log_message(self, *args):
         pass
