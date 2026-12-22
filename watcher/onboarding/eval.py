@@ -78,11 +78,20 @@ def agreement(truth, found, base):
     """Match only unambiguous pairs within one site, retaining query-based identities."""
     expected = _identities(truth, base)
     actual = _identities(found, base)
+    # A duplicated publication ID cannot become two independent matches
+    # through distinct URL aliases, even if both sets contain those links.
+    def repeated_ids(index):
+        return {pos for (kind, _), positions in index.items()
+                if kind == "id" and len(positions) > 1 for pos in positions}
+
+    invalid_truth, invalid_found = repeated_ids(expected), repeated_ids(actual)
     forward, reverse = defaultdict(set), defaultdict(set)
     for key in expected.keys() & actual.keys():
         if len(expected[key]) == len(actual[key]) == 1:
             i, = expected[key]
             j, = actual[key]
+            if i in invalid_truth or j in invalid_found:
+                continue
             forward[i].add(j)
             reverse[j].add(i)
 

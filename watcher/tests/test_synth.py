@@ -381,3 +381,8 @@ def test_synth_agreement_checks_identity_price_and_currency_together():
                      [item("other", 10, url=base + "p?id=1#photos")], base) == (1, 1, 1)
     assert agreement([item("1", 10, url="/p?id=1")],
                      [item("other", 10, url="/p?id=2")], base) == (0, 0, 0)
+    aliases = [item("a", 10, url="/first"), item("a", 10, url="/second")]
+    assert agreement(aliases, aliases, base) == (0, 0, 0)
+    linked = [item("a", 10, url="/a"), item("b", 20, url="/b")]
+    conflicting = [item("a", 10, url="/b"), item("b", 20, url="/a")]
+    assert agreement(linked, conflicting, base) == (0, 0, 0)
