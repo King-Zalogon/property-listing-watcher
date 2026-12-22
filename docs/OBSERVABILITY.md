@@ -54,3 +54,20 @@ Last success uses the parent run start. Causes are evidence-based hints, not dia
 Elapsed percentiles use nearest ranks over positive samples. HTTP errors include only
 measured runs. Field estimates use rounded parsed coverage (legacy fallback to unique
 valid rows). Each field reports rows and runs measured, so zero rows means unknown.
+
+## Detail refresh (#412)
+
+Apply local migration 0045 with `python manage.py migrate`. After complete discovery
+and resume validation, generic adapters fill missing fields only. New detail targets
+precede retries. DetailRefresh stores normalized facts locally for 30 days and
+tracks missing targets, the last successful extraction and a fingerprint of the
+URL, extractor rules and version. Legacy markers without this fingerprint are due
+for validation. Empty and failed responses retry after 6 hours, doubling up to
+7 days. Changed extractors or URLs invalidate reuse. The historical observations
+are preserved.
+
+The detail phase uses at most 60 wire attempts or the lower configured limit
+and 300 seconds within the site window. Repair discovery and proposal validation
+share another ceiling of 24 attempts and 180 seconds within the remaining time.
+Nested limits include retries and redirects. No wait starts past the optional
+deadline. As for catalogs, an in-flight request may finish after the deadline.

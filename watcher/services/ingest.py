@@ -17,6 +17,7 @@ from ..models import (
     CatalogCommit,
     CatalogStage,
     Currency,
+    DetailRefresh,
     Listing,
     ListingStatus,
     Observation,
@@ -27,6 +28,7 @@ from ..normalize import address_block_key, compute_cost_per_m2
 from ..platforms import catalog
 from ..platforms.attributes import attribute_coverage
 from ..platforms.base import Adapter
+from ..platforms.generic import GenericConfigAdapter
 from ..platforms.registry import resolve_adapter
 from . import drift, lifecycle, site_quality
 from .changes import apply_delisting, detect_price_change
@@ -231,11 +233,15 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
                 adapter = build_adapter(site, client)
                 result = catalog.walk(adapter) if isinstance(adapter, Adapter) else adapter.crawl()
                 telemetry.check_deadline()
+                if isinstance(adapter, GenericConfigAdapter):
+                    adapter.refresh_details(result)
         else:
             if client is None:
                 client = SiteClient(fetcher, site)
             adapter = build_adapter(site, client)
             result = catalog.walk(adapter) if isinstance(adapter, Adapter) else adapter.crawl()
+            if isinstance(adapter, GenericConfigAdapter):
+                adapter.refresh_details(result)
     except CrawlBudgetExceeded as exc:
         from ..platforms.base import CrawlResult
 
@@ -372,6 +378,9 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
         for pl in quality.accepted:
             seen_ids.add(pl.publication_id)
             listing, created, prev_status = _upsert_listing(site, pl)
+            update = getattr(adapter, "detail_updates", {}).get(pl.publication_id)
+            if update:
+                DetailRefresh.objects.update_or_create(listing=listing, defaults=update)
             old_obs = None if created else listing.observations.first()
             new_obs = _create_observation(listing, pl, fx)
             lifecycle.record_scrape(listing, created=created, previous_status=prev_status,

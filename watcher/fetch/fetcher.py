@@ -77,6 +77,8 @@ class Fetcher:
         self._last_request = 0.0
         self.pacer = HostPacer(delay_seconds)   # per-host Crawl-delay and adaptive backoff (Issue #251)
         self._crawl_telemetry = None
+        self._limits = []
+        self.site_seconds_left = {}
 
     @contextmanager
     def crawl_context(self, site, budget_seconds):
@@ -90,13 +92,39 @@ class Fetcher:
         try:
             yield telemetry
         finally:
+            self.site_seconds_left[getattr(site, "pk", None)] = max(0, telemetry.deadline - time.monotonic())
             self._crawl_telemetry = previous
 
+    @contextmanager
+    def optional_budget(self, seconds, attempts):
+        """Nested detail/repair limits count wire attempts, including redirects and retries."""
+        deadline = time.monotonic() + seconds
+        if self._crawl_telemetry is not None:
+            deadline = min(deadline, self._crawl_telemetry.deadline)
+        self._limits.append([deadline, attempts])
+        try:
+            yield
+        finally:
+            self._limits.pop()
+
+    def _check_optional(self, wait=0):
+        for deadline, remaining in self._limits:
+            if remaining <= 0 or time.monotonic() + wait >= deadline:
+                raise CrawlBudgetExceeded("optional request budget exhausted")
+
+    def _wait(self, seconds):
+        self._check_optional(seconds)
+        time.sleep(seconds)
+
     def _before_request(self):
+        self._check_optional()
         if self._crawl_telemetry is not None:
             self._crawl_telemetry.check_deadline()
 
     def _record_request_attempt(self):
+        self._check_optional()
+        for limit in self._limits:
+            limit[1] -= 1
         telemetry = self._crawl_telemetry
         if telemetry is None:
             return None
@@ -125,7 +153,7 @@ class Fetcher:
         if url is not None:
             wait = max(wait, self.pacer.wait_seconds(_site_host(url)))
         if wait > 0:
-            time.sleep(wait)
+            self._wait(wait)
 
     def _note_answer(self, url, resp, started):
         """Feed the host pacer (status, how long it took, Retry-After) and keep the crawl's first page shape."""
@@ -161,7 +189,7 @@ class Fetcher:
                 if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
                     if telemetry is not None:
                         telemetry.retry_count += 1
-                    time.sleep(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
+                    self._wait(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
                     continue
                 self._record_request_progress(telemetry)
                 snapshots.record(telemetry, "GET", url, resp)
@@ -175,7 +203,7 @@ class Fetcher:
                 if attempt < self.max_retries:
                     if self._crawl_telemetry is not None:
                         self._crawl_telemetry.retry_count += 1
-                    time.sleep(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
+                    self._wait(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
         raise last_exc
 
     def _send_get(self, url, headers, redirect_guard=None):
@@ -232,7 +260,7 @@ class Fetcher:
                 if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
                     if telemetry is not None:
                         telemetry.retry_count += 1
-                    time.sleep(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
+                    self._wait(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
                     continue
                 self._record_request_progress(telemetry)
                 snapshots.record(telemetry, "POST", url, resp, payload)
@@ -246,7 +274,7 @@ class Fetcher:
                 if attempt < self.max_retries:
                     if self._crawl_telemetry is not None:
                         self._crawl_telemetry.retry_count += 1
-                    time.sleep(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
+                    self._wait(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
         raise last_exc
 
     def close(self):

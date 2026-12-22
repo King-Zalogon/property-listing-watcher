@@ -951,3 +951,15 @@ class CatalogCommit(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["site", "run"], name="unique_catalog_commit")]
+
+
+class DetailRefresh(models.Model):
+    """Local enrichment cache, independent of catalog presence and published attributes."""
+
+    listing = models.OneToOneField(Listing, on_delete=models.CASCADE)
+    version = models.CharField(max_length=64)
+    last_success = models.DateTimeField(null=True)
+    missing = models.JSONField(default=list)
+    facts = models.JSONField(default=dict)
+    failures = models.PositiveIntegerField(default=0)
+    retry_at = models.DateTimeField()
