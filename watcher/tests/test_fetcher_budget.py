@@ -63,3 +63,35 @@ def test_retries_are_counted_and_progress_logs_never_include_query_values(
     assert "do-not-log" not in caplog.text and "secret" not in caplog.text
     assert '"event": "site_crawl_progress"' in caplog.text
     fetcher.close()
+
+
+def test_nested_optional_limits_include_redirects_retries_and_waits(monkeypatch):
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        if request.url.path == "/start":
+            return httpx.Response(302, headers={"Location": "/next"})
+        return httpx.Response(503)
+
+    with Fetcher("test", delay_seconds=0, guard=lambda url: None,
+                 transport=httpx.MockTransport(respond)) as fetcher:
+        with fetcher.optional_budget(180, 2), fetcher.optional_budget(300, 60):
+            with pytest.raises(CrawlBudgetExceeded):
+                fetcher.get("https://example.test/start")
+        assert calls == ["/start", "/next"]
+        monkeypatch.setattr(time, "sleep", lambda seconds: pytest.fail("must defer rather than sleep past deadline"))
+        with fetcher.optional_budget(1, 10), pytest.raises(CrawlBudgetExceeded):
+            fetcher._wait(5)
+
+
+def test_repair_skips_when_catalog_spent_site_budget():
+    from watcher.services.config_repair import propose_repair
+
+    with Fetcher("test", delay_seconds=0) as fetcher:
+        site = _Site()
+        site.pk = 1
+        with fetcher.crawl_context(site, 0):
+            pass
+        proposal, reason = propose_repair(site, fetcher)
+        assert proposal is None and "no remaining site budget" in reason

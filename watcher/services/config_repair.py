@@ -12,6 +12,7 @@ A proposal that passes the objective gates (complete crawl, services/site_qualit
 of the stored listings) is applied automatically and the site resumes on probation (Issue #131);
 any other waits for the user, who applies or dismisses it from the Matches page banner.
 """
+from contextlib import nullcontext
 from datetime import timedelta
 from urllib.parse import urlsplit
 
@@ -120,6 +121,15 @@ def _reviewed_spec(site):
 def propose_repair(site, fetcher, proactive=False):
     """Look for a working config; returns (ConfigProposal | None, message). ``proactive``: the site still runs
     (structure drift + degradation), so a replacement is kept only if it beats the current parse on evidence."""
+    remaining = getattr(fetcher, "site_seconds_left", {}).get(site.pk, settings.WATCHER["SITE_CRAWL_BUDGET_SECONDS"])
+    if remaining <= 0:
+        return None, "no remaining site budget for repair"
+    budget = getattr(fetcher, "optional_budget", None)
+    with budget(min(remaining, 180), 24) if budget else nullcontext():
+        return _propose(site, fetcher, proactive)
+
+
+def _propose(site, fetcher, proactive):
     SiteHealth.objects.filter(site=site).update(repair_checked_at=timezone.now())
     client = SiteClient(fetcher, site)
     reviewed = _reviewed_spec(site)

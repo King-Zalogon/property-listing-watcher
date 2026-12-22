@@ -9,12 +9,17 @@ embedded in the page: ``json.selector`` + ``json.path``, fields read with ``sour
 import copy
 import json
 import re
+from contextlib import nullcontext
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
+import httpx
 from django.utils import timezone
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
+from ..fetch.fetcher import CrawlBudgetExceeded, RobotsDisallowed
+from ..fetch.netguard import BlockedTarget
 from ..geo.barrios import fold
 from ..normalize import (
     infer_property_type,
@@ -24,7 +29,7 @@ from ..normalize import (
     parse_price,
 )
 from .base import Adapter, CrawlResult, ParsedListing
-from .catalog import read_page
+from .catalog import digest, read_page
 
 _MAX_PAGES = 50
 _MIN_PAGE_BYTES = 5000
@@ -562,84 +567,95 @@ class GenericConfigAdapter(Adapter):
                            + "; ".join(holes))
         result.complete = not holes
 
-        # Detail enrichment: only where a card lacks a needed minimal field, and
-        # only on a complete enumeration (no *unnecessary* detail fetches).
-        detail = self.spec.get("detail_fetch") or {}
-        if detail.get("enabled") and result.complete and not result.anomaly:
-            self._enrich(result.listings, detail)
+        if not hasattr(self, "journal"):
+            self.refresh_details(result)
         return result
 
-    def _enrich(self, listings, detail):
-        """Fetch the detail page of the listings whose card lacks a needed field, **once per
-        listing**: a listing already detail-fetched on an earlier run reuses what that run stored
-        (owner data, 2026-10-10: refetching every page on every crawl is what kept Migliorisi's
-        ~780 listings without a surface). ``max_per_run`` caps the fetches of one run, newest
-        listings first, so a large backlog fills over a few runs inside the site's time budget.
-        ``satisfied_by_any``: one of the ``only_if_missing`` fields is enough (covered OR total m²)."""
-        targets = detail.get("only_if_missing", [])
+    def refresh_details(self, result):
+        """Optional work starts only after the catalog and any resume checks."""
+        detail = self.spec.get("detail_fetch") or {}
+        if not (result.complete and not result.anomaly and detail.get("enabled")):
+            return
+        limit = detail.get("max_per_run")
+        cap = 60 if limit is None else min(60, max(0, int(limit)))
+        fetcher = getattr(self.client, "fetcher", None)
+        budget = getattr(fetcher, "optional_budget", None)
+        with budget(300, cap) if budget else nullcontext():
+            self._enrich(result.listings, detail, cap)
+
+    def _enrich(self, listings, detail, cap):
+        from ..models import DetailRefresh
+
+        targets = detail.get("only_if_missing") or list(detail.get("fields", {}))
         fields = detail.get("fields", {})
         any_ok = detail.get("satisfied_by_any", False)
-        cap = detail.get("max_per_run")
-        stored = self._stored_details(listings)
-
-        def satisfied(pl):
-            if not targets:
-                return False
-            have = [self._has_field(pl, t) for t in targets]
-            return any(have) if any_ok else all(have)
-
+        now = timezone.now()
+        self.detail_updates = {}
+        stored = {}
+        if getattr(self.site, "pk", None):
+            stored = {r.listing.publication_id: r for r in
+                      DetailRefresh.objects.filter(listing__site=self.site,
+                                                   listing__publication_id__in=[p.publication_id for p in listings])
+                      .select_related("listing")}
         todo = []
         for pl in listings:
-            if satisfied(pl) or not pl.canonical_url:
+            needed = [key for key in targets if not self._has_field(pl, key)]
+            if not needed or (any_ok and len(needed) < len(targets)) or not pl.canonical_url:
                 continue
-            known = stored.get(pl.publication_id)
-            if known is not None:
-                for fname, value in known["values"].items():
-                    self._apply_detail_field(pl, fname, value)
-                pl.attribute_sources = {**(pl.attribute_sources or {}), "detail_fetched": known["when"]}
-                continue                      # fetched before: never again, found or not
-            todo.append(pl)
-        for pl in todo[:cap] if cap is not None else todo:
-            resp = self.client.get(pl.canonical_url)
-            if resp.status_code != 200:
-                continue
-            body = HTMLParser(resp.text).body
-            if body is None:
-                continue
-            for fname, fs in fields.items():
-                value = _extract(body, fs, self.site.base_url)
-                if value:
-                    self._apply_detail_field(pl, fname, value)
-            pl.attribute_sources = {**(pl.attribute_sources or {}),
-                                    "detail_fetched": timezone.now().date().isoformat()}
+            version = digest([1, fields, targets, any_ok, detail.get("version"), pl.canonical_url])
+            old = stored.get(pl.publication_id)
+            if old and old.version == version:
+                if old.last_success and now - old.last_success < timedelta(days=30):
+                    for key, value in old.facts.items():
+                        if key in ("covered_m2", "total_m2"):
+                            value = Decimal(value)
+                        self._apply_detail_field(pl, key, value)
+                    pl.attribute_sources["detail_fetched"] = old.last_success.date().isoformat()
+                still_missing = [key for key in targets if not self._has_field(pl, key)]
+                if not still_missing or (any_ok and len(still_missing) < len(targets)):
+                    continue
+                if old.failures and now < old.retry_at:
+                    continue
+                failures = old.failures
+            else:
+                failures = 0
+            todo.append((pl, version, failures, old))
 
-    def _stored_details(self, listings):
-        """{publication_id: {"when", "values"}} for this site's listings whose detail page an
-        earlier run fetched (their latest observation is marked ``detail_fetched``)."""
-        if not getattr(self.site, "pk", None):
-            return {}                         # a dry run on an unsaved site: nothing stored
-        from ..models import Observation
-
-        ids = [pl.publication_id for pl in listings if pl.publication_id]
-        out = {}
-        rows = (Observation.objects.filter(listing__site=self.site, listing__publication_id__in=ids)
-                .order_by("listing_id", "-scraped_at")
-                .values("listing__publication_id", "listing__address_block", "listing__property_type",
-                        "covered_m2", "total_m2", "attribute_sources"))
-        for row in rows:
-            pid = row["listing__publication_id"]
-            if pid in out:
-                continue                      # only the latest observation of each listing
-            when = (row["attribute_sources"] or {}).get("detail_fetched")
-            if not when:
-                out[pid] = None
-                continue
-            values = {k: row[k] for k in ("covered_m2", "total_m2") if row[k] is not None}
-            for field_name in ("address_block", "property_type"):
-                if row[f"listing__{field_name}"]:
-                    values[field_name] = row[f"listing__{field_name}"]
-            out[pid] = {"when": when, "values": values}
-        return {pid: v for pid, v in out.items() if v is not None}
+        # First attempts before retries. Stable order preserves catalog recency.
+        todo.sort(key=lambda entry: entry[3] is not None)
+        for pl, version, failures, old in todo[:cap]:
+            try:
+                response = self.client.get(pl.canonical_url)
+            except CrawlBudgetExceeded:
+                break
+            except (httpx.RequestError, RobotsDisallowed, BlockedTarget):
+                response = None
+            body = HTMLParser(response.text).body if response is not None and response.status_code == 200 else None
+            facts = {}
+            if body is not None:
+                for key, spec in fields.items():
+                    if self._has_field(pl, key):
+                        continue
+                    value = _extract(body, spec, self.site.base_url)
+                    if value:
+                        self._apply_detail_field(pl, key, value)
+                        if self._has_field(pl, key):
+                            facts[key] = str(getattr(pl, key))
+            missing = [key for key in targets if not self._has_field(pl, key)]
+            satisfied = not missing or (any_ok and len(missing) < len(targets))
+            failures = 0 if satisfied else min(failures + 1, 6)
+            delay = timedelta(days=30) if satisfied else timedelta(hours=min(6 * 2 ** (failures - 1), 168))
+            previous = old if old and old.version == version else None
+            last_success = previous.last_success if previous else None
+            if facts:
+                last_success = now
+                pl.attribute_sources["detail_fetched"] = now.date().isoformat()
+            if previous and previous.last_success and now - previous.last_success < timedelta(days=30):
+                facts = {**previous.facts, **facts}
+            self.detail_updates[pl.publication_id] = {
+                "version": version, "last_success": last_success, "facts": facts,
+                "missing": missing, "failures": failures, "retry_at": now + delay,
+            }
 
     @staticmethod
     def _has_field(pl, name):
