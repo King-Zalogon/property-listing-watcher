@@ -45,3 +45,28 @@ accessibility minimum); the full merge gate includes it. No production login,
 remote agency or Supabase account is used. Generated reports stay under ignored
 `.reports/`. On Windows the setup script provides Chromium; otherwise set
 `PW_CHROMIUM_EXECUTABLE` to an installed Chromium binary.
+
+### Diagnosing contention on Linux (#416)
+
+On a three-vCPU Cloud guest without a GPU, compare the long tasks in
+`.reports/lighthouse-trace.json` with the thread CPU time. Large gaps between
+`dur` and `tdur` can indicate scheduling delays. On the guest with CPUs 0–2
+and Debian Chromium Headless Shell 156, the following arrangement reserves
+CPUs 0–1 for renderers and keeps the browser host and emulator on CPU 2.
+Use only when those CPUs are available (`taskset -pc $$`). Set
+`CHROME_SHELL` to the absolute path of the installed headless shell.
+
+```sh
+export CHROME_SHELL
+export PW_CHROMIUM_EXECUTABLE="$(mktemp)"
+cat > "$PW_CHROMIUM_EXECUTABLE" <<'SH'
+#!/bin/sh
+exec taskset -c 2 "$CHROME_SHELL" --disable-gpu --renderer-cmd-prefix="taskset -c 0,1" "$@"
+SH
+chmod +x "$PW_CHROMIUM_EXECUTABLE"
+taskset -c 2 python scripts/web-performance.py
+taskset -c 2 scripts/check.sh
+```
+
+Individual audits help diagnose variance. Keep the mobile profile and the
+95/95 minimum on every route in the full local check.

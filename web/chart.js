@@ -134,7 +134,9 @@ export function priceChart(container, points, until) {
     el("strong"),
     el("span"),
   );
-  const narrow = container.clientWidth && container.clientWidth < 560;
+  // Reading clientWidth just after mounting the listing forces layout of
+  // the entire page. At mobile widths the main gutters and card use 58px.
+  const narrow = window.matchMedia("(width < 618px)").matches;
   const chart = build(
     points,
     until,
