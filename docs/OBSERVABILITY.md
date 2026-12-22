@@ -42,3 +42,15 @@ Telegram, already used by `push_alerts`). Not built: say if you want it and whic
 `node --check web/app.js` is **not** a reliable check for the viewer: on current Node it accepts a `.js` ES module that
 has a syntax error. `test_web_syntax.py` parses every `web/*.js` as a module through stdin (`--input-type=module`), which
 does fail, and is part of the suite.
+
+## Offline coverage ranking (#410)
+
+Run `python manage.py crawl_report` locally or export with
+`python manage.py crawl_report --redact > coverage.json`. The latter assigns temporary
+host labels. Neither includes raw messages, URLs, listing data or site names.
+Site runs use the current host, with deleted sites grouped under unknown. Hosts sort by
+non-OK attempts then estimated missing field values. Paused skips are separate.
+Last success uses the parent run start. Causes are evidence-based hints, not diagnoses.
+Elapsed percentiles use nearest ranks over positive samples. HTTP errors include only
+measured runs. Field estimates use rounded parsed coverage (legacy fallback to unique
+valid rows). Each field reports rows and runs measured, so zero rows means unknown.
