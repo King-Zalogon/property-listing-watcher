@@ -1,8 +1,9 @@
 """Ground-truth evaluation of synth.py on saved fixture pages."""
-from collections import Counter
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urldefrag, urljoin
 
 from ..models import Platform
 from ..platforms.generic import GenericConfigAdapter
@@ -54,11 +55,53 @@ class EvalRow:
     page: str
     truth: int
     found: int
+    precision: float
     recall: float
     price_agree: float
     m2: float
     card_selector: str
     spec: dict
+
+
+def _identities(rows, base):
+    index = defaultdict(set)
+    for pos, row in enumerate(rows):
+        if row.publication_id:
+            index["id", str(row.publication_id)].add(pos)
+        if row.canonical_url:
+            url = urldefrag(urljoin(base, row.canonical_url)).url
+            index["url", url].add(pos)
+    return index
+
+
+def agreement(truth, found, base):
+    """Match only unambiguous pairs within one site, retaining query-based identities."""
+    expected = _identities(truth, base)
+    actual = _identities(found, base)
+    forward, reverse = defaultdict(set), defaultdict(set)
+    for key in expected.keys() & actual.keys():
+        if len(expected[key]) == len(actual[key]) == 1:
+            i, = expected[key]
+            j, = actual[key]
+            forward[i].add(j)
+            reverse[j].add(i)
+
+    matched = prices = 0
+    for i, candidates in forward.items():
+        if len(candidates) != 1:
+            continue
+        j, = candidates
+        if len(reverse[j]) != 1:
+            continue
+        matched += 1
+        ref, row = truth[i], found[j]
+        if (ref.native_price is not None and ref.native_price == row.native_price
+                and ref.native_currency == row.native_currency):
+            prices += 1
+    priced = sum(row.native_price is not None for row in truth)
+    return (matched / len(found) if found else 0.0,
+            matched / len(truth) if truth else 0.0,
+            prices / priced if priced else 0.0)
 
 
 def evaluate():
@@ -69,13 +112,10 @@ def evaluate():
         truth = truth_parser(site).parse_cards(html)
         spec, score = synthesize(html, index_url=INDEX_URLS.get(name, "/"), base_url=base)
         found = score.listings
-        truth_prices = [p.native_price for p in truth if p.native_price is not None]
-        found_prices = [p.native_price for p in found if p.native_price is not None]
-        common = sum((Counter(truth_prices) & Counter(found_prices)).values())
+        precision, recall, price_agree = agreement(truth, found, base)
         rows.append(EvalRow(
             page=name, truth=len(truth), found=len(found),
-            recall=min(len(found), len(truth)) / len(truth) if truth else 0.0,
-            price_agree=common / len(truth_prices) if truth_prices else 0.0,
+            precision=precision, recall=recall, price_agree=price_agree,
             m2=score.m2,
             card_selector=(spec.get("card_selector") or spec.get("json", {}).get("selector", "")) if spec else "",
             spec=spec))
