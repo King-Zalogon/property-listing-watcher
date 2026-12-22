@@ -24,8 +24,8 @@ class Command(BaseCommand):
         self.stdout.write(
             f"{'page':28} {'truth':>5} {'found':>5} {'prec':>6} {'recall':>6} {'prices':>6} {'m2':>5}  card selector")
         for r in rows:
-            self.stdout.write(f"{r.page:28} {r.truth:5} {r.found:5} {r.precision:6.0%} {r.recall:6.0%} {r.price_agree:6.0%} "
-                              f"{r.m2:5.0%}  {r.card_selector or '-'}")
+            self.stdout.write(f"{r.page:28} {r.truth:5} {r.found:5} {r.precision:6.0%} {r.recall:6.0%} "
+                              f"{r.price_agree:6.0%} {r.m2:5.0%}  {r.card_selector or '-'}")
             if opts["verbose"] and r.spec:
                 for name, fs in r.spec["fields"].items():
                     self.stdout.write(f"      {name:15} {fs}")
