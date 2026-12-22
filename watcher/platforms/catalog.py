@@ -7,8 +7,10 @@ from decimal import Decimal
 
 from django.utils import timezone
 
+from ..fetch.fetcher import Fetcher, SiteClient
 from ..models import CatalogStage
 from .base import ParsedListing
+from .conditional import Conditional
 
 REVISION = 1
 MAX_PAGES = 200
@@ -48,6 +50,8 @@ def read_page(adapter, url, parse, *, payload=None, request=None):
             response = request()
         elif payload is not None:
             response = adapter.client.post_json(url, payload)
+        elif journal and journal.cache:
+            return journal.cache.get(url, parse)
         else:
             response = adapter.client.get(url)
         if response.status_code != 200:
@@ -63,12 +67,17 @@ class Restart(Exception):
 
 
 class Journal:
-    def __init__(self, adapter):
+    def __init__(self, adapter, force=False):
         self.site = adapter.site
         config = dict(self.site.site_config)
         config.pop("tokko_theme", None)  # observed, never used for dispatch
         self.signature = digest([REVISION, type(adapter).__name__, self.site.base_url,
                                  config, getattr(adapter, "spec", None)])
+        self.cache = None
+        client = adapter.client
+        if isinstance(client, SiteClient) and isinstance(client.fetcher, Fetcher):
+            force = force or getattr(client.fetcher, "full_catalog", False)
+            self.cache = Conditional(client, self.signature, force)
         self.records = CatalogStage.objects.filter(site=self.site)
         self.previous = list(self.records.order_by("position"))
         self.started = timezone.now()
@@ -77,7 +86,7 @@ class Journal:
         self.enabled = True
         if self.previous:
             first = self.previous[0]
-            if (first.started_at < self.started - TTL or len(self.previous) > MAX_PAGES
+            if (force or first.started_at < self.started - TTL or len(self.previous) > MAX_PAGES
                     or any(r.position != i or r.signature != self.signature for i, r in enumerate(self.previous))):
                 self.clear()
             else:
@@ -125,7 +134,7 @@ class Journal:
     def walk(self, adapter):
         adapter.journal = self
         result = adapter.crawl()
-        if self.skipped:
+        if self.skipped or (self.cache and self.cache.hits):
             if self.position < len(self.previous):
                 raise Restart
             # Even unchanged endpoints cannot prove that an absent ID did not
@@ -133,6 +142,8 @@ class Journal:
             ids = {row.publication_id for row in result.listings}
             present = self.site.listings.filter(status__in=["active", "reserved"])
             if result.complete and present.exclude(publication_id__in=ids).exists():
+                if self.cache and self.cache.hits:
+                    raise Restart
                 for load, saved in self.skipped:
                     if load().encode() != saved:
                         raise Restart
@@ -145,4 +156,4 @@ def walk(adapter):
         return journal.walk(adapter)
     except Restart:
         journal.clear()
-        return Journal(adapter).walk(adapter)
+        return Journal(adapter, force=True).walk(adapter)

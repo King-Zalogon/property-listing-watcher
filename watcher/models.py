@@ -963,3 +963,11 @@ class DetailRefresh(models.Model):
     facts = models.JSONField(default=dict)
     failures = models.PositiveIntegerField(default=0)
     retry_at = models.DateTimeField()
+
+
+class CatalogCache(models.Model):
+    """Last validated local GET pages, replaced as one bounded set per source."""
+
+    site = models.OneToOneField(Site, on_delete=models.CASCADE)
+    reconciled_at = models.DateTimeField()
+    entries = models.JSONField(default=dict)

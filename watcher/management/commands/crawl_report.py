@@ -42,6 +42,8 @@ def summarize(host, rows):
     durations = sorted(r.duration_seconds for r in attempts if r.duration_seconds > 0)
     errors = [r.quality_metrics["http_errors"] for r in attempts
               if isinstance(r.quality_metrics.get("http_errors"), int)]
+    transfers = [r.quality_metrics["transferred_bytes"] for r in attempts
+                 if isinstance(r.quality_metrics.get("transferred_bytes"), int)]
     causes = Counter(classify(r) for r in rows)
     fields = {}
     for key in ("price", "area", "location", "type"):
@@ -69,6 +71,8 @@ def summarize(host, rows):
         "requests": sum(r.requests_attempted for r in attempts),
         "retries": sum(r.retry_count for r in attempts),
         "http_errors": sum(errors) if errors else None, "http_runs": len(errors),
+        "transferred_bytes": sum(transfers) if transfers else None, "transfer_runs": len(transfers),
+        "validated_pages": sum(r.quality_metrics.get("validated_pages", 0) for r in attempts),
         "duration_runs": len(durations),
         **{f"p{p}_seconds": durations[math.ceil(p * len(durations) / 100) - 1] if durations else None
            for p in (50, 95)},
