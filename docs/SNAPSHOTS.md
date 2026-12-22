@@ -26,3 +26,20 @@ python manage.py replay_snapshot "Site" --kind failed --to-fixtures site_broken 
 as `SiteClient`), prints the listings found, `complete`, anomaly and the quality verdict, and writes nothing to the
 database. With `--to-fixtures` the pages land in `watcher/tests/fixtures/` next to a `.manifest.json`;
 `snapshots.client_from_manifest(path)` turns them back into a client for a regression test.
+
+## Catalog restart (#411)
+
+Run `python manage.py migrate` before the next local crawl. Migration 0044 adds
+local staging and receipts. Existing listings and the cloud schema are unchanged.
+After a budget interruption or process exit, the next ingest reads the first and
+last staged pages again under normal site policy. A changed cursor, page anchor,
+adapter revision, spec, filter or expired prefix restarts discovery. Interior pages
+may be up to six hours old. If any previously present publication is absent, each
+skipped page must match a fresh read before absence can count. A resumed walk
+never replaces the last good raw snapshot with a partial capture.
+
+Staging holds at most 200 consecutive nonempty pages and 8 MiB of normalized
+page data per site. Larger walks continue live. Receipts are keyed by site and
+WatchRun and committed with listing changes. Replaying that run is idempotent.
+A new WatchRun is a new observation. Bump `platforms.catalog.REVISION` when
+changing parser semantics. Offline raw replay has no journal.

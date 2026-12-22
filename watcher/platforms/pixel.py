@@ -23,6 +23,7 @@ from ..normalize import (
 )
 from .attributes import extract_attributes, photo_candidate
 from .base import Adapter, CrawlResult, ParsedListing
+from .catalog import read_page
 
 _CODE_RE = re.compile(r"[Cc]ódigo:\s*(\d+)")
 _NEXT_MARKER = 'rel="next"'
@@ -158,6 +159,9 @@ class PixelAdapter(Adapter):
         parsed.attribute_sources = sources
         return parsed
 
+    def _catalog_page(self, body):
+        return self.parse_cards(body), {"next": _NEXT_MARKER in body, "large": len(body) > _MIN_PAGE_BYTES}
+
     def crawl(self):
         result = CrawlResult()
         seen = set()
@@ -170,19 +174,21 @@ class PixelAdapter(Adapter):
 
         page = 1
         while page <= _MAX_PAGES:
-            resp = self.client.get(self._index_url(page))
+            resp = read_page(self, self._index_url(page), self._catalog_page)
             result.pages_fetched += 1
-            if resp.status_code != 200:
-                result.note = f"page {page} returned HTTP {resp.status_code}"
+            if resp.status != 200:
+                result.note = f"page {page} returned HTTP {resp.status}"
                 return result
-            body = resp.text
-            cards = self.parse_cards(body)
-            if not cards and page == 1 and len(body) > _MIN_PAGE_BYTES:
+            cards = resp.rows
+            if not cards and page == 1 and resp.meta["large"]:
                 result.anomaly = True
                 result.note = "page 1: HTTP 200 + substantial body but no cards parsed"
                 return result
+            if not cards and page > 1:
+                result.note = f"page {page}: expected cards after a next link"
+                return result
             add(cards)
-            if _NEXT_MARKER not in body:
+            if not resp.meta["next"]:
                 result.complete = True  # no next link -> reached the last page
                 return result
             page += 1

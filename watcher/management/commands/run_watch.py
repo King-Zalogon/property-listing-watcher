@@ -113,6 +113,7 @@ class Command(BaseCommand):
         # xintelapi.com.ar, used by multiple agencies) >=5s apart at the
         # boundary between two agencies too — the hard cross-agency rule.
         fetcher = build_fetcher()
+        fetcher.watch_run_id = run.pk
         try:
             for site in sites:
                 run.current_site = site.name

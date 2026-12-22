@@ -24,6 +24,7 @@ from ..normalize import (
     parse_price,
 )
 from .base import Adapter, CrawlResult, ParsedListing
+from .catalog import read_page
 
 _MAX_PAGES = 50
 _MIN_PAGE_BYTES = 5000
@@ -397,6 +398,27 @@ class GenericConfigAdapter(Adapter):
             return urlunsplit(parts._replace(query=urlencode(pairs)))
         return url
 
+    def _catalog_page(self, body):
+        return self.parse_cards(body), {"large": len(body) > _MIN_PAGE_BYTES}
+
+    def _api_page(self, body):
+        api = self.spec["api"]
+        try:
+            data = json.loads(body)
+        except ValueError:
+            return [], {"error": "the answer is not JSON"}
+        items = _json_value(data, api["items_path"])
+        if not isinstance(items, list):
+            return [], {"error": f"no '{api['items_path']}' list in the answer"}
+        meta = {"empty": not items}
+        for key in ("total", "last_page"):
+            path = api.get(key + "_path")
+            if path:
+                meta[key] = _json_value(data, path)
+        fields = self.spec.get("fields", {})
+        rows = [self._build(item, fields) for item in items if isinstance(item, dict)]
+        return [row for row in rows if row is not None], meta
+
     def _crawl_api(self):
         """Enumerate a JSON search API, a page per request (Issue #93 POST, Issue #150 GET). Complete only
         when the unique ids collected match the API's own total (or its last page was reached)."""
@@ -406,41 +428,31 @@ class GenericConfigAdapter(Adapter):
             raise ValueError(f"an api spec method must be GET or POST, not {method}")
         if method == "POST" and api.get("read_only") is not True:
             raise ValueError("an api spec must declare read_only: true (search queries that change nothing)")
-        fields = self.spec.get("fields", {})
         url = urljoin(self.site.base_url, api["url"])
         result = CrawlResult()
         seen, total, last, page = set(), None, None, 1
         while page <= _MAX_PAGES:
             if method == "GET":  # a plain GET with the page in the query string: robots-aware like any page
                 query = {**api.get("query", {}), api["page_param"]: page}
-                resp = self.client.get(f"{url}?{urlencode(query)}")
+                resp = read_page(self, f"{url}?{urlencode(query)}", self._api_page)
             else:
                 body = copy.deepcopy(api.get("body", {}))
                 _set_path(body, api["page_path"], page)
-                resp = self.client.post_json(url, body)
+                resp = read_page(self, url, self._api_page, payload=body)
             result.pages_fetched += 1
-            if resp.status_code != 200:
-                result.note = f"{api['url']} page {page} -> HTTP {resp.status_code}"
+            if resp.status != 200:
+                result.note = f"{api['url']} page {page} -> HTTP {resp.status}"
                 return result
-            try:
-                data = json.loads(resp.text)
-            except ValueError:
+            if "error" in resp.meta:
                 result.anomaly = page == 1
-                result.note = f"{api['url']} page {page}: the answer is not JSON"
+                result.note = f"{api['url']} page {page}: {resp.meta['error']}"
                 return result
-            items = _json_value(data, api["items_path"])
-            if not isinstance(items, list):
-                result.anomaly = page == 1
-                result.note = f"{api['url']} page {page}: no '{api['items_path']}' list in the answer"
-                return result
-            if api.get("total_path"):
-                total = _json_value(data, api["total_path"])
-            if api.get("last_page_path"):
-                last = _json_value(data, api["last_page_path"])
+            total = resp.meta.get("total")
+            last = resp.meta.get("last_page")
+            items = not resp.meta["empty"]
             new = 0
-            for item in items:
-                pl = self._build(item, fields) if isinstance(item, dict) else None
-                if pl is not None and pl.publication_id not in seen:
+            for pl in resp.rows:
+                if pl.publication_id not in seen:
                     seen.add(pl.publication_id)
                     result.listings.append(pl)
                     new += 1
@@ -480,27 +492,30 @@ class GenericConfigAdapter(Adapter):
             page = 1
             while page <= _MAX_PAGES:
                 url = self._page_url(idx, pagination, page)
-                resp = self.client.get(url)
+                resp = read_page(self, url, self._catalog_page)
                 result.pages_fetched += 1
-                if resp.status_code != 200:
+                if resp.status != 200:
                     if page == 1:
-                        result.note = f"{idx} page 1 -> HTTP {resp.status_code}"
+                        result.note = f"{idx} page 1 -> HTTP {resp.status}"
                         return result
-                    if _ends_catalog(resp.status_code):
+                    if _ends_catalog(resp.status):
                         break  # pagination exhausted
                     # Throttled, failing or challenged mid-catalog (dlaurenzano: page 7 of 12 -> 202
                     # with no body): the pages after it were never seen, so this is no complete
                     # enumeration and nothing may be delisted from it (Issue #398).
-                    result.note = f"{idx} page {page} -> HTTP {resp.status_code}: rest of the catalog unseen"
+                    result.note = f"{idx} page {page} -> HTTP {resp.status}: rest of the catalog unseen"
                     return result
-                cards = self.parse_cards(resp.text)
-                substantial = len(resp.text) > _MIN_PAGE_BYTES
+                cards = resp.rows
+                substantial = resp.meta["large"]
                 if not cards and substantial:
                     # A real page with no cards: a transient glitch, a hole in the site's
                     # pagination, or the true end. Retry once before believing it.
                     retry = self.client.get(url)
                     result.pages_fetched += 1
-                    cards = self.parse_cards(retry.text) if retry.status_code == 200 else []
+                    if retry.status_code != 200:
+                        result.note = f"pagination retry returned HTTP {retry.status_code}"
+                        return result
+                    cards = self.parse_cards(retry.text)
                 if not cards:
                     if page == 1 and substantial:
                         if enum.get("allow_empty_indexes"):
@@ -514,6 +529,9 @@ class GenericConfigAdapter(Adapter):
                         # (the site failed to render it), not the end of the catalog.
                         probe = self.client.get(self._page_url(idx, pagination, page + 1))
                         result.pages_fetched += 1
+                        if probe.status_code != 200 and not _ends_catalog(probe.status_code):
+                            result.note = f"pagination probe returned HTTP {probe.status_code}"
+                            return result
                         ahead = self.parse_cards(probe.text) if probe.status_code == 200 else []
                         if ahead:
                             holes.append(f"{idx} page {page}")
@@ -523,10 +541,14 @@ class GenericConfigAdapter(Adapter):
                             continue
                     break  # empty page -> end of this index
                 if not add(cards) and page > 1:
-                    break  # the site ignored the page parameter: nothing new
+                    result.note = "pagination repeated a page without proving the end"
+                    return result
                 if pagination.get("type") == "none":
                     break
                 page += 1
+            else:
+                result.note = "pagination safety bound reached"
+                return result
         if empty_indexes and not result.listings:
             # Empty categories are fine on a multi-category site, but if *every* page came back
             # empty the template changed: still a breakage, never a clean (delisting) crawl.

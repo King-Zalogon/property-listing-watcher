@@ -925,3 +925,29 @@ class MarketIndex(models.Model):
 
     def __str__(self):
         return f"{self.week_end:%Y-%m-%d} {self.barrio} {self.kind or 'all'}: {self.usd_m2_median}"
+
+
+class CatalogStage(models.Model):
+    """Local-only normalized pages. The contiguous prefix defines the resume cursor."""
+
+    site = models.ForeignKey(Site, on_delete=models.CASCADE)
+    position = models.PositiveIntegerField()
+    signature = models.CharField(max_length=64)
+    cursor = models.CharField(max_length=64)
+    page = models.JSONField()
+    started_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["site", "position"], name="unique_stage_position")]
+
+
+class CatalogCommit(models.Model):
+    """Idempotency receipt for an already published site within a logical run."""
+
+    site = models.ForeignKey(Site, on_delete=models.CASCADE)
+    run = models.ForeignKey(WatchRun, on_delete=models.CASCADE)
+    seen = models.PositiveIntegerField()
+    complete = models.BooleanField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["site", "run"], name="unique_catalog_commit")]

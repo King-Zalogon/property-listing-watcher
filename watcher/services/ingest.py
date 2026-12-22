@@ -14,6 +14,8 @@ from ..fetch import snapshots
 from ..fetch.fetcher import CrawlBudgetExceeded, SiteClient, build_fetcher
 from ..geo.barrios import canonical_barrio
 from ..models import (
+    CatalogCommit,
+    CatalogStage,
     Currency,
     Listing,
     ListingStatus,
@@ -22,7 +24,9 @@ from ..models import (
     SiteRun,
 )
 from ..normalize import address_block_key, compute_cost_per_m2
+from ..platforms import catalog
 from ..platforms.attributes import attribute_coverage
+from ..platforms.base import Adapter
 from ..platforms.registry import resolve_adapter
 from . import drift, lifecycle, site_quality
 from .changes import apply_delisting, detect_price_change
@@ -204,6 +208,13 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
     """Ingest one site. Pass ``client`` (anything with ``.get(url)``) to bypass
     the real robots-aware fetcher — used by offline tests."""
     report = RunReport(site=site)
+    run_id = getattr(fetcher, "watch_run_id", None)
+    if run_id:
+        receipt = CatalogCommit.objects.filter(site=site, run_id=run_id).first()
+        if receipt:
+            report.seen, report.complete = receipt.seen, receipt.complete
+            report.note = "already committed for this run"
+            return report
     health, _ = SiteHealth.objects.get_or_create(site=site)
     health.last_run_at = timezone.now()
 
@@ -218,13 +229,13 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
             ) as telemetry:
                 client = SiteClient(fetcher, site)
                 adapter = build_adapter(site, client)
-                result = adapter.crawl()
+                result = catalog.walk(adapter) if isinstance(adapter, Adapter) else adapter.crawl()
                 telemetry.check_deadline()
         else:
             if client is None:
                 client = SiteClient(fetcher, site)
             adapter = build_adapter(site, client)
-            result = adapter.crawl()
+            result = catalog.walk(adapter) if isinstance(adapter, Adapter) else adapter.crawl()
     except CrawlBudgetExceeded as exc:
         from ..platforms.base import CrawlResult
 
@@ -398,12 +409,17 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
             reason = "incomplete enumeration: delisting skipped"
             report.note = (report.note + " | " if report.note else "") + reason
 
-    health.parse_anomaly = False
-    health.expected_fields_present = True
-    if result.complete and quality.verdict == "ok":
-        health.last_success_at = timezone.now()
+        CatalogStage.objects.filter(site=site).delete()
+        if run_id:
+            CatalogCommit.objects.create(site=site, run_id=run_id, seen=report.seen, complete=result.complete)
+        health.parse_anomaly = False
+        health.expected_fields_present = True
+        if result.complete and quality.verdict == "ok":
+            health.last_success_at = timezone.now()
+        if on_probation:
+            health.probation_runs_left -= 1
+        health.save()
+
+    if result.complete and quality.verdict == "ok" and not getattr(getattr(adapter, "journal", None), "skipped", []):
         _keep_snapshot(site, telemetry, "good", report)
-    if on_probation:
-        health.probation_runs_left -= 1
-    health.save()
     return report
