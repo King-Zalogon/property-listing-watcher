@@ -20,7 +20,8 @@ Every command writes one JSON object per line to `logs/watcher.jsonl` (rotating,
 turns it off, `PW_LOG_DIR` moves it; never written by the test suite). Each line has `ts` (UTC), `level`, `logger`,
 `event` and, when known, `run_id` and `site`, plus the event's fields: `run_start` / `run_finish`, one `site_run` per
 site (outcome, verdict, pages, requests, retries, duration, listings read, new, price changes, delisted, coverage),
-one `cycle_step` per cycle step (ok or not, seconds, result or error) and the crawler's `site_crawl_progress` lines.
+one `cycle_step` per cycle step (ok or not, seconds, result or error), the crawler's
+`site_crawl_progress` lines, and one `roster_check` per agency the roster sweep looked at (why, result, reason).
 Only counts and names are logged. To follow one site: `findstr /c:"\"site\": \"Hakim" logs\watcher.jsonl`.
 
 ## Stale-sync banner

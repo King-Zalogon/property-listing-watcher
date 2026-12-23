@@ -253,6 +253,14 @@ choose which to `add_site --save`. The public list's bar is low ("is an agency
 homepage"), so expect some entries to be unusable; that's why nothing is
 auto-added by default.
 
+**The scheduled `cycle` works through this list by itself** (Issue #423): after each
+run it checks up to 5 agencies (15 minutes at most), new ones first, then old
+rejections worth another look. A site that passes the quality gates and has
+listings in the barrios of your searches is enabled on probation and crawled from
+the next run. What you rejected, and sites that refuse automated access, are left
+alone. Turn it off with `PW_ROSTER_SWEEP_PER_CYCLE=0` in `.env`; see what is due with
+`python manage.py sync_roster --sweep --dry-run`. Details: `docs/roster-sweeps.md`.
+
 ---
 
 ## 4. Editing your search criteria

@@ -581,6 +581,11 @@ class RosterCandidate(models.Model):
     decided_at = models.DateTimeField(
         null=True, blank=True, help_text="When a human approved/rejected it in-app."
     )
+    # What the automatic sweep needs to space its re-checks (services/roster_sweep, Issue #423).
+    checked_at = models.DateTimeField(null=True, blank=True, help_text="Last live check.")
+    checks = models.PositiveIntegerField(default=0, help_text="Live checks so far (spaces the next one).")
+    engine = models.CharField(max_length=12, blank=True,
+                              help_text="Fingerprint of the parsing code that gave the verdict.")
 
     class Meta:
         ordering = ["-updated_at"]
