@@ -16,7 +16,8 @@ python manage.py screenshot_ui --target web   # same for the web viewer (needs t
 python manage.py web_dev               # web viewer on the local Supabase emulator + demo data
 python manage.py run_watch --site X    # live crawl (hits real sites; avoid in dev)
 python manage.py queue_candidates      # queue unevaluated roster/batch candidates as needs-review (offline, no crawl, capped)
-python manage.py cycle                 # scheduled job: pull triage, site requests, crawl, push
+python manage.py cycle                 # scheduled job: pull triage, site requests, crawl, push, roster sweep
+python manage.py sync_roster --sweep --dry-run   # roster sites due for a check (reads the public list only)
 python manage.py cloud_check           # diagnose the Supabase config
 python manage.py geocode_listings      # coordinates from Georef (live, laptop only; cached, resumable)
 python manage.py fx_backfill           # official/MEP/blue history into FxDaily (live, laptop only; idempotent)
@@ -94,7 +95,8 @@ Read-only means:
 - `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
   crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
   (price change, delisting), `matching`, `dedup`, `alerts`, `push_alerts` (Telegram/ntfy, Issue #239), `health_alerts`,
-  `manual_run`/`manual_sync` (in-app buttons), `roster_triage`.
+  `manual_run`/`manual_sync` (in-app buttons), `roster_triage`, `roster_sweep` (last step of a scheduled `cycle`: new roster
+  sites and stale machine verdicts, a few per run; never a person's decision or a site that refused us; Issue #423).
 - `watcher/management/commands/`: CLI entry points (`run_watch` is the
   Task Scheduler target).
 - `watcher/views.py` + `templates/watcher/`: server-rendered control panel;

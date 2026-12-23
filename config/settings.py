@@ -182,6 +182,10 @@ WATCHER = {
     "PUSH_QUIET_HOURS": os.environ.get("PW_PUSH_QUIET_HOURS", ""),     # e.g. "23-8" (local time)
     "PUSH_MAX_PER_RUN": int(os.environ.get("PW_PUSH_MAX_PER_RUN", "10")),
     "PUSH_HEARTBEAT": os.environ.get("PW_PUSH_HEARTBEAT", "0") in ("1", "true", "True"),
+    # Roster sites `cycle` checks by itself after each scheduled run, and the seconds it may spend on them
+    # (services/roster_sweep, Issue #423). 0 = off.
+    "ROSTER_SWEEP_PER_CYCLE": int(os.environ.get("PW_ROSTER_SWEEP_PER_CYCLE", "5")),
+    "ROSTER_SWEEP_SECONDS": int(os.environ.get("PW_ROSTER_SWEEP_SECONDS", "900")),
     # Cloud copy for the web viewer (Supabase). The service_role key bypasses
     # row-level security: it stays in .env on this laptop only.
     "SUPABASE_URL": os.environ.get("PW_SUPABASE_URL", "").rstrip("/"),

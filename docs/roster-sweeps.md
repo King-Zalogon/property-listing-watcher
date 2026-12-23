@@ -25,9 +25,31 @@ shared-host discipline for any Xintel candidates (`xintelapi.com.ar`).
    status, at most `--limit` (default 10, max 50) per run; `--dry-run` writes
    nothing. No migration needed (existing status). Activation stays human.
 
-Not done, needs an owner decision: running it inside `cycle` (it would also
-need to skip URLs already in `site_requests`, via the `known=` argument), and
-having `sync_roster` triage queued rows (today it skips any existing candidate).
+## The automatic sweep (Issue #423)
+
+A scheduled `cycle` ends with a sweep (`services/roster_sweep.py`): up to
+`PW_ROSTER_SWEEP_PER_CYCLE` (5) sites in `PW_ROSTER_SWEEP_SECONDS` (900), after the
+results were pushed, so it never delays them. **Run now** skips it. It uses the same
+triage, quality gates, probation, robots.txt check, >=5 s gap and crawl lock as the button.
+
+Order: roster URLs never checked, checks that did not finish (queued rows included),
+then old verdicts, oldest check first.
+
+| Stored verdict | Next check | Why |
+|---|---|---|
+| Not finished, or stopped by the button's 90 s cap | 1 day (at once if only queued) | It says nothing about the site; the sweep allows 600 s. |
+| DNS, TLS, timeout, 5xx | 7 days | Often temporary. |
+| No adapter, anomaly, failed gate | 30 days; 7 if the parsing code changed since | A better parser may read it now. |
+| Parked: passes, but nothing in your barrios | 30 days; at once if the enabled searches now cover it | Every enabled site adds time to every crawl. |
+| robots.txt, 401, 403 | never | They refused us. |
+| Approved or rejected by a person; already a Site (disabled or taken down too) | never | Your decision stands. |
+
+Each further check doubles the wait, up to 180 days. A re-check can improve a verdict,
+never worsen it. `RosterCandidate.engine` is a hash of the parsing code, so an improved
+adapter or synthesizer triggers the re-checks by itself. Unattended rejections are not
+posted to Issue #20; the Candidates page and `logs/watcher.jsonl` (`roster_check`) have them.
+
+`python manage.py sync_roster --sweep --dry-run` lists what is due and contacts no agency site.
 
 ## Prompt #23 — batch 2 (32 user-added candidates), 2026-07-29 · LAPTOP-LD37CGUE
 
