@@ -96,6 +96,7 @@ def assess(
     requests_attempted=0,
     retries=0,
     duration_seconds=0,
+    planned_wait_seconds=0,
     duration_median=None,
     duration_baseline_count=0,
     max_http_error_rate=0.25,
@@ -126,12 +127,14 @@ def assess(
         "requests_attempted": request_count,
         "duration_seconds": round(max(float(duration_seconds or 0), 0.0), 2),
     })
+    monitored = max(0.0, report.metrics["duration_seconds"] - planned_wait_seconds)
+    report.metrics["monitored_seconds"] = round(monitored, 2)
     if duration_median is not None:
         baseline = float(duration_median)
         report.metrics["duration_median_seconds"] = round(baseline, 2)
         report.metrics["duration_baseline_count"] = int(duration_baseline_count)
         if duration_baseline_count >= min_duration_baseline and baseline > 0:
-            duration_multiple = duration_seconds / baseline
+            duration_multiple = monitored / baseline
             report.metrics["duration_median_multiple"] = round(duration_multiple, 2)
             if duration_multiple > max_duration_median_multiple:
                 report.failures.append(

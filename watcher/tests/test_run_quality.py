@@ -117,3 +117,11 @@ def test_duration_monitor_uses_median_of_enough_successful_runs():
 
     assert report.verdict == "suspect"
     assert report.metrics["duration_median_multiple"] == 4
+
+
+def test_duration_excludes_measured_policy_wait_but_retains_slow_server_signal():
+    options = dict(duration_median=65.72, duration_baseline_count=5, planned_wait_seconds=770)
+    report = assess([_listing("1")], duration_seconds=847, **options)
+    assert report.verdict == "ok"
+    assert report.metrics["duration_seconds"] == 847 and report.metrics["monitored_seconds"] == 77
+    assert assess([_listing("1")], duration_seconds=1000, **options).verdict == "suspect"

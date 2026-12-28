@@ -269,6 +269,9 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
             "requests_attempted": telemetry.requests_attempted,
             "retry_count": telemetry.retry_count,
             "http_errors": telemetry.http_error_count,
+            "raw_http_errors": telemetry.http_error_count,
+            "absent_robots": telemetry.absent_robots,
+            "planned_wait_seconds": round(telemetry.planned_wait_seconds, 2),
             "duration_seconds": report.duration_seconds,
         }
     if report.timed_out:
@@ -298,9 +301,8 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
     # SiteRun defaults to insertion order. A late history import is not the latest crawl.
     successful = SiteRun.objects.filter(site=site, outcome=SiteRun.Outcome.OK).order_by("-run__started_at", "-id")
     previous = successful.values_list("seen", flat=True).first()
-    successful_durations = list(
-        successful.filter(duration_seconds__gt=0).values_list("duration_seconds", flat=True)[:10]
-    )
+    history = successful.filter(duration_seconds__gt=0).values_list("duration_seconds", "quality_metrics")[:10]
+    successful_durations = [metrics.get("monitored_seconds", seconds) for seconds, metrics in history]
     duration_baseline = median(successful_durations) if successful_durations else None
     quality = assess_run_quality(
         result.listings,
@@ -310,7 +312,8 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
         max_duplicate_rate=settings.WATCHER["QUALITY_MAX_DUPLICATE_RATE"],
         max_catalog_drop=settings.WATCHER["QUALITY_MAX_CATALOG_DROP"],
         min_baseline_for_drop=settings.WATCHER["QUALITY_MIN_BASELINE_FOR_DROP"],
-        http_errors=report.http_error_count,
+        http_errors=report.http_error_count - report.quality_metrics.get("absent_robots", 0),
+        planned_wait_seconds=report.quality_metrics.get("planned_wait_seconds", 0),
         requests_attempted=report.requests_attempted,
         retries=report.retry_count,
         duration_seconds=report.duration_seconds,
