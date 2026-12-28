@@ -75,8 +75,21 @@ class Command(BaseCommand):
                 raise CommandError("--shared-state requires Supabase cloud sync; remove --no-cloud.")
             self._handle_shared_state(opts)
             return
+        if opts["trigger"] == WatchRun.Trigger.SCHEDULED and preflight.pending():
+            self._migrate()
         preflight.require_migrated()
         self._run_cycle(opts)
+
+    def _migrate(self):
+        """Only the scheduled run does it: nobody is there to type the command (Issue #427)."""
+        try:
+            with crawl_lock.hold("database migration", wait=crawl_lock.SCHEDULED_WAIT_SECONDS):
+                line = preflight.migrate_unattended()
+        except crawl_lock.CrawlBusy as exc:
+            raise CommandError(f"{exc} Database migrations are pending: the next scheduled run applies them.") from exc
+        if line:
+            self.stdout.write(f"== migrate: {line}")
+            logs.event("auto_migrate", result=line)
 
     def _run_cycle(self, opts):
         cloud = not opts["no_cloud"] and is_configured()

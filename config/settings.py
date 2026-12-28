@@ -165,6 +165,8 @@ WATCHER = {
     # than this; 0 = never (#372). `manage.py backup_db` makes one by hand.
     "BACKUP_EVERY_DAYS": int(os.environ.get("PW_BACKUP_EVERY_DAYS", "1")),
     "BACKUP_DIR": os.environ.get("PW_BACKUP_DIR", ""),
+    # The scheduled cycle applies pending database migrations itself, after a backup (#427). 0 = it stops and says so.
+    "AUTO_MIGRATE": os.environ.get("PW_AUTO_MIGRATE", "1") in ("1", "true", "True"),
     # cycle retrains the valuation model (offline, CPU only) when the last run is older than this; 0 = by hand (#233).
     "VALUATION_EVERY_DAYS": int(os.environ.get("PW_VALUATION_EVERY_DAYS", "1")),
     # cycle rebuilds the weekly market index per barrio (offline) when older than this; 0 = by hand (#234).
