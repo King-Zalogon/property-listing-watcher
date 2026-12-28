@@ -258,3 +258,19 @@ def test_catalog_drop_uses_latest_success_by_run_time(site, old, latest, verdict
     assert report.seen == 40
     assert report.quality_verdict == verdict
     assert report.quality_metrics["catalog_drop_rate"] == (0.5 if latest == 80 else 0)
+
+
+def test_missing_robots_file_alone_does_not_quarantine_a_small_catalog(site):
+    import httpx
+
+    def answer(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(200, text=fixture("venta_end.html" if request.url.query else "venta_page1.html"))
+
+    with Fetcher("test", delay_seconds=0, transport=httpx.MockTransport(answer)) as fetcher:
+        report = ingest_site(site, fetcher=fetcher)
+    assert report.complete and report.seen == 20 and report.quality_verdict == "ok"
+    assert report.quality_metrics["requests_attempted"] == 3
+    assert report.quality_metrics["raw_http_errors"] == report.quality_metrics["absent_robots"] == 1
+    assert report.quality_metrics["http_errors"] == 0
