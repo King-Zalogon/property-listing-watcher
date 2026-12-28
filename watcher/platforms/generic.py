@@ -302,7 +302,9 @@ class GenericConfigAdapter(Adapter):
         if spec is None:
             cfg = getattr(site, "config", None)
             spec = getattr(cfg, "spec", None) or {}
-        self.spec = spec
+        from .site_specs import effective_spec
+
+        self.spec = effective_spec(urlsplit(site.base_url).hostname, spec)
         self.platform = site.platform
 
     def _json_items(self, html):

@@ -770,15 +770,17 @@ def detail_fetch_for(client, score, base_url, sample=DETAIL_SAMPLE):
             "max_per_run": DETAIL_MAX_PER_RUN, "fields": fields}
 
 
-def synthesize_site(client, base_url, homepage_html):
+def synthesize_site(client, base_url, homepage_html, *, seeds=()):
     """Try the homepage and its likely catalog pages; return (spec, Score, url).
 
     ``client`` is a robots-aware SiteClient (same politeness as crawling).
     """
     pages = [(base_url, homepage_html)]
-    for url in catalog_links(homepage_html, base_url):
+    for url in dict.fromkeys([*seeds, *catalog_links(homepage_html, base_url)]):
         try:
             resp = client.get(url)
+        except CrawlBudgetExceeded:
+            raise
         except Exception:
             continue
         if resp.status_code == 200:

@@ -14,7 +14,7 @@ any other waits for the user, who applies or dismisses it from the Matches page 
 """
 from contextlib import nullcontext
 from datetime import timedelta
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from django.conf import settings
 from django.db import transaction
@@ -25,6 +25,7 @@ from ..models import ConfigProposal, ListingStatus, Platform, SiteConfig, SiteDr
 from ..onboarding.synth import synthesize_site
 from ..platforms.generic import GenericConfigAdapter
 from ..platforms.site_specs import patched_spec, spec_for_host
+from ..platforms.tokko import TokkoAdapter
 from . import site_quality
 from .health_alerts import is_stale
 from .run_quality import assess as assess_run_quality
@@ -115,7 +116,23 @@ def _reviewed_spec(site):
         spec = patched_spec(host, config.spec)
     if spec is None:
         return None
-    return None if config is not None and config.spec == spec else spec
+    return None if site.platform not in _CODE_ADAPTERS and config is not None and config.spec == spec else spec
+
+
+def _catalog_seeds(site, client):
+    """Sale pages can disappear from navigation even while the catalog still works."""
+    base = urlsplit(site.base_url)
+    if (base.hostname or "").removeprefix("www.") == "dlaurenzano.com":
+        return [urljoin(site.base_url, "/propiedades/todas/venta")]
+    if not SiteHealth.objects.filter(site=site, paused=True, note__contains="no cards parsed").exists():
+        return []
+    if site.platform == Platform.TOKKO:
+        paths = [TokkoAdapter(site, client).category_path]
+    else:
+        stored = SiteConfig.objects.filter(site=site).values_list("spec", flat=True).first() or {}
+        paths = stored.get("enumeration", {}).get("index_urls", [])[:2]
+    urls = (urljoin(site.base_url, path) for path in paths if isinstance(path, str))
+    return [url for url in urls if urlsplit(url)[:2] == base[:2] and url.rstrip("/") != site.base_url.rstrip("/")]
 
 
 def propose_repair(site, fetcher, proactive=False):
@@ -139,7 +156,8 @@ def _propose(site, fetcher, proactive):
         resp = client.get(site.base_url)
         if resp.status_code != 200:
             return None, f"homepage returned HTTP {resp.status_code}"
-        spec, _score, page_url = synthesize_site(client, site.base_url, resp.text)
+        spec, _score, page_url = synthesize_site(
+            client, site.base_url, resp.text, seeds=_catalog_seeds(site, client))
         if spec is None:
             return None, "no listing cards recognisable on the homepage or its catalog pages"
     result = GenericConfigAdapter(site, client, spec=spec).crawl()
@@ -165,6 +183,9 @@ def _propose(site, fetcher, proactive):
     proposal.reviewed = reviewed is not None
     proposal.quality = site_quality.assess(
         [pl for pl in result.listings if pl.has_core_fields()], site.base_url)
+    normalized = assess_run_quality(result.listings, complete=result.complete)
+    if normalized.verdict == "failed":
+        proposal.quality.failures.extend(normalized.failures or ["normalized item contract failed"])
     return proposal, (f"replacement config proposed: {proposal.listings} listings, "
                       f"{again} of {len(known)} already known")
 
