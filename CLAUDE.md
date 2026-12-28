@@ -212,6 +212,9 @@ Things only the user can do (accounts, secrets, deploy settings) go in
   listing/navigation state modules hold reusable rules. Optional views and Leaflet
   load on demand. `npm ci` installs development checks; `npm run check` runs lint,
   format, checkJs, unit tests and asset budgets without a production build.
+- Viewer structure (Issue #426, owner: "too many sections"): three tabs (Matches, Explore = list/map/market, Searches), the rest in
+  the menu. New detail goes in a `fold` (`ui.js`) whose title row already gives the answer, rare filters in `filterPanel`, wide tables
+  use `table.compact`. Never fold a warning. Don't add a tab or an always-open card. The `*_open` screenshot pages audit what is folded.
 - Viewer logic (Issue #226): pure functions in `web/*.js` have Node unit tests in `watcher/tests/js/`
   (`npm test`; pytest runs them through `test_web_logic.py`). A rule that exists
   in both JS and Python (page window, axis ticks, agency URL form, negotiation facts) gets a parity test there.

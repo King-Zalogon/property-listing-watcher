@@ -47,7 +47,7 @@ THEMES = ("dark", "light")
 # Django's, so automated findings there are noise rather than actionable.
 UNAUDITED_PAGES = {"login", "admin"}
 # Pages that need demo rows to exist (they would 404 in the empty scenario).
-DEMO_ONLY_PAGES = {"listing", "site_health"}
+DEMO_ONLY_PAGES = {"listing", "listing_open", "site_health"}
 
 # The web viewer (web/, served by the local Supabase emulator). Hash routes;
 # the ?p= query forces a real page load per capture.
@@ -66,7 +66,17 @@ WEB_PAGES = {
     "compare": "/?p=compare#/compare?ids=2,3,6",
     "sites": "/?p=sites#/sites",
     "requests": "/?p=requests#/requests",
+    # The same pages with every closed section and filter panel opened (Issue #426): what a page folds away
+    # must pass the audit too.
+    "matches_open": "/?p=matches_open#/",
+    "listing_open": "/?p=listing_open#/listing/2",
+    "searches_open": "/?p=searches_open#/searches",
+    "sites_open": "/?p=sites_open#/sites",
 }
+_OPEN_ALL_JS = """() => {
+  document.querySelectorAll('main details:not([open])').forEach(d => { d.open = true; });
+  document.querySelectorAll('main .filter-toggle[aria-expanded=false]').forEach(b => b.click());
+}"""
 TILE_URL = "https://tile.openstreetmap.org/**"
 _BLANK_TILE = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
@@ -86,7 +96,8 @@ _AUDIT_JS = r"""
   const vw = document.documentElement.clientWidth;
   const visible = el => {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
+    // checkVisibility: what a closed <details> holds still has a box, but nobody can see or reach it.
+    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && el.checkVisibility();
   };
   const desc = el => {
     let s = el.tagName.toLowerCase();
@@ -452,6 +463,8 @@ def _capture_combo(browser, base_url, state, out_dir, scenario, vp, theme, pages
             errors.clear()
             resp = page.goto(base_url + target.pages[name], wait_until="networkidle")
             target.ready(page)
+            if name.endswith("_open"):
+                page.evaluate(_OPEN_ALL_JS)
             rel = Path(f"{target.prefix}{scenario}") / f"{name}--{vp}--{theme}.png"
             dest = out_dir / rel
             dest.parent.mkdir(parents=True, exist_ok=True)

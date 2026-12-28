@@ -16,6 +16,7 @@ import {
   dec,
   el,
   fmtDate,
+  fold,
   money,
   num,
   pct,
@@ -142,7 +143,7 @@ export async function renderListing(id) {
   });
   const dismissBtn = el(
     "button",
-    { class: "btn", type: "button" },
+    { class: "btn btn-small", type: "button" },
     triage.dismissed_at
       ? t("matches.restore_button")
       : t("matches.dismiss_button"),
@@ -174,6 +175,7 @@ export async function renderListing(id) {
   });
   const note = el("textarea", {
     id: "note",
+    "aria-label": t("listing.notes"),
     maxlength: 2000,
     placeholder: t("listing.note_placeholder"),
   });
@@ -198,13 +200,34 @@ export async function renderListing(id) {
       : document.removeEventListener("pw-compare", onCompare);
   document.addEventListener("pw-compare", onCompare);
 
-  const chartBox = el("div");
-  const card = el(
-    "div",
-    { class: "card" },
-    el("h2", {}, t("listing.price_history")),
-    chartBox,
+  const noteForm = el(
+    "form",
+    {
+      class: "note-form",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        saveNote.disabled = true;
+        try {
+          await saveTriage(m, { note: note.value.trim() });
+          toast(t("listing.note_saved"));
+        } catch (err) {
+          toast(t("matches.could_not_save", { message: err.message }));
+        } finally {
+          saveNote.disabled = false;
+        }
+      },
+    },
+    el("p", { class: "kind" }, t("listing.notes_privacy")),
+    note,
+    el(
+      "p",
+      {},
+      saveNote,
+      " ",
+      el("span", { class: "kind" }, t("listing.note_sync")),
+    ),
   );
+  const chartBox = el("div");
   paintRoute(
     seq,
     el(
@@ -254,6 +277,13 @@ export async function renderListing(id) {
         m.converted
           ? t("listing.converted", { price: num(m.usd_price) })
           : null,
+        totalPct === null || !totalPct
+          ? null
+          : el(
+              "span",
+              { class: `vs-area ${totalPct < 0 ? "below" : "above"}` },
+              t("listing.since_first", { pct: pct(totalPct) }),
+            ),
       ),
       stat(
         t("listing.cost_m2"),
@@ -268,16 +298,6 @@ export async function renderListing(id) {
             })
           : null,
         vsArea(m),
-      ),
-      stat(
-        t("listing.change"),
-        totalPct === null ? "—" : pct(totalPct),
-        t(
-          pts.length === 2
-            ? "listing.price_change_one"
-            : "listing.price_change_many",
-          { count: num(Math.max(0, pts.length - 1)) },
-        ),
       ),
       stat(
         t("listing.on_market"),
@@ -295,37 +315,39 @@ export async function renderListing(id) {
       dealStat(m),
     ),
     listingFactsSection(m),
-    negotiationCard(m, pts, agency, marketRow),
-    costCard(m, fx),
-    comparablesCard(m, comparables),
-    placesCard(m),
-    card,
     el(
-      "form",
-      {
-        class: "card",
-        onsubmit: async (e) => {
-          e.preventDefault();
-          saveNote.disabled = true;
-          try {
-            await saveTriage(m, { note: note.value.trim() });
-            toast(t("listing.note_saved"));
-          } catch (err) {
-            toast(t("matches.could_not_save", { message: err.message }));
-          } finally {
-            saveNote.disabled = false;
-          }
+      "div",
+      { class: "folds card" },
+      fold(
+        {
+          key: "prices",
+          title: t("listing.prices_title"),
+          answer: [
+            totalPct ? pct(totalPct) : null,
+            t(
+              pts.length === 2
+                ? "listing.price_change_one"
+                : "listing.price_change_many",
+              { count: num(Math.max(0, pts.length - 1)) },
+            ),
+          ]
+            .filter(Boolean)
+            .join(" · "),
         },
-      },
-      el("h2", {}, el("label", { for: "note" }, t("listing.notes"))),
-      el("p", { class: "kind" }, t("listing.notes_privacy")),
-      note,
-      el(
-        "p",
-        {},
-        saveNote,
-        " ",
-        el("span", { class: "kind" }, t("listing.note_sync")),
+        negotiationCard(m, pts, agency, marketRow),
+        chartBox,
+      ),
+      costCard(m, fx),
+      comparablesCard(m, comparables),
+      placesCard(m),
+      fold(
+        {
+          key: "notes",
+          title: t("listing.notes"),
+          answer: triage.note || null,
+          open: triage.note ? true : undefined,
+        },
+        noteForm,
       ),
     ),
   );
@@ -412,10 +434,14 @@ export function comparablesCard(m, rows) {
           count: num(stats.count),
         }),
       ];
-  return el(
-    "section",
-    { class: "card comparables", "aria-labelledby": "comparables-title" },
-    el("h2", { id: "comparables-title" }, t("comparables.title")),
+  return fold(
+    {
+      key: "comparables",
+      title: t("comparables.title"),
+      answer: stats.enough
+        ? t("comparables.answer", { median: num(Math.round(stats.median)) })
+        : t("comparables.answer_few"),
+    },
     el("p", { class: "muted" }, head),
     el(
       "ul",
@@ -444,10 +470,12 @@ export function placesCard(m) {
       dist,
     });
   };
-  return el(
-    "section",
-    { class: "card places", "aria-labelledby": "places-title" },
-    el("h2", { id: "places-title" }, t("places.title")),
+  return fold(
+    {
+      key: "places",
+      title: t("places.title"),
+      answer: line(places[0]).replace(/\.$/, ""),
+    },
     el(
       "ul",
       {},
@@ -527,8 +555,7 @@ export function negotiationCard(m, pts, agencyRow, marketRow) {
 export function negotiationShell(lines) {
   return el(
     "section",
-    { class: "card negotiation", "aria-labelledby": "negotiation-title" },
-    el("h2", { id: "negotiation-title" }, t("negotiation.title")),
+    { class: "negotiation", "aria-label": t("negotiation.title") },
     el(
       "ul",
       {},
@@ -548,6 +575,7 @@ export function costCard(m, fx) {
   const uvaArs = uvaRow ? Number(uvaRow.sell) : null;
   const day = (row) => fmtDate(`${row.day}T12:00:00`); // a calendar day, not UTC midnight
   const body = el("div");
+  const answer = el("span"); // follows the assumptions, like the body
   const opts = { ...loadCostAssumptions() };
   const field = (key, label, attrs) => {
     const input = el("input", {
@@ -594,6 +622,7 @@ export function costCard(m, fx) {
       expensasArs: m.expensas_ars,
     });
     const range = (lo, hi) => (lo === hi ? usd(lo) : `${usd(lo)} – ${usd(hi)}`);
+    answer.textContent = range(costs.low, costs.high);
     const lines = [
       el(
         "p",
@@ -675,10 +704,8 @@ export function costCard(m, fx) {
     body.replaceChildren(...lines.filter(Boolean));
   }
   paint();
-  return el(
-    "section",
-    { class: "card cost", "aria-labelledby": "cost-title" },
-    el("h2", { id: "cost-title" }, t("cost.title")),
+  return fold(
+    { key: "cost", title: t("cost.title"), answer },
     body,
     el(
       "details",
