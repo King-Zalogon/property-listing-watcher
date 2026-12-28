@@ -1,6 +1,6 @@
 import { api } from "../api.js";
 import { t } from "../i18n.js";
-import { ago, el, fmtDate, num } from "../ui.js";
+import { ago, el, filterPanel, fmtDate, num } from "../ui.js";
 import { setParams, routeSeq, paintRoute, route } from "../runtime.js";
 import { loadCompare, saveCompare } from "../compare.js";
 import { renderNewBadge, triageOf } from "../shell.js";
@@ -9,6 +9,7 @@ import {
   isDismissed,
   freshnessLine,
   matchCard,
+  splitFreshness,
 } from "../listing-ui.js";
 import { trackVisit } from "../visits.js";
 import { buildRanking } from "../ranking.js";
@@ -274,15 +275,18 @@ export async function renderMatches(params) {
     seenN += delta;
     hideSeenBtn.textContent = t("matches.hide_seen", { count: num(seenN) });
   };
-  const filters = el(
-    "div",
-    { class: "filter-bar" },
-    el(
-      "div",
-      { class: "segmented", role: "group", "aria-label": t("matches.show") },
-      seg("open", t("matches.open", { count: num(openCards) })),
-      seg("dismissed", t("matches.dismissed", { count: num(dismissedCards) })),
-    ),
+  const narrowed = [
+    search,
+    belowOnly,
+    dropsOnly,
+    newOnly,
+    maxMonthly !== null,
+    maxTotal !== null,
+  ].filter(Boolean).length;
+  const more = filterPanel(
+    "filters",
+    narrowed + (hideSeen ? 1 : 0),
+    narrowed > 0,
     searches.length > 1
       ? el(
           "label",
@@ -298,8 +302,6 @@ export async function renderMatches(params) {
           ),
         )
       : null,
-    el("label", { class: "inline-field" }, t("matches.sort"), sortSelect),
-    dirButton,
     el(
       "div",
       {
@@ -326,6 +328,25 @@ export async function renderMatches(params) {
       toggle("new-only", newOnly, newCards, "new", "matches.new_only"),
     ),
     costFilters,
+  );
+  const filters = el(
+    "div",
+    { class: "filter-bar" },
+    el(
+      "div",
+      { class: "segmented", role: "group", "aria-label": t("matches.show") },
+      seg("open", t("matches.open", { count: num(openCards) })),
+      seg("dismissed", t("matches.dismissed", { count: num(dismissedCards) })),
+    ),
+    el(
+      "label",
+      { class: "inline-field" },
+      el("span", { class: "wide-only" }, t("matches.sort")),
+      sortSelect,
+    ),
+    dirButton,
+    more.button,
+    more.panel,
   );
 
   renderNewBadge(true);
@@ -384,13 +405,7 @@ export async function renderMatches(params) {
                 t("matches.show_changed"),
               ),
         )
-      : baseline
-        ? el(
-            "p",
-            { class: "muted kind", id: "since-strip" },
-            t("matches.nothing_new", { when: ago(baseline) }),
-          )
-        : null;
+      : null;
 
   // One request for the whole page's price history; a failure only costs the sparklines.
   const history = cards.length
@@ -407,7 +422,6 @@ export async function renderMatches(params) {
         cards.map((g) => {
           const card = matchCard(
             g.lead,
-            searches.length > 1,
             onSeenChange,
             g.others,
             history.get(g.lead.id),
@@ -498,32 +512,16 @@ export async function renderMatches(params) {
       : document.removeEventListener("pw-compare", onCompare);
   document.addEventListener("pw-compare", onCompare);
 
+  const [stale, synced] = splitFreshness(fresh);
   paintRoute(
     seq,
     el("h1", {}, t("matches.title")),
-    el(
-      "p",
-      { class: "sub" },
-      t(rows.length === 1 ? "matches.summary_one" : "matches.summary_many", {
-        count: num(rows.length),
-        listing: t(
-          rows.length === 1 ? "matches.listing_one" : "matches.listing_many",
-        ),
-        dismissed: dismissed.length
-          ? t(
-              dismissed.length === 1
-                ? "matches.dismissed_count_one"
-                : "matches.dismissed_count_many",
-              { count: num(dismissed.length) },
-            )
-          : "",
-      }),
-    ),
-    fresh,
+    stale,
     strip,
     rows.length ? filters : null,
     rankingNote,
     list,
     compareBar,
+    synced,
   );
 }

@@ -1,9 +1,9 @@
 import { api } from "../api.js";
 import { marketTable, trendSummary } from "../market.js";
 import { t } from "../i18n.js";
-import { el, fmtDate, num, pct } from "../ui.js";
+import { el, exploreNav, fmtDate, num, pct } from "../ui.js";
 import { routeSeq, paintRoute } from "../runtime.js";
-import { freshnessLine, sparklineSvg } from "../listing-ui.js";
+import { freshnessLine, sparklineSvg, splitFreshness } from "../listing-ui.js";
 
 // ---- market (Issue #234) ------------------------------------------------------------
 
@@ -45,15 +45,15 @@ export async function renderMarket(params = new URLSearchParams()) {
     el(
       "tr",
       {},
-      el("td", { class: "stack-head", "data-label": "" }, r.barrio),
+      el("td", { class: "c-title" }, r.barrio),
       el(
         "td",
-        { class: "num", "data-label": t("market.active") },
+        { class: "num c-label", "data-label": t("market.active") },
         num(r.active),
       ),
       el(
         "td",
-        { class: "num", "data-label": t("market.median") },
+        { class: "num c-value" },
         dash(r.median, (v) => {
           const trend = trendSummary(r.trend);
           // One unit, so the stacked phone layout keeps the value and its line together (Issue #386).
@@ -76,12 +76,12 @@ export async function renderMarket(params = new URLSearchParams()) {
       ),
       el(
         "td",
-        { class: "num", "data-label": t("market.range") },
+        { class: "num c-hide" },
         dash(r.p25, () => `${num(r.p25)}–${num(r.p75)}`),
       ),
       el(
         "td",
-        { class: "num", "data-label": t("market.change") },
+        { class: "num c-label", "data-label": t("market.change") },
         dash(r.changePct, (v) =>
           el(
             "span",
@@ -92,17 +92,17 @@ export async function renderMarket(params = new URLSearchParams()) {
       ),
       el(
         "td",
-        { class: "num", "data-label": t("market.new") },
+        { class: "num c-label", "data-label": t("market.new") },
         num(r.newUnits),
       ),
       el(
         "td",
-        { class: "num", "data-label": t("market.removed") },
+        { class: "num c-label", "data-label": t("market.removed") },
         num(r.removed),
       ),
       el(
         "td",
-        { class: "num", "data-label": t("market.cuts") },
+        { class: "num c-label", "data-label": t("market.cuts") },
         dash(r.cutShare, (v) =>
           r.cutMedianPct === null
             ? `${num(Math.round(v * 100))}%`
@@ -114,21 +114,26 @@ export async function renderMarket(params = new URLSearchParams()) {
       ),
       el(
         "td",
-        { class: "num", "data-label": t("market.dom") },
+        { class: "num c-label", "data-label": t("market.dom") },
         dash(r.domDays, (v) => t("market.days", { count: num(v) })),
       ),
     ),
   );
+  const [stale, synced] = splitFreshness(fresh);
   paintRoute(
     seq,
     el("h1", {}, t("market.title")),
-    el("p", { class: "sub" }, t("market.sub")),
-    fresh,
+    exploreNav("#/market"),
+    stale,
     el(
-      "label",
-      { class: "field inline", for: "market-rooms" },
-      el("span", {}, t("market.rooms")),
-      rooms,
+      "div",
+      { class: "filter-bar" },
+      el(
+        "label",
+        { class: "inline-field", for: "market-rooms" },
+        t("market.rooms"),
+        rooms,
+      ),
     ),
     table.length
       ? [
@@ -142,7 +147,7 @@ export async function renderMarket(params = new URLSearchParams()) {
             { class: "table-wrap" },
             el(
               "table",
-              { class: "stack", id: "market-table" },
+              { class: "compact", id: "market-table" },
               el(
                 "thead",
                 {},
@@ -167,8 +172,9 @@ export async function renderMarket(params = new URLSearchParams()) {
               el("tbody", {}, body),
             ),
           ),
-          el("p", { class: "kind" }, t("market.legend")),
+          el("p", { class: "kind" }, t("market.sub"), " ", t("market.legend")),
         ]
       : el("p", { class: "empty" }, t("market.empty")),
+    synced,
   );
 }

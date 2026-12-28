@@ -385,8 +385,8 @@ So scrapes can run on the laptop schedule or the hosted GitHub Actions schedule:
 5. **Conditions**: start only if a network connection is available.
 6. Click **Run** once to test, then check `run_watch.log`.
 
-**"Run now" from the web viewer.** The web viewer's **Sites & runs** page has a
-**Run now** button. A browser cannot start anything on your laptop, so it leaves a
+**"Run now" from the web viewer.** The web viewer has **Run now** in its
+menu and on the **Sites** page (admins only). A browser cannot start anything on your laptop, so it leaves a
 request and the laptop picks it up with a second, tiny task that checks every 5
 minutes (one small HTTPS call when nothing is pending; it runs a full cycle only
 when you asked). Create it once, in PowerShell from the project folder:
