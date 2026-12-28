@@ -295,15 +295,16 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
         health.save()
         return report
 
-    previous = SiteRun.objects.filter(site=site, outcome=SiteRun.Outcome.OK).first()
+    # SiteRun defaults to insertion order. A late history import is not the latest crawl.
+    successful = SiteRun.objects.filter(site=site, outcome=SiteRun.Outcome.OK).order_by("-run__started_at", "-id")
+    previous = successful.values_list("seen", flat=True).first()
     successful_durations = list(
-        SiteRun.objects.filter(site=site, outcome=SiteRun.Outcome.OK, duration_seconds__gt=0)
-        .order_by("-run__started_at").values_list("duration_seconds", flat=True)[:10]
+        successful.filter(duration_seconds__gt=0).values_list("duration_seconds", flat=True)[:10]
     )
     duration_baseline = median(successful_durations) if successful_durations else None
     quality = assess_run_quality(
         result.listings,
-        previous_success_count=previous.seen if previous else None,
+        previous_success_count=previous,
         complete=result.complete,
         max_invalid_rate=settings.WATCHER["QUALITY_MAX_INVALID_RATE"],
         max_duplicate_rate=settings.WATCHER["QUALITY_MAX_DUPLICATE_RATE"],
