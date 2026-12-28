@@ -335,3 +335,78 @@ def test_no_repair_for_a_site_paused_by_robots_txt():
     assert config_repair.needs_repair(site, now)
     SiteHealth.objects.filter(site=site).update(note="retry failed: RobotsDisallowed: https://x.test/Venta")
     assert not config_repair.needs_repair(site, now)
+
+
+def test_unlinked_sale_catalog_is_rechecked_after_card_failure():
+    site = _paused_site(_live_ids())
+    SiteHealth.objects.filter(site=site).update(note="page 1: HTTP 200 + substantial body but no cards parsed")
+    fetcher = _Fetcher({BASE: "<html></html>", BASE + "/Venta": fixture("mandia_sale_p1.html")})
+    proposal, reason = config_repair.propose_repair(site, fetcher)
+    assert proposal and proposal.page_url == BASE + "/Venta", reason
+    assert proposal.found_again == proposal.known > 0 and not proposal.reviewed
+
+
+def test_ccaccia_pending_area_only_config_reads_unit_type_without_changing_ids():
+    from .test_synth import CCACCIA, CCACCIA_INDEX, _ccaccia
+
+    spec, score = _ccaccia()
+    spec["detail_fetch"] = {"enabled": True, "only_if_missing": ["total_m2"], "satisfied_by_any": True,
+                            "fields": {"total_m2": synth.DETAIL_CANDIDATES["total_m2"][0]}}
+    site = _paused_site()
+    site.base_url = CCACCIA
+    site.save()
+    pending = ConfigProposal.objects.create(site=site, spec=spec, known=12, found_again=9, listings=12, with_price=11, complete=True)
+    config_repair.apply_proposal(pending)
+    site.refresh_from_db()
+    pages = {pl.canonical_url: fixture("ccaccia_ficha_261.html") for pl in score.listings}
+    pages[CCACCIA + CCACCIA_INDEX] = fixture("ccaccia_venta.html")
+    adapter = config_repair.GenericConfigAdapter(site, config_repair.SiteClient(_Fetcher(pages), site))
+    result = adapter.crawl()
+    assert len(result.listings) == 12
+    assert {pl.publication_id for pl in result.listings} == {pl.publication_id for pl in score.listings}
+    assert all(pl.property_type == "Departamento" and pl.total_m2 == 60 for pl in result.listings)
+
+
+def test_dlaurenzano_sale_route_without_homepage_links():
+    site = _paused_site()
+    site.base_url = "https://www.dlaurenzano.com"
+    site.save()
+    sale = site.base_url + "/propiedades/todas/venta"
+    fetcher = _Fetcher({site.base_url: "<html></html>", sale: fixture("dlaurenzano_propiedades_venta.html")})
+    proposal, reason = config_repair.propose_repair(site, fetcher)
+    assert proposal and proposal.page_url == sale and proposal.listings == 10, reason
+    assert proposal.quality.ok, proposal.quality.failures
+    assert not proposal.reviewed
+
+
+def test_stored_catalog_seed_stays_on_origin_and_missing_types_prevent_auto_apply():
+    site = _paused_site(platform=Platform.OTHER)
+    SiteHealth.objects.filter(site=site).update(note="page 1: HTTP 200 + substantial body but no cards parsed")
+    SiteConfig.objects.create(site=site, spec={"enumeration": {"index_urls": ["//elsewhere.invalid", "/venta"]}})
+    fetcher = _Fetcher({BASE: "<html></html>", BASE + "/venta": fixture("ccaccia_venta.html")})
+    proposal, reason = config_repair.propose_repair(site, fetcher)
+    assert proposal is None and "normalized item contract" in reason, reason
+    assert not any("elsewhere.invalid" in url for url in fetcher.calls)
+    assert not site.config_proposals.exists()
+    assert not config_repair.needs_repair(site)
+    assert config_repair.needs_repair(site, now=timezone.now() + timedelta(days=4))
+
+
+@pytest.mark.parametrize("status", [404, 410, 403, 429, 503])
+def test_known_catalog_only_retried_for_missing_homepage(status):
+    site = _paused_site(_live_ids())
+    SiteHealth.objects.filter(site=site).update(note="page 1: HTTP 200 + substantial body but no cards parsed")
+
+    class MissingHome(_Fetcher):
+        def get(self, url, **kwargs):
+            if url.rstrip("/") == BASE:
+                self.calls.append(url)
+                return FakeResponse("missing", status_code=status)
+            return super().get(url, **kwargs)
+
+    fetcher = MissingHome({BASE + "/Venta": fixture("mandia_sale_p1.html")})
+    proposal, reason = config_repair.propose_repair(site, fetcher)
+    if status in (404, 410):
+        assert proposal and proposal.found_again == proposal.known > 0, reason
+    else:
+        assert proposal is None and fetcher.calls == [BASE + "/robots.txt", BASE]

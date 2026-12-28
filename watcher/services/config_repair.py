@@ -4,7 +4,7 @@ A layout change pauses a site (ingest, kickstart §6), and a catalog that moved 
 listings (the STALE alert). run_watch then asks the
 config synthesizer (onboarding/synth.py) for a new config from the live pages,
 using the run's shared Fetcher (robots.txt + the >=5s gap still apply), and
-verifies it with a dry-run crawl. A proposal is kept only if it still finds
+verifies it with a dry-run crawl. A proposal must pass normalized validation and ordinarily find
 most of the listings already stored for the site, so applying it can't turn
 the whole catalog into "new" listings and delist the old ones.
 
@@ -14,7 +14,7 @@ any other waits for the user, who applies or dismisses it from the Matches page 
 """
 from contextlib import nullcontext
 from datetime import timedelta
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from django.conf import settings
 from django.db import transaction
@@ -25,6 +25,7 @@ from ..models import ConfigProposal, ListingStatus, Platform, SiteConfig, SiteDr
 from ..onboarding.synth import synthesize_site
 from ..platforms.generic import GenericConfigAdapter
 from ..platforms.site_specs import patched_spec, spec_for_host
+from ..platforms.tokko import TokkoAdapter
 from . import site_quality
 from .health_alerts import is_stale
 from .run_quality import assess as assess_run_quality
@@ -115,7 +116,23 @@ def _reviewed_spec(site):
         spec = patched_spec(host, config.spec)
     if spec is None:
         return None
-    return None if config is not None and config.spec == spec else spec
+    return None if site.platform not in _CODE_ADAPTERS and config is not None and config.spec == spec else spec
+
+
+def _catalog_seeds(site, client):
+    """Sale pages can disappear from navigation even while the catalog still works."""
+    base = urlsplit(site.base_url)
+    if (base.hostname or "").removeprefix("www.") == "dlaurenzano.com":
+        return [urljoin(site.base_url, "/propiedades/todas/venta")]
+    if not SiteHealth.objects.filter(site=site, paused=True, note__contains="no cards parsed").exists():
+        return []
+    if site.platform == Platform.TOKKO:
+        paths = [TokkoAdapter(site, client).category_path]
+    else:
+        stored = SiteConfig.objects.filter(site=site).values_list("spec", flat=True).first() or {}
+        paths = stored.get("enumeration", {}).get("index_urls", [])[:2]
+    urls = (urljoin(site.base_url, path) for path in paths if isinstance(path, str))
+    return [url for url in urls if urlsplit(url)[:2] == base[:2] and url.rstrip("/") != site.base_url.rstrip("/")]
 
 
 def propose_repair(site, fetcher, proactive=False):
@@ -137,17 +154,24 @@ def _propose(site, fetcher, proactive):
         spec, page_url = reviewed, ""
     else:
         resp = client.get(site.base_url)
-        if resp.status_code != 200:
+        seeds = _catalog_seeds(site, client)
+        if resp.status_code != 200 and not (seeds and resp.status_code in (404, 410)):
             return None, f"homepage returned HTTP {resp.status_code}"
-        spec, _score, page_url = synthesize_site(client, site.base_url, resp.text)
+        spec, _score, page_url = synthesize_site(
+            client, site.base_url, resp.text if resp.status_code == 200 else "", seeds=seeds)
         if spec is None:
             return None, "no listing cards recognisable on the homepage or its catalog pages"
     result = GenericConfigAdapter(site, client, spec=spec).crawl()
     if result.anomaly or not result.listings:
         return None, f"generated config did not survive a crawl ({result.note or 'no listings'})"
+    # A pending proposal suppresses all later discovery. Never queue a config ingest would reject.
+    normalized = assess_run_quality(result.listings, complete=result.complete)
+    if normalized.verdict == "failed":
+        return None, "generated config rejected: " + "; ".join(normalized.failures)
+    accepted = normalized.accepted
     known = set(site.listings.filter(status__in=[ListingStatus.ACTIVE, ListingStatus.RESERVED])
                 .values_list("publication_id", flat=True))
-    found = {pl.publication_id for pl in result.listings}
+    found = {pl.publication_id for pl in accepted}
     again = len(known & found)
     if known and again < MIN_FOUND_AGAIN * len(known) and reviewed is None:
         return None, (f"generated config finds only {again} of the {len(known)} listings already "
@@ -157,8 +181,8 @@ def _propose(site, fetcher, proactive):
         if not better:
             return None, f"proactive repair: not proposed ({why})"
     proposal = ConfigProposal.objects.create(
-        site=site, spec=spec, listings=len(result.listings),
-        with_price=sum(1 for pl in result.listings if pl.native_price is not None),
+        site=site, spec=spec, listings=len(accepted),
+        with_price=sum(1 for pl in accepted if pl.native_price is not None),
         known=len(known), found_again=again, complete=result.complete, page_url=page_url or "")
     # Not stored: what the objective gates said about the crawl behind this proposal, and whether the
     # spec is the hand-reviewed one registered for this host (its ids may differ from the stored ones).

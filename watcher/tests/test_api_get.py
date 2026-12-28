@@ -152,4 +152,6 @@ def test_repair_proposes_the_reviewed_spec_and_applies_it_though_the_ids_changed
 def test_a_site_already_running_the_reviewed_spec_gets_no_reviewed_proposal():
     site = _old_tokko_site()
     SiteConfig.objects.create(site=site, spec=spec_for_host(HOST), source_type="structured")
+    assert config_repair._reviewed_spec(site) == spec_for_host(HOST)  # Tokko still wins dispatch
+    site.platform = Platform.OTHER
     assert config_repair._reviewed_spec(site) is None
