@@ -4,7 +4,7 @@ A layout change pauses a site (ingest, kickstart §6), and a catalog that moved 
 listings (the STALE alert). run_watch then asks the
 config synthesizer (onboarding/synth.py) for a new config from the live pages,
 using the run's shared Fetcher (robots.txt + the >=5s gap still apply), and
-verifies it with a dry-run crawl. A proposal is kept only if it still finds
+verifies it with a dry-run crawl. A proposal must pass normalized validation and ordinarily find
 most of the listings already stored for the site, so applying it can't turn
 the whole catalog into "new" listings and delist the old ones.
 
@@ -154,18 +154,24 @@ def _propose(site, fetcher, proactive):
         spec, page_url = reviewed, ""
     else:
         resp = client.get(site.base_url)
-        if resp.status_code != 200:
+        seeds = _catalog_seeds(site, client)
+        if resp.status_code != 200 and not (seeds and resp.status_code in (404, 410)):
             return None, f"homepage returned HTTP {resp.status_code}"
         spec, _score, page_url = synthesize_site(
-            client, site.base_url, resp.text, seeds=_catalog_seeds(site, client))
+            client, site.base_url, resp.text if resp.status_code == 200 else "", seeds=seeds)
         if spec is None:
             return None, "no listing cards recognisable on the homepage or its catalog pages"
     result = GenericConfigAdapter(site, client, spec=spec).crawl()
     if result.anomaly or not result.listings:
         return None, f"generated config did not survive a crawl ({result.note or 'no listings'})"
+    # A pending proposal suppresses all later discovery. Never queue a config ingest would reject.
+    normalized = assess_run_quality(result.listings, complete=result.complete)
+    if normalized.verdict == "failed":
+        return None, "generated config rejected: " + "; ".join(normalized.failures)
+    accepted = normalized.accepted
     known = set(site.listings.filter(status__in=[ListingStatus.ACTIVE, ListingStatus.RESERVED])
                 .values_list("publication_id", flat=True))
-    found = {pl.publication_id for pl in result.listings}
+    found = {pl.publication_id for pl in accepted}
     again = len(known & found)
     if known and again < MIN_FOUND_AGAIN * len(known) and reviewed is None:
         return None, (f"generated config finds only {again} of the {len(known)} listings already "
@@ -175,17 +181,14 @@ def _propose(site, fetcher, proactive):
         if not better:
             return None, f"proactive repair: not proposed ({why})"
     proposal = ConfigProposal.objects.create(
-        site=site, spec=spec, listings=len(result.listings),
-        with_price=sum(1 for pl in result.listings if pl.native_price is not None),
+        site=site, spec=spec, listings=len(accepted),
+        with_price=sum(1 for pl in accepted if pl.native_price is not None),
         known=len(known), found_again=again, complete=result.complete, page_url=page_url or "")
     # Not stored: what the objective gates said about the crawl behind this proposal, and whether the
     # spec is the hand-reviewed one registered for this host (its ids may differ from the stored ones).
     proposal.reviewed = reviewed is not None
     proposal.quality = site_quality.assess(
         [pl for pl in result.listings if pl.has_core_fields()], site.base_url)
-    normalized = assess_run_quality(result.listings, complete=result.complete)
-    if normalized.verdict == "failed":
-        proposal.quality.failures.extend(normalized.failures or ["normalized item contract failed"])
     return proposal, (f"replacement config proposed: {proposal.listings} listings, "
                       f"{again} of {len(known)} already known")
 

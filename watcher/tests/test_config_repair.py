@@ -385,7 +385,28 @@ def test_stored_catalog_seed_stays_on_origin_and_missing_types_prevent_auto_appl
     SiteConfig.objects.create(site=site, spec={"enumeration": {"index_urls": ["//elsewhere.invalid", "/venta"]}})
     fetcher = _Fetcher({BASE: "<html></html>", BASE + "/venta": fixture("ccaccia_venta.html")})
     proposal, reason = config_repair.propose_repair(site, fetcher)
-    assert proposal and proposal.listings == 12, reason
+    assert proposal is None and "normalized item contract" in reason, reason
     assert not any("elsewhere.invalid" in url for url in fetcher.calls)
-    assert any("normalized item contract" in failure for failure in proposal.quality.failures)
-    assert not config_repair.safe_to_auto_apply(proposal)
+    assert not site.config_proposals.exists()
+    assert not config_repair.needs_repair(site)
+    assert config_repair.needs_repair(site, now=timezone.now() + timedelta(days=4))
+
+
+@pytest.mark.parametrize("status", [404, 410, 403, 429, 503])
+def test_known_catalog_only_retried_for_missing_homepage(status):
+    site = _paused_site(_live_ids())
+    SiteHealth.objects.filter(site=site).update(note="page 1: HTTP 200 + substantial body but no cards parsed")
+
+    class MissingHome(_Fetcher):
+        def get(self, url, **kwargs):
+            if url.rstrip("/") == BASE:
+                self.calls.append(url)
+                return FakeResponse("missing", status_code=status)
+            return super().get(url, **kwargs)
+
+    fetcher = MissingHome({BASE + "/Venta": fixture("mandia_sale_p1.html")})
+    proposal, reason = config_repair.propose_repair(site, fetcher)
+    if status in (404, 410):
+        assert proposal and proposal.found_again == proposal.known > 0, reason
+    else:
+        assert proposal is None and fetcher.calls == [BASE + "/robots.txt", BASE]
