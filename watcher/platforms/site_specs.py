@@ -700,3 +700,21 @@ def patched_spec(host, spec):
     """``spec`` with the reviewed patch registered for ``host`` merged in, or None (no patch)."""
     patch = SPEC_PATCHES.get((host or "").lower().removeprefix("www."))
     return _merge(spec or {}, patch) if patch else None
+
+
+def effective_spec(host, spec):
+    """Enrich even previously queued CCaccia configs without granting reviewed-ID exemptions."""
+    if (host or "").lower().removeprefix("www.") != "ccacciapropiedades.com.ar" or not spec:
+        return spec
+    detail = spec.get("detail_fetch") or {}
+    targets = detail.get("only_if_missing") or list(detail.get("fields", {}))
+    result = copy.deepcopy(spec)
+    result["detail_fetch"] = {
+        **detail, "enabled": True, "satisfied_by_any": False,
+        "only_if_missing": list(dict.fromkeys([*targets, "property_type"])),
+        "fields": {**detail.get("fields", {}), "property_type": {
+            "source": "card_text", "regex": r"(?i)tipo\s+de\s+unidad\s*:\s*([^:]{1,40})",
+            "transform": "property_type_label",
+        }},
+    }
+    return result
