@@ -13,6 +13,7 @@ import {
   beginRoute,
 } from "./runtime.js";
 import {
+  closeMenu,
   renderNewBadge,
   renderRunButton,
   renderVersion,
@@ -36,6 +37,14 @@ async function loadView(load, name, argument, seq) {
   if (seq === routeSeq) await module[name](argument);
 }
 
+// Pages that are a view of another entry of the navigation (Issue #426).
+const SECTION_OF = {
+  "/compare": "matches",
+  "/map": "all",
+  "/market": "all",
+  "/requests": "sites",
+};
+
 async function renderRoute() {
   const seq = beginRoute();
   /** @type {NodeListOf<HTMLElement>} */ (
@@ -54,11 +63,9 @@ async function renderRoute() {
     node.title = t(node.dataset.i18nTitle);
   });
   if (langToggle) {
-    langToggle.textContent = getLang() === "es" ? "EN" : "ES"; // the language you would switch to
-    langToggle.setAttribute(
-      "aria-label",
-      `${langToggle.textContent} — ${t("nav.lang_title")}`,
-    );
+    const es = getLang() === "es";
+    langToggle.textContent = es ? "English" : "Español"; // the language you would switch to
+    langToggle.lang = es ? "en" : "es";
   }
   document.documentElement.lang = getLang();
   renderVersion();
@@ -68,10 +75,9 @@ async function renderRoute() {
   if (!isSignedIn()) return renderLogin();
   topbar.hidden = false;
   const { path, params } = parseHash();
-  const section =
-    path.startsWith("/listing/") || path === "/compare"
-      ? "matches"
-      : path.slice(1) || "matches";
+  const section = path.startsWith("/listing/")
+    ? "matches"
+    : SECTION_OF[path] || path.slice(1) || "matches";
   /** @type {NodeListOf<HTMLElement>} */ (
     document.querySelectorAll("[data-nav]")
   ).forEach((a) => {
@@ -89,7 +95,7 @@ async function renderRoute() {
     .getElementById("menu-btn")
     .classList.toggle(
       "active",
-      section === "feedback" || section === "account",
+      ["sites", "account", "feedback"].includes(section),
     );
   try {
     if (path.startsWith("/listing/"))
@@ -185,7 +191,9 @@ route();
 afterFirstPaint.then(() =>
   import("./shortcuts.js").then((m) => m.installShortcuts()),
 );
-// The same help for people who can't or don't want to press "?": a visible button in the footer.
+// The same help for people who can't or don't want to press "?": an entry of the menu. The focus goes back to the
+// menu button first, so closing the dialog returns there and not to a hidden item.
 document.getElementById("open-shortcuts")?.addEventListener("click", () => {
+  closeMenu(true);
   import("./shortcuts.js").then((m) => m.openShortcuts());
 });

@@ -43,8 +43,7 @@ textarea:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--accen
 .topbar { display:flex; align-items:center; gap:var(--space-4); flex-wrap:wrap; padding:var(--space-2) var(--space-6);
           background:var(--bg-1); border-bottom:1px solid var(--border); position:sticky; top:0; z-index:20; }
 .brand { font-weight:700; color:var(--text-0); white-space:nowrap; }
-/* The nav keeps room for its links: on narrower screens the actions wrap under it instead of squeezing it. */
-.topbar nav { display:flex; gap:var(--space-1); flex:1 1 32rem; flex-wrap:wrap; }
+.topbar nav { display:flex; gap:var(--space-1); flex:1 1 auto; flex-wrap:wrap; }
 .topbar nav a { color:var(--text-1); padding:var(--space-2) var(--space-3); border-radius:var(--radius);
                 min-height:40px; display:inline-flex; align-items:center; }
 .topbar nav a:hover { background:var(--bg-2); color:var(--text-0); text-decoration:none; }
@@ -62,11 +61,10 @@ textarea:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--accen
                font:inherit; text-align:left; cursor:pointer; white-space:nowrap; }
 .menu-list a:hover, .menu-list a:focus-visible, .menu-list .menu-item:hover, .menu-list .menu-item:focus-visible {
   background:var(--bg-2); color:var(--text-0); text-decoration:none; }
-.menu-list a.menu-item { border-top:1px solid var(--border); border-radius:0 0 var(--radius) var(--radius); margin-top:var(--space-1); }
+.menu-list .menu-group { border-top:1px solid var(--border); border-radius:0 0 var(--radius) var(--radius); margin-top:var(--space-1); }
 .menu-list a.active { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
 
 main { max-width:1180px; margin:var(--space-6) auto; padding:0 var(--space-6); outline:none; }
-body:has(> .topbar[hidden]) #open-shortcuts { display:none; } /* signed out: no shortcuts */
 .app-version { margin:var(--space-1) 0 0; }
 .app-version.warn { color:var(--warn-ink, var(--text-1)); font-weight:600; }
 .app-footer { max-width:1180px; margin:var(--space-8) auto var(--space-6); padding:0 var(--space-6);
@@ -142,6 +140,33 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .inline-field { display:inline-flex; align-items:center; gap:var(--space-2); font-size:.9rem; color:var(--text-1); min-height:36px; max-width:100%; }
 .inline-field select { width:auto; min-width:0; max-width:100%; min-height:36px; text-overflow:ellipsis; }
 
+.filter-bar { gap:var(--space-2) var(--space-3); }
+.filter-toggle { min-height:36px; }
+.filter-toggle.on { background:var(--accent-bg); color:var(--accent-ink); border-color:var(--accent); }
+.filter-panel { flex:1 1 100%; min-width:0; max-width:100%; display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-3) var(--space-6);
+                padding:var(--space-3) var(--space-4); background:var(--bg-1); border:1px solid var(--border); border-radius:var(--radius); }
+
+/* ---- the views of one section, and closed sections that show their answer (Issue #426) ---- */
+.subnav { display:flex; gap:var(--space-4); margin:var(--space-2) 0 var(--space-4); border-bottom:1px solid var(--border); overflow-x:auto; }
+.subnav a { color:var(--text-1); padding:var(--space-2) 0; min-height:40px; white-space:nowrap; border-bottom:2px solid transparent; }
+.subnav a:hover { color:var(--text-0); text-decoration:none; }
+.subnav a[aria-current] { color:var(--accent-ink); border-bottom-color:var(--accent); font-weight:600; }
+.folds { padding:0; }
+.fold + .fold { border-top:1px solid var(--border); }
+.fold > summary { display:flex; flex-wrap:wrap; align-items:center; gap:0 var(--space-4); min-height:48px; padding:var(--space-3) var(--space-4);
+                  cursor:pointer; list-style:none; }
+.fold > summary::-webkit-details-marker { display:none; }
+.fold > summary::before { content:""; flex:none; width:7px; height:7px; border:solid var(--text-1); border-width:0 2px 2px 0; transform:rotate(-45deg); }
+.fold[open] > summary::before { transform:rotate(45deg); }
+.fold > summary:hover { background:var(--bg-2); }
+.fold > summary:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; border-radius:var(--radius); }
+.fold > summary h2 { margin:0; font-size:1rem; }
+.fold-answer { margin-left:auto; color:var(--text-1); font-size:.9rem; text-align:right; min-width:0; overflow-wrap:anywhere; }
+.fold.search .fold-answer { margin-left:0; flex:1 1 100%; text-align:left; padding-left:23px; }
+.fold-body { padding:0 var(--space-4) var(--space-4); }
+.fold-body > .table-wrap { box-shadow:none; }
+.negotiation ul { margin:0 0 var(--space-2); }
+
 /* ---- match cards ---- */
 .matches { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:var(--space-4); }
 .match { background:var(--bg-1); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow);
@@ -177,7 +202,7 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .compare-bar[hidden] { display:none; }
 .cost-filters { display:flex; flex-wrap:wrap; gap:var(--space-2) var(--space-4); width:100%; }
 .cost-filters input[type=number] { width:9rem; }
-#market-table .median-cell { white-space:nowrap; }
+.median-cell { white-space:nowrap; }
 #market-table .spark { width:56px; height:16px; margin-left:var(--space-2); vertical-align:middle; overflow:visible; }
 .match-price .spark { width:64px; height:18px; margin-left:var(--space-2); vertical-align:middle; overflow:visible; }
 .spark path { fill:none; stroke:var(--text-2); stroke-width:1.5; stroke-linejoin:round; stroke-linecap:round; }
@@ -189,7 +214,6 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 .also-at { color:var(--text-1); font-size:.85rem; }
 .match-actions { display:flex; align-items:center; gap:var(--space-3); margin-top:auto; padding-top:var(--space-2);
                  border-top:1px solid var(--border); flex-wrap:wrap; }
-.match-actions a { margin-left:auto; }
 .seen-toggle { display:inline-flex; align-items:center; gap:var(--space-2); cursor:pointer; min-height:32px; color:var(--text-1); font-size:.9rem; }
 .note-snippet { color:var(--text-1); font-size:.85rem; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
 .vs-area { font-size:.8rem; color:var(--text-1); }
@@ -201,15 +225,13 @@ label.field > span { display:block; font-size:.85rem; color:var(--text-1); margi
 /* ---- listing page ---- */
 .crumbs { margin:0 0 var(--space-2); font-size:.9rem; }
 .status-line { display:flex; align-items:center; gap:var(--space-3); flex-wrap:wrap; margin:var(--space-2) 0; }
-.stat-row { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:var(--space-4); margin:var(--space-4) 0; }
+.stat-row { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(170px, 45%), 1fr)); gap:var(--space-3); margin:var(--space-4) 0; }
 .stat { background:var(--bg-1); border:1px solid var(--border); border-radius:var(--radius); padding:var(--space-3) var(--space-4); box-shadow:var(--shadow); }
 .stat-label { font-size:.82rem; color:var(--text-1); }
 .stat-value { font-size:1.35rem; font-weight:600; margin:var(--space-1) 0; white-space:nowrap; }
 .listing-facts { margin:var(--space-4) 0; }
 .listing-facts h2 { margin:0 0 var(--space-3); }
-.fact-group + .fact-group { margin-top:var(--space-4); }
-.fact-group h3 { font-size:.95rem; margin:0 0 var(--space-2); }
-.fact-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:var(--space-3) var(--space-4); margin:0; }
+.fact-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(135px, 1fr)); gap:var(--space-3) var(--space-4); margin:0; }
 .fact-item { min-width:0; }
 .fact-grid dt { color:var(--text-1); font-size:.85rem; }
 .fact-grid dd { margin:0; font-weight:600; overflow-wrap:anywhere; }
@@ -241,8 +263,7 @@ td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
 .run-now { margin:var(--space-4) 0; }
 .run-now .run-status { margin:var(--space-2) 0 var(--space-3); }
 .run-now .run-actions { display:flex; gap:var(--space-2); flex-wrap:wrap; align-items:center; }
-.search-form { margin:var(--space-4) 0; }
-.search-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(11rem, 1fr)); gap:0 var(--space-4); }
+.search-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(8rem, 1fr)); gap:0 var(--space-4); }
 .search-grid .wide { grid-column:1 / -1; }
 .cost .cost-total { font-size:1.05rem; font-weight:600; margin:0 0 var(--space-2); }
 .cost h3 { font-size:.95rem; margin:var(--space-4) 0 var(--space-2); }
@@ -264,53 +285,48 @@ label.check { display:flex; align-items:center; gap:var(--space-2); margin:var(-
 @media (max-width:640px) {
   /* Brand + actions on one row, the nav as a full-width row under them. */
   .topbar { display:grid; grid-template-columns:1fr auto; padding:var(--space-2) var(--space-3); gap:var(--space-1) var(--space-2); }
-  /* One row of actions whatever the account can do (the Run button arrives late): no layout shift. */
-  .topbar-end { flex-wrap:nowrap; justify-content:flex-end; min-width:0; }
   .brand { min-width:0; overflow:hidden; text-overflow:ellipsis; }
-  /* The Run button is an icon here (its text stays the accessible name) so the brand keeps its room. */
-  #run-request { font-size:0; padding-inline:var(--space-3); }
-  #run-request::before { content:""; display:block; flex:none; width:.7rem; height:.8rem; background:currentColor;
-                         clip-path:polygon(0 0, 100% 50%, 0 100%); }
   .brand { font-size:.95rem; line-height:32px; }
   .brand-icon { display:none; }
-  .topbar-end { gap:var(--space-1); }
-  .topbar-end .btn-small { padding-inline:var(--space-2); }
-  .topbar nav { grid-column:1 / -1; grid-row:2; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none;
-                scroll-snap-type:x proximity; -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 2rem), transparent);
-                mask-image:linear-gradient(to right, #000 calc(100% - 2rem), transparent); padding-right:var(--space-4); }
-  .topbar nav::-webkit-scrollbar { display:none; }
-  .topbar nav a { flex:1 0 auto; justify-content:center; white-space:nowrap; scroll-snap-align:center; }
+  .topbar nav { grid-column:1 / -1; grid-row:2; flex-wrap:nowrap; }
+  .topbar nav a { flex:1 1 0; justify-content:center; white-space:nowrap; min-height:44px; }
   main { padding:0 var(--space-3); margin:var(--space-4) auto; }
   h1 { font-size:1.3rem; }
   .matches { grid-template-columns:1fr; }
+  .status-line { gap:var(--space-2); }
+  /* Sort is recognisable by its options: on a phone its label stays for screen readers only, so the row fits. */
+  .wide-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+  .filter-bar > .segmented { flex:1 1 100%; }
+  .filter-bar > .segmented button { flex:1; min-height:44px; }
+  .filter-bar > .inline-field { flex:1 1 0; min-width:0; }
+  .filter-bar > .inline-field select { flex:1 1 0; }
+  .filter-bar > .inline-field.full { flex:1 1 100%; }
+  .filter-bar > .btn, .filter-bar > .inline-field select { min-height:44px; }
+  .filter-panel .inline-field { width:100%; }
+  .filter-panel .inline-field select, .filter-panel .inline-field input { flex:1 1 0; min-width:0; }
   #hood-filter { min-height:40px; }
   input[type=checkbox] { width:24px; height:24px; }
   .stat-value { font-size:1.15rem; }
-  table.stack thead { display:none; }
-  table.stack tr { display:block; border-bottom:1px solid var(--border); padding:var(--space-2) 0; }
-  table.stack td { display:flex; justify-content:space-between; gap:var(--space-4); border:none; padding:var(--space-1) var(--space-3); text-align:right; }
-  table.stack td::before { content:attr(data-label); color:var(--text-1); font-weight:600; text-align:left; }
-  table.stack td.stack-head { justify-content:flex-start; font-weight:600; text-align:left; }  /* the row's name (Mercado) */
-  table.stack td.stack-head::before { content:none; }
 }
 
-/* The Mercado table has nine columns: it stacks at the same width as All listings (Issue #234). */
+/* Wide tables become two or three lines per row (Issue #426): the name and its main value, then the rest in one
+   run of small text. c-title / c-value lead, c-label keeps its column name, c-wide takes a line, c-hide is left out. */
+.compact td a { display:inline-flex; align-items:center; min-height:24px; }
 @media (max-width:1000px) {
-  #market-table thead { display:none; }
-  #market-table tr { display:block; border-bottom:1px solid var(--border); padding:var(--space-2) 0; }
-  #market-table td { display:flex; justify-content:space-between; gap:var(--space-4); border:none; padding:var(--space-1) var(--space-3); text-align:right; }
-  #market-table td::before { content:attr(data-label); color:var(--text-1); font-weight:600; text-align:left; }
-  #market-table td.stack-head { justify-content:flex-start; font-weight:600; text-align:left; }
-  #market-table td.stack-head::before { content:none; }
-}
-
-/* The All listings table has ten columns: stack it earlier than the 640px default (Issue #137). */
-#all-table td a { display:inline-flex; align-items:center; min-height:24px; }
-@media (max-width:1000px) {
-  #all-table thead { display:none; }
-  #all-table tr { display:block; border-bottom:1px solid var(--border); padding:var(--space-2) 0; }
-  #all-table td { display:flex; justify-content:space-between; gap:var(--space-4); border:none; padding:var(--space-1) var(--space-3); text-align:right; }
-  #all-table td::before { content:attr(data-label); color:var(--text-1); font-weight:600; text-align:left; }
+  table.compact thead { display:none; }
+  table.compact tr { display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--space-1) var(--space-3);
+                     border-bottom:1px solid var(--border); padding:var(--space-3); }
+  table.compact tr:last-child { border-bottom:none; }
+  table.compact td { order:3; border:none; padding:0; color:var(--text-1); font-size:.85rem; text-align:left; }
+  table.compact td.c-title { order:1; flex:1 1 0; min-width:0; color:var(--text-0); font-size:.95rem;
+                             font-weight:600; overflow-wrap:anywhere; }
+  table.compact tr::after { content:""; order:2; flex:0 0 100%; }  /* ends the first line */
+  table.compact td.c-value { order:2; flex:0 0 auto; color:var(--text-0); font-size:.95rem; font-weight:600; text-align:right; }
+  table.compact td.c-wide { order:4; flex:1 1 100%; }
+  table.compact td.c-hide, table.compact td:empty { display:none; }
+  table.compact td.c-label::before { content:attr(data-label) ": "; }
+  table.compact td.c-unit::after { content:" " attr(data-label); text-transform:lowercase; }
+  table.compact .request-decision { justify-content:flex-start; }
 }
 
 /* Paging under the All listings table (Issue #182). */

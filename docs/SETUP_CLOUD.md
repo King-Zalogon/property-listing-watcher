@@ -185,7 +185,7 @@ without crawling enabled sites:
 & $python manage.py cycle --shared-state --no-crawl --request-limit 20 --trigger manual
 ```
 
-**The web "Run now" button** (Sites & runs) needs a second scheduled task, because a
+**The web "Run now" button** (Menu, or the Sites page) needs a second scheduled task, because a
 browser cannot start a process on the laptop: it leaves a request in
 `run_requests` and `poll_run_requests` (every 5 minutes) picks it up and runs one
 cycle. Create it once (Conda setup; for `.venv` point a task at

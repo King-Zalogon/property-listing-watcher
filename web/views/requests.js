@@ -6,7 +6,7 @@ import {
   PUBLIC_AGENCY_LIST_URL,
 } from "../agency-list.js";
 import { t } from "../i18n.js";
-import { ago, el, num, toast } from "../ui.js";
+import { ago, el, fold, num, sitesNav, toast } from "../ui.js";
 import { routeSeq, paintRoute, route } from "../runtime.js";
 
 // ---- site requests ------------------------------------------------------------------
@@ -113,8 +113,6 @@ export async function renderRequests(notice = "", noticeKind = "ok") {
         }
       },
     },
-    el("h2", {}, t("requests.watch_title")),
-    el("p", { class: "muted" }, t("requests.watch_help")),
     el(
       "label",
       { class: "field", for: "req-url" },
@@ -128,11 +126,14 @@ export async function renderRequests(notice = "", noticeKind = "ok") {
       note,
     ),
     submit,
+    el("p", { class: "kind" }, t("requests.watch_help")),
   );
-  const importer = el(
-    "section",
-    { class: "card" },
-    el("h2", {}, t("requests.import_title")),
+  const importer = fold(
+    {
+      key: "import",
+      title: t("requests.import_title"),
+      open: notice ? true : undefined,
+    },
     el("p", { class: "muted" }, t("requests.import_help")),
     importButton,
     importStatus,
@@ -140,8 +141,8 @@ export async function renderRequests(notice = "", noticeKind = "ok") {
   paintRoute(
     seq,
     el("h1", {}, t("requests.title")),
+    sitesNav("#/requests"),
     form,
-    importer,
     el("h2", {}, t("requests.list_title")),
     rows.length
       ? el(
@@ -149,7 +150,7 @@ export async function renderRequests(notice = "", noticeKind = "ok") {
           { class: "table-wrap" },
           el(
             "table",
-            { class: "stack" },
+            { class: "compact" },
             el(
               "thead",
               {},
@@ -174,17 +175,13 @@ export async function renderRequests(notice = "", noticeKind = "ok") {
                   {},
                   el(
                     "td",
-                    { "data-label": t("requests.site") },
+                    { class: "c-title" },
                     el("div", {}, r.url, requestOrigin(r)),
                   ),
+                  el("td", {}, ago(r.requested_at)),
                   el(
                     "td",
-                    { "data-label": t("requests.added") },
-                    ago(r.requested_at),
-                  ),
-                  el(
-                    "td",
-                    { "data-label": t("requests.status") },
+                    { class: "c-value" },
                     el(
                       "span",
                       {
@@ -195,20 +192,17 @@ export async function renderRequests(notice = "", noticeKind = "ok") {
                   ),
                   el(
                     "td",
-                    { "data-label": t("requests.result") },
+                    { class: r.result ? "c-wide" : "c-hide" },
                     r.result || "—",
                   ),
-                  el(
-                    "td",
-                    { "data-label": t("requests.actions") },
-                    requestActions(r, admin),
-                  ),
+                  el("td", { class: "c-wide" }, requestActions(r, admin)),
                 ),
               ),
             ),
           ),
         )
       : el("p", { class: "empty" }, t("requests.empty")),
+    el("div", { class: "folds card" }, importer),
   );
 }
 

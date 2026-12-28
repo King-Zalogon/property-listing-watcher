@@ -1,7 +1,7 @@
 import { api } from "../api.js";
 import { t } from "../i18n.js";
 import { welcomeCard } from "../onboarding.js";
-import { el, num, toast } from "../ui.js";
+import { el, fold, num, toast } from "../ui.js";
 import { routeSeq, paintRoute, route } from "../runtime.js";
 import { listText, listValue } from "../shell.js";
 
@@ -30,6 +30,34 @@ export function numberValue(text, label, whole = false) {
     );
   }
   return n;
+}
+
+// The searches whose form is open: kept while the page redraws, forgotten on save.
+const openSearches = new Set();
+
+function rangeText(lo, hi, unit = (v) => v) {
+  const has = (v) => v !== null && v !== undefined && v !== "";
+  if (has(lo) && has(hi))
+    return unit(Number(lo) === Number(hi) ? num(lo) : `${num(lo)}–${num(hi)}`);
+  if (has(lo)) return t("searches.from", { value: unit(num(lo)) });
+  if (has(hi)) return t("searches.up_to", { value: unit(num(hi)) });
+  return null;
+}
+
+/** What a search asks for, in one line: "Sale · USD 45,000–80,000 · from 35 m² · Villa Urquiza". */
+export function searchSummary(s) {
+  return [
+    t(s.operation_type === "rent" ? "searches.rent" : "searches.sale"),
+    rangeText(s.price_min, s.price_max, (v) => `${s.price_currency} ${v}`),
+    rangeText(s.m2_min, s.m2_max, (v) => `${v} m²`),
+    rangeText(s.rooms_min, s.rooms_max, (v) =>
+      t("matches.rooms", { count: v }),
+    ),
+    listText(s.neighborhoods) || t("searches.any_barrio"),
+    listText(s.property_types),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function searchCard(search) {
@@ -78,6 +106,7 @@ export function searchCard(search) {
     text(name, label, value ?? "", { inputmode: "decimal" });
   const [nameField, name] = text("name", t("searches.name"), search.name, {
     maxlength: 120,
+    wide: true,
   });
   const enabled = el("input", {
     type: "checkbox",
@@ -149,10 +178,10 @@ export function searchCard(search) {
     error.hidden = false;
     save.disabled = false;
   };
-  return el(
+  const form = el(
     "form",
     {
-      class: "card search-form",
+      class: "search-form",
       novalidate: true,
       onsubmit: async (e) => {
         e.preventDefault();
@@ -191,6 +220,7 @@ export function searchCard(search) {
         save.disabled = true;
         try {
           await api.saveSearch(search.id, fields);
+          openSearches.delete(search.id);
           toast(t("searches.saved"));
           route();
         } catch (err) {
@@ -198,7 +228,6 @@ export function searchCard(search) {
         }
       },
     },
-    el("h2", {}, search.name),
     error,
     el(
       "label",
@@ -250,6 +279,28 @@ export function searchCard(search) {
       ),
     ),
   );
+  const row = fold(
+    {
+      key: "search",
+      title: search.name,
+      answer: [
+        el(
+          "span",
+          { class: `badge ${search.enabled ? "badge-ok" : "badge-muted"}` },
+          t(search.enabled ? "searches.on" : "searches.off"),
+        ),
+        " ",
+        searchSummary(search),
+      ],
+      open: openSearches.has(search.id),
+    },
+    form,
+  );
+  row.addEventListener("toggle", () => {
+    if (row.open) openSearches.add(search.id);
+    else openSearches.delete(search.id);
+  });
+  return row;
 }
 
 export const MAX_SEARCHES = 10;
@@ -271,10 +322,13 @@ export async function renderSearches() {
         e.target.disabled = true;
         try {
           // Like the laptop's own panel, a new search starts off so a half-edited one never changes Matches.
+          const known = new Set(searches.map((s) => s.id));
           await api.createSearch({
             name: t("searches.new_name"),
             enabled: false,
           });
+          for (const s of await api.searches())
+            if (!known.has(s.id)) openSearches.add(s.id); // ready to fill in
           toast(t("searches.added"));
           route();
         } catch (err) {
@@ -296,7 +350,9 @@ export async function renderSearches() {
     seq,
     el("h1", {}, t("searches.title")),
     el("p", { class: "muted" }, t("searches.description")),
-    searches.length ? searches.map(searchCard) : welcomeCard(),
+    searches.length
+      ? el("div", { class: "folds card" }, searches.map(searchCard))
+      : welcomeCard(),
     limitNote,
     add,
   );
