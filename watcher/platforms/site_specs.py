@@ -702,19 +702,33 @@ def patched_spec(host, spec):
     return _merge(spec or {}, patch) if patch else None
 
 
+_TYPE_DETAIL_HOSTS = {
+    "achavalcornejo.com", "desimonegrillo.com.ar", "aranalfe.com", "brick.com.ar", "donofrioprop.com.ar",
+}
+
+
 def effective_spec(host, spec):
-    """Enrich even previously queued CCaccia configs without granting reviewed-ID exemptions."""
-    if (host or "").lower().removeprefix("www.") != "ccacciapropiedades.com.ar" or not spec:
+    """Extend stored configs at runtime without changing their IDs or reviewed status."""
+    host = (host or "").lower().removeprefix("www.")
+    if not spec or (host not in _TYPE_DETAIL_HOSTS and host != "ccacciapropiedades.com.ar"):
         return spec
     detail = spec.get("detail_fetch") or {}
+    if host in _TYPE_DETAIL_HOSTS:
+        if detail.get("enabled") is False:
+            return spec
+        extractor = detail.get("fields", {}).get("property_type") or {"source": "detail_type"}
+    else:
+        extractor = {
+            "source": "card_text", "regex": r"(?i)tipo\s+de\s+unidad\s*:\s*([^:]{1,40})",
+            "transform": "property_type_label",
+        }
     targets = detail.get("only_if_missing") or list(detail.get("fields", {}))
     result = copy.deepcopy(spec)
     result["detail_fetch"] = {
         **detail, "enabled": True, "satisfied_by_any": False,
         "only_if_missing": list(dict.fromkeys([*targets, "property_type"])),
-        "fields": {**detail.get("fields", {}), "property_type": {
-            "source": "card_text", "regex": r"(?i)tipo\s+de\s+unidad\s*:\s*([^:]{1,40})",
-            "transform": "property_type_label",
-        }},
+        "fields": {**detail.get("fields", {}), "property_type": copy.deepcopy(extractor)},
     }
+    if host in _TYPE_DETAIL_HOSTS:
+        result["detail_fetch"]["same_origin"] = True
     return result
