@@ -254,9 +254,22 @@ def _set_path(data, path, value):
     data[last] = value
 
 
+def _detail_type(body):
+    """A single listing heading or explicit fact, never free text from related cards."""
+    headings = body.css("h1")
+    heading = infer_property_type(headings[0].text(separator=" ", strip=True)) if len(headings) == 1 else ""
+    labels = re.findall(r"(?i)\btipo\s+de\s+(?:propiedad|unidad|inmueble)\s*:\s*([a-záéíóúñ]+)"
+                        r"(?!\w|\s*(?:/|(?:o|y)\b))", body.text(separator=" ", strip=True))
+    known = dict(_TYPE_LABELS)
+    types = {heading, *(known.get(fold(label), "") for label in labels)} - {""}
+    return types.pop() if len(types) == 1 else ""
+
+
 def _extract(card, fs, base_url):
     """Resolve one field spec against a card element (or, for embedded JSON, a dict)."""
     source = fs.get("source")
+    if source == "detail_type":
+        return _detail_type(card)
     if source == "const":
         return fs.get("value")
     raw = ""
@@ -603,6 +616,8 @@ class GenericConfigAdapter(Adapter):
         for pl in listings:
             needed = [key for key in targets if not self._has_field(pl, key)]
             if not needed or (any_ok and len(needed) < len(targets)) or not pl.canonical_url:
+                continue
+            if detail.get("same_origin") and urlsplit(pl.canonical_url)[:2] != urlsplit(self.site.base_url)[:2]:
                 continue
             version = digest([1, fields, targets, any_ok, detail.get("version"), pl.canonical_url])
             old = stored.get(pl.publication_id)
