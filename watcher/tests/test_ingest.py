@@ -236,3 +236,41 @@ def test_structured_attributes_and_provenance_are_observation_facts(site):
         "expensas_ars": "structured", "balcony": "description"
     }
     assert not hasattr(observation, "description")
+
+
+@pytest.mark.parametrize(("old", "latest", "verdict"), [(80, 40, "ok"), (40, 80, "suspect")])
+def test_catalog_drop_uses_latest_success_by_run_time(site, old, latest, verdict):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    now = timezone.now()
+
+    def record(days, count, outcome=SiteRun.Outcome.OK):
+        run = WatchRun.objects.create(started_at=now - timedelta(days=days), status=WatchRun.Status.PARTIAL)
+        SiteRun.objects.create(run=run, site=site, site_name=site.name, outcome=outcome, seen=count)
+
+    record(4, old)
+    record(2, latest)
+    record(3, old)  # Late history import must not become the baseline.
+    record(1, old, SiteRun.Outcome.INCOMPLETE)
+    report = ingest_site(site, fx=None, client=FakeClient(_full_routes()))
+    assert report.seen == 40
+    assert report.quality_verdict == verdict
+    assert report.quality_metrics["catalog_drop_rate"] == (0.5 if latest == 80 else 0)
+
+
+def test_missing_robots_file_alone_does_not_quarantine_a_small_catalog(site):
+    import httpx
+
+    def answer(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(200, text=fixture("venta_end.html" if request.url.query else "venta_page1.html"))
+
+    with Fetcher("test", delay_seconds=0, transport=httpx.MockTransport(answer)) as fetcher:
+        report = ingest_site(site, fetcher=fetcher)
+    assert report.complete and report.seen == 20 and report.quality_verdict == "ok"
+    assert report.quality_metrics["requests_attempted"] == 3
+    assert report.quality_metrics["raw_http_errors"] == report.quality_metrics["absent_robots"] == 1
+    assert report.quality_metrics["http_errors"] == 0

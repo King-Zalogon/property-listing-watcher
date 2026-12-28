@@ -51,6 +51,10 @@ class HostPacer:
         now = time.monotonic() if now is None else now
         return max(0.0, self._last.get(host, float("-inf")) + self.gap(host) - now)
 
+    def policy_wait_seconds(self, host, now):
+        """Remaining wait required by robots alone, excluding adaptive penalties."""
+        return max(0.0, self._last.get(host, float("-inf")) + self._crawl_delay.get(host, 0.0) - now)
+
     def record(self, host, status=None, elapsed=0.0, retry_after=None, now=None):
         """Note an answer (``status`` None = network error) and adapt the gap to that host."""
         self._last[host] = time.monotonic() if now is None else now

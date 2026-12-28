@@ -38,6 +38,8 @@ class CrawlTelemetry:
     pages_fetched: int = 0
     retry_count: int = 0
     http_error_count: int = 0
+    absent_robots: int = 0
+    planned_wait_seconds: float = 0.0
     last_progress: str = ""
     transferred_bytes: int = 0
     validated_pages: int = 0
@@ -152,11 +154,22 @@ class Fetcher:
         logger.info("site_crawl_progress %s", json.dumps(event, ensure_ascii=False))
 
     def _throttle(self, url=None):
-        wait = self.delay - (time.monotonic() - self._last_request)
+        now = time.monotonic()
+        floor_wait = max(0.0, self.delay - (now - self._last_request))
+        wait = floor_wait
+        planned = 0.0
         if url is not None:
-            wait = max(wait, self.pacer.wait_seconds(_site_host(url)))
+            host = _site_host(url)
+            wait = max(wait, self.pacer.wait_seconds(host, now))
+            # Regular catalog pacing is already in historical medians. Optional
+            # detail requests add a separate floor. Never subtract adaptive backoff.
+            planned = max(floor_wait, self.pacer.policy_wait_seconds(host, now))
+            if not self._limits:
+                planned -= floor_wait
         if wait > 0:
             self._wait(wait)
+            if planned and self._crawl_telemetry is not None:
+                self._crawl_telemetry.planned_wait_seconds += min(planned, max(0.0, time.monotonic() - now))
 
     def _count_body(self, response):
         if self._crawl_telemetry is not None:
@@ -199,6 +212,9 @@ class Fetcher:
                 crawl_lock.heartbeat()
                 if resp.status_code >= 400 and telemetry is not None:
                     telemetry.http_error_count += 1
+                    if (not check_robots and resp.status_code in (404, 410)
+                            and urlsplit(str(url)).path == "/robots.txt" and resp.url.path == "/robots.txt"):
+                        telemetry.absent_robots += 1
                 if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
                     if telemetry is not None:
                         telemetry.retry_count += 1

@@ -435,3 +435,49 @@ def test_desimone_reads_the_type_from_the_detail_heading_when_the_card_has_none(
     assert by_id["7985195"].property_type == ""                       # its detail page was a 404
     details = [u for u in client.calls if "detalle" in u]
     assert len(details) == 3                                          # only the three untyped cards
+
+
+@pytest.mark.parametrize("host", ["achavalcornejo.com", "aranalfe.com", "brick.com.ar",
+                                  "donofrioprop.com.ar", "desimonegrillo.com.ar"])
+def test_stored_catalog_enriches_only_missing_types_on_complete_same_origin_pages(host):
+    from watcher.platforms.base import CrawlResult
+    from watcher.services.run_quality import assess
+
+    base = f"https://{host}"
+    spec = spec_for_host("achavalcornejo.com")
+    spec.pop("detail_fetch", None)
+    client = FakeClient({base + "/unit": "<body><p>Tipo de inmueble: <b>Oficina</b></p></body>"})
+    adapter = GenericConfigAdapter(SimpleNamespace(base_url=base, platform="other"), client, spec=spec)
+    rows = adapter.parse_cards(fixture("achavalcornejo_venta.html"))
+    identities = [row.publication_id for row in rows]
+    rows[0].property_type = ""
+    rows[0].canonical_url = base + "/unit"
+    result = CrawlResult(listings=rows)
+    adapter.refresh_details(result)
+    assert not client.calls and assess(rows).verdict == "suspect"
+    result.complete = True
+    adapter.refresh_details(result)
+    assert client.calls == [base + "/unit"]
+    assert rows[0].property_type == "Oficina" and assess(rows).verdict == "ok"
+    assert identities == [row.publication_id for row in rows]
+    assert "detail_fetch" not in spec
+    rows[0].property_type = ""
+    rows[0].canonical_url = "https://other.invalid/unit"
+    adapter.refresh_details(result)
+    assert client.calls == [base + "/unit"]
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    ("<h1>Casa en venta</h1>", "Casa"),
+    ("<h1>Casa o PH</h1>", ""),
+    ("<h1>Oficina</h1><p>Tipo de propiedad: Casa</p>", ""),
+    ("<p>Ver departamentos similares</p>", ""),
+    ("<p>Tipo de unidad: Desconocido</p>", ""),
+    ("<p>Tipo de propiedad: Casa o PH</p>", ""),
+])
+def test_detail_type_requires_clear_evidence(body, expected):
+    from selectolax.lexbor import LexborHTMLParser as HTMLParser
+
+    from watcher.platforms.generic import _detail_type
+
+    assert _detail_type(HTMLParser(body).body) == expected
