@@ -25,6 +25,7 @@ import subprocess
 import time
 import unicodedata
 from dataclasses import dataclass, field
+from urllib.parse import urljoin
 
 from django.utils import timezone
 
@@ -33,6 +34,7 @@ from ..models import Platform, RosterCandidate, Site, SiteConfig
 from ..platforms.detector import detect_platform
 from ..platforms.registry import platform_for_spec, resolve_onboarding_spec
 from .agency_list import db_site_urls, fetch_public_list, normalize_url
+from .run_quality import assess
 
 # Neighbourhoods any current/likely SearchCriteria targets (Prompt #23 rule).
 TARGET_NB = ("villa urquiza", "urquiza", "colegiales", "saavedra", "coghlan",
@@ -166,6 +168,16 @@ def triage_url(url, fetcher, cmd=None):
     except Exception as exc:
         return out("rejected", platform=platform, reason=f"crawl error — {type(exc).__name__}: {exc}"[:200])
 
+    if platform == Platform.TOKKO and not result.listings and spec is None:
+        missing = result.note in ("page 1 returned HTTP 404", "page 1 returned HTTP 410")
+        changed = result.anomaly and "no cards parsed" in (result.note or "")
+        if missing or changed:
+            # Only retry the default route if it actually returned a page.
+            seeds = [urljoin(site.base_url, adapter.category_path)] if changed else []
+            fallback = _try_synthesize(site, client, html, out, cmd, sales_only=True, seeds=seeds)
+            if fallback is not None:
+                return fallback
+
     barrios = sorted({pl.neighborhood for pl in result.listings if pl.neighborhood})
     nbs = barrios[:12]
     if result.anomaly:
@@ -193,8 +205,8 @@ def triage_url(url, fetcher, cmd=None):
                reason=f"{enum} listings, complete; target neighbourhoods in sample: {targets or 'none (gates-only)'}")
 
 
-def _try_synthesize(site, client, html, out, cmd=None):
-    """Unknown platform: generate a scraper config (onboarding/synth.py), then
+def _try_synthesize(site, client, html, out, cmd=None, *, sales_only=False, seeds=()):
+    """Unknown or changed platform: generate a scraper config (onboarding/synth.py), then
     verify it with a real dry-run crawl and the same objective quality gates as any
     other site (services/site_quality). A spec that passes is approved (and enabled on
     probation); one that does not is proposed as needs_review with the reasons, so the
@@ -203,7 +215,7 @@ def _try_synthesize(site, client, html, out, cmd=None):
     from ..platforms.generic import GenericConfigAdapter
 
     try:
-        spec, score, page_url = synthesize_site(client, site.base_url, html)
+        spec, score, page_url = synthesize_site(client, site.base_url, html, sales_only=sales_only, seeds=seeds)
         if spec is None:
             return None
         result = GenericConfigAdapter(site, client, spec=spec).crawl()
@@ -216,12 +228,17 @@ def _try_synthesize(site, client, html, out, cmd=None):
     nbs = barrios[:12]
     summary = (f"auto-generated scraper config from {page_url}: {n} listings parsed "
                f"(prices {score.price:.0%}, m² {score.m2:.0%}, type {score.kind:.0%})")
-    failures = (cmd or _make_cmd())._gate_failures(site.platform, result, site.base_url)
+    # Tokko dispatch takes precedence over stored configs. Persist a working generic adapter instead.
+    platform = Platform.OTHER if sales_only else site.platform
+    failures = (cmd or _make_cmd())._gate_failures(platform, result, site.base_url)
+    quality = assess(result.listings, complete=result.complete)
+    if quality.verdict == "failed":
+        failures.extend(quality.failures)
     if failures:
-        return out("needs_review", platform=site.platform, listing_count=n, complete=result.complete,
+        return out("needs_review", platform=platform, listing_count=n, complete=result.complete,
                    sample_neighborhoods=nbs, spec=spec, spec_origin=SiteConfig.Origin.INDUCED,
                    reason=f"{summary}; not enabled, quality gates failed: " + "; ".join(failures))
-    return out("approved", platform=site.platform, listing_count=n, complete=result.complete,
+    return out("approved", platform=platform, listing_count=n, complete=result.complete,
                sample_neighborhoods=nbs, neighborhoods=barrios, spec=spec, spec_origin=SiteConfig.Origin.INDUCED,
                reason=f"{summary}; passed the quality gates, enabled on probation")
 

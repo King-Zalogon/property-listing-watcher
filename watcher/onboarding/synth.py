@@ -598,7 +598,7 @@ def synthesize(html, index_url="/", base_url="https://example.com"):
 CATALOG_HINTS = re.compile(r"(venta|comprar|propiedades|inmuebles|resultados|busqueda|búsqueda|listado)", re.I)
 
 
-def catalog_links(html, base_url, limit=5):
+def catalog_links(html, base_url, limit=5, *, sales_only=False):
     """Likely catalog pages linked from a homepage, most promising first."""
     tree = HTMLParser(html or "")
     host = urlsplit(base_url).netloc.removeprefix("www.")
@@ -611,6 +611,12 @@ def catalog_links(html, base_url, limit=5):
         if urlsplit(url).netloc.removeprefix("www.") != host:
             continue
         text = f"{_text(a)} {href}"
+        if sales_only:
+            parts = urlsplit(url)
+            if parts[:2] != urlsplit(base_url)[:2] or (parts.path in ("", "/") and not parts.query):
+                continue
+            if not re.search(r"\b(?:ventas?|comprar)\b", text, re.I) or _SITEMAP_NOISE.search(text):
+                continue
         hits = len(CATALOG_HINTS.findall(text))
         if hits:
             bonus = 2 if re.search(r"venta|comprar", text, re.I) else 0
@@ -770,13 +776,15 @@ def detail_fetch_for(client, score, base_url, sample=DETAIL_SAMPLE):
             "max_per_run": DETAIL_MAX_PER_RUN, "fields": fields}
 
 
-def synthesize_site(client, base_url, homepage_html, *, seeds=()):
+def synthesize_site(client, base_url, homepage_html, *, seeds=(), sales_only=False):
     """Try the homepage and its likely catalog pages; return (spec, Score, url).
 
     ``client`` is a robots-aware SiteClient (same politeness as crawling).
     """
-    pages = [(base_url, homepage_html)]
-    for url in dict.fromkeys([*seeds, *catalog_links(homepage_html, base_url)]):
+    # A recognized adapter failed. Never substitute homepage highlights for a sale catalog.
+    pages = [] if sales_only else [(base_url, homepage_html)]
+    links = catalog_links(homepage_html, base_url, sales_only=sales_only)
+    for url in dict.fromkeys([*seeds, *links]):
         try:
             resp = client.get(url)
         except CrawlBudgetExceeded:
@@ -800,7 +808,8 @@ def synthesize_site(client, base_url, homepage_html, *, seeds=()):
 
     consider(pages)
     # No catalog found through links (or one without detectable pagination): ask sitemap.xml.
-    if best[0] is None or best[0].get("enumeration", {}).get("pagination", {}).get("type", "none") == "none":
+    pagination = (best[0] or {}).get("enumeration", {}).get("pagination", {})
+    if not sales_only and pagination.get("type", "none") == "none":
         extra = []
         for url in sitemap_catalog_urls(client, base_url):
             if url.rstrip("/") in tried:
