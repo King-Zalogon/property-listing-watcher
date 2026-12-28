@@ -386,3 +386,61 @@ def test_synth_agreement_checks_identity_price_and_currency_together():
     linked = [item("a", 10, url="/a"), item("b", 20, url="/b")]
     conflicting = [item("a", 10, url="/b"), item("b", 20, url="/a")]
     assert agreement(linked, conflicting, base) == (0, 0, 0)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("changed_layout", [True, False])
+def test_tokko_roster_can_install_a_replacement_sale_catalog(changed_layout):
+    from watcher.platforms.generic import GenericConfigAdapter
+    from watcher.platforms.registry import resolve_adapter
+    from watcher.services import roster_triage
+
+    base = "https://www.dlaurenzano.com"
+    route = "/Venta" if changed_layout else "/propiedades/todas/venta"
+    homepage = "Tokko Broker" + ("" if changed_layout else f'<a href="{route}">Ventas</a>')
+    fetcher = _Fetcher({base: homepage, base + route: fixture("dlaurenzano_propiedades_venta.html")})
+    outcome = roster_triage.triage_url(base, fetcher)
+    assert outcome.bucket == "approved", outcome.reason
+    assert outcome.listing_count == 10 and outcome.complete
+    assert outcome.platform == Platform.OTHER and outcome.spec_origin == SiteConfig.Origin.INDUCED
+    site = roster_triage._onboard(outcome, roster_triage._make_cmd())
+    assert isinstance(resolve_adapter(site, None), GenericConfigAdapter)
+    assert site.health.probation_runs_left > 0
+
+
+def test_sale_fallback_excludes_rentals_off_origin_links_and_homepage():
+    html = """<a href="/">Venta</a><a href="/alquiler">Ventas y alquileres</a>
+              <a href="https://outside.invalid/ventas">Venta</a><a href="/comprar">Comprar</a>"""
+    assert synth.catalog_links(html, "https://example.org", sales_only=True) == ["https://example.org/comprar"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("status", [403, 429, 503])
+def test_tokko_roster_stops_on_denial_or_outage(status):
+    from watcher.services.roster_triage import triage_url
+
+    base = "https://example.org"
+    calls = []
+
+    class Blocked(_Fetcher):
+        def get(self, url, **kwargs):
+            calls.append(url)
+            if url == base + "/Venta":
+                return FakeResponse("", status_code=status)
+            return super().get(url, **kwargs)
+
+    outcome = triage_url(base, Blocked({base: 'Tokko Broker <a href="/ventas">Ventas</a>'}))
+    assert outcome.bucket != "approved"
+    assert calls == [base + "/robots.txt", base, base + "/Venta"]
+
+
+@pytest.mark.django_db
+def test_tokko_roster_missing_types_cannot_auto_enable():
+    from watcher.services.roster_triage import triage_url
+
+    base = "https://www.ccacciapropiedades.com.ar"
+    fetcher = _Fetcher({base: 'Tokko Broker <a href="/ventas">Ventas</a>',
+                        base + "/ventas": fixture("ccaccia_venta.html")})
+    outcome = triage_url(base, fetcher)
+    assert outcome.bucket == "needs_review" and outcome.listing_count == 12
+    assert "normalized item contract" in outcome.reason

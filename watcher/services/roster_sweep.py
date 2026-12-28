@@ -59,7 +59,8 @@ def engine_revision():
     nobody has to remember to bump a number when an adapter or the synthesizer improves."""
     root = Path(__file__).resolve().parent.parent
     files = [*sorted((root / "platforms").glob("*.py")), root / "onboarding" / "synth.py",
-             root / "normalize.py", root / "services" / "site_quality.py"]
+             root / "normalize.py", root / "services" / "site_quality.py",
+             root / "services" / "roster_triage.py", root / "services" / "run_quality.py"]
     sha = hashlib.sha256()
     for path in files:
         sha.update(path.name.encode() + b"\0" + path.read_bytes().replace(b"\r\n", b"\n"))
