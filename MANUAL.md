@@ -470,6 +470,10 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
   The current database is kept next to it as `db.sqlite3.before-restore-<time>`, so a restore can be undone.
   `python manage.py backup_db` makes a copy right now; `PW_BACKUP_DIR` moves the folder (OneDrive, for example)
   and `PW_BACKUP_EVERY_DAYS=0` turns the daily copy off.
+- **After a `git pull`** nothing else is needed: if the update changes the database, the next scheduled run makes
+  a backup, applies the change and continues (a line `== migrate:` in `run_watch.log`). If something goes wrong it
+  stops, and the message says how to restore that backup. To use the app before that run, or with
+  `PW_AUTO_MIGRATE=0`, run `python manage.py migrate` yourself.
 - **"Run now" waits forever; the card says the laptop synced recently but "the task that handles Run now has not
   checked in since …"** (or "checked in N days ago") — the **PropertyWatcher poll** task is not running, while
   the scheduled cycle still is. In PowerShell from the project folder:
