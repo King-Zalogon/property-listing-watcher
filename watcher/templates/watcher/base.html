@@ -96,6 +96,14 @@
       display:flex; align-items:center; gap:var(--space-3); color:var(--text-1); padding:var(--space-2) var(--space-3);
       border-radius:var(--radius); font-size:.92rem; min-height:40px; white-space:nowrap; overflow:hidden;
     }
+    .nav-group { display:flex; flex-direction:column; }
+    .nav-group a { margin-top:var(--space-1); }
+    .nav-group > summary { display:flex; align-items:center; gap:var(--space-3); padding:var(--space-2) var(--space-3); min-height:40px;
+                           border-radius:var(--radius); color:var(--text-1); cursor:pointer; font-size:.92rem; white-space:nowrap; list-style:none; }
+    .nav-group > summary::-webkit-details-marker { display:none; }
+    .nav-group > summary::after { content:"▸"; margin-left:auto; }
+    .nav-group[open] > summary::after { content:"▾"; }
+    .nav-group > summary:hover { background:var(--bg-2); color:var(--text-0); }
     .sidebar nav a:hover { background:var(--bg-2); color:var(--text-0); text-decoration:none; }
     .sidebar nav a.active { background:var(--accent-bg); color:var(--accent-ink); font-weight:600; }
     .sidebar nav a.danger:hover { background:var(--danger-bg); color:var(--danger-ink); }
@@ -393,6 +401,10 @@
         <a href="{% url 'watcher:criteria' %}" class="{% if active == 'criteria' %}active{% endif %}" {% if active == 'criteria' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">🎯</span><span class="nav-label">Criteria</span>
         </a>
+        <div class="nav-divider" role="separator"></div>
+        {# The pages that keep the watcher running: one group, open while one of them is (Issue #426). #}
+        <details class="nav-group" {% if active in "duplicates sites runs candidates settings" and active %}open{% endif %}>
+          <summary><span class="nav-icon" aria-hidden="true">🧰</span><span class="nav-label">Operations</span></summary>
         <a href="{% url 'watcher:duplicates' %}" class="{% if active == 'duplicates' %}active{% endif %}" {% if active == 'duplicates' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">🔗</span><span class="nav-label">Duplicates</span>
         </a>
@@ -408,10 +420,10 @@
         <a href="{% url 'watcher:settings' %}" class="{% if active == 'settings' %}active{% endif %}" {% if active == 'settings' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">⚙️</span><span class="nav-label">Settings</span>
         </a>
-        <div class="nav-divider" role="separator"></div>
         <a href="/admin/">
           <span class="nav-icon" aria-hidden="true">🛠️</span><span class="nav-label">Admin</span>
         </a>
+        </details>
         <a href="{% url 'watcher:shutdown' %}" class="danger" title="Stop the local server (only when started via the launcher)">
           <span class="nav-icon" aria-hidden="true">⏻</span><span class="nav-label">Shut down</span>
         </a>

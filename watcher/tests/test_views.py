@@ -94,3 +94,16 @@ def test_shutdown_confirm_and_post(client, db, monkeypatch):
     resp = client.post("/shutdown/")
     assert resp.status_code == 200
     assert b"safe to close" in resp.content
+
+
+@pytest.mark.parametrize("url, is_open", [("/", False), ("/criteria/", False), ("/sites/", True), ("/runs/", True)])
+def test_the_operations_pages_are_one_group_that_opens_on_its_own_pages(admin_client, match_world, url, is_open):
+    """Issue #426: ten menu entries became four, plus the operations group."""
+    html = admin_client.get(url).content.decode()
+    group = html[html.index('<details class="nav-group"'):]
+    assert group.split(">", 1)[0].endswith("open") is is_open
+    group = group[:group.index("</details>")]
+    for name in ("Duplicates", "Sites", "Runs", "Candidates", "Settings", "Admin"):
+        assert f'nav-label">{name}<' in group
+    for name in ("Matches", "All listings", "Criteria", "Shut down"):
+        assert f'nav-label">{name}<' not in group

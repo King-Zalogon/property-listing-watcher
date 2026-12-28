@@ -39,6 +39,9 @@ class CrawlTelemetry:
     retry_count: int = 0
     http_error_count: int = 0
     last_progress: str = ""
+    transferred_bytes: int = 0
+    validated_pages: int = 0
+    entry_not_modified: bool = False
     # Structural fingerprint of the first catalog page read in this crawl (Issue #250); None until then.
     entry_shape: list = None
     # The scrubbed answers of this crawl (Issue #223), kept for a raw snapshot: see fetch/snapshots.py.
@@ -77,6 +80,8 @@ class Fetcher:
         self._last_request = 0.0
         self.pacer = HostPacer(delay_seconds)   # per-host Crawl-delay and adaptive backoff (Issue #251)
         self._crawl_telemetry = None
+        self._limits = []
+        self.site_seconds_left = {}
 
     @contextmanager
     def crawl_context(self, site, budget_seconds):
@@ -90,13 +95,39 @@ class Fetcher:
         try:
             yield telemetry
         finally:
+            self.site_seconds_left[getattr(site, "pk", None)] = max(0, telemetry.deadline - time.monotonic())
             self._crawl_telemetry = previous
 
+    @contextmanager
+    def optional_budget(self, seconds, attempts):
+        """Nested detail/repair limits count wire attempts, including redirects and retries."""
+        deadline = time.monotonic() + seconds
+        if self._crawl_telemetry is not None:
+            deadline = min(deadline, self._crawl_telemetry.deadline)
+        self._limits.append([deadline, attempts])
+        try:
+            yield
+        finally:
+            self._limits.pop()
+
+    def _check_optional(self, wait=0):
+        for deadline, remaining in self._limits:
+            if remaining <= 0 or time.monotonic() + wait >= deadline:
+                raise CrawlBudgetExceeded("optional request budget exhausted")
+
+    def _wait(self, seconds):
+        self._check_optional(seconds)
+        time.sleep(seconds)
+
     def _before_request(self):
+        self._check_optional()
         if self._crawl_telemetry is not None:
             self._crawl_telemetry.check_deadline()
 
     def _record_request_attempt(self):
+        self._check_optional()
+        for limit in self._limits:
+            limit[1] -= 1
         telemetry = self._crawl_telemetry
         if telemetry is None:
             return None
@@ -125,12 +156,22 @@ class Fetcher:
         if url is not None:
             wait = max(wait, self.pacer.wait_seconds(_site_host(url)))
         if wait > 0:
-            time.sleep(wait)
+            self._wait(wait)
+
+    def _count_body(self, response):
+        if self._crawl_telemetry is not None:
+            # httpx counts compressed bytes on the wire. MockTransport may
+            # supply already-buffered content without advancing that counter.
+            self._crawl_telemetry.transferred_bytes += response.num_bytes_downloaded or len(response.content)
 
     def _note_answer(self, url, resp, started):
         """Feed the host pacer (status, how long it took, Retry-After) and keep the crawl's first page shape."""
         telemetry = self._crawl_telemetry
-        if (telemetry is not None and telemetry.entry_shape is None and resp.status_code == 200
+        self._count_body(resp)
+        if telemetry is not None and telemetry.entry_shape is None and resp.status_code == 304:
+            telemetry.entry_not_modified = True
+        if (telemetry is not None and not telemetry.entry_not_modified
+                and telemetry.entry_shape is None and resp.status_code == 200
                 and not urlsplit(str(url)).path.endswith("/robots.txt")):
             telemetry.entry_shape = page_shape(resp.text, resp.headers.get("content-type", ""))
         self.pacer.record(_site_host(url), resp.status_code, time.monotonic() - started,
@@ -161,10 +202,11 @@ class Fetcher:
                 if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
                     if telemetry is not None:
                         telemetry.retry_count += 1
-                    time.sleep(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
+                    self._wait(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
                     continue
                 self._record_request_progress(telemetry)
-                snapshots.record(telemetry, "GET", url, resp)
+                if resp.status_code != 304:
+                    snapshots.record(telemetry, "GET", url, resp)
                 return resp
             except httpx.RequestError as exc:
                 last_exc = exc
@@ -175,7 +217,7 @@ class Fetcher:
                 if attempt < self.max_retries:
                     if self._crawl_telemetry is not None:
                         self._crawl_telemetry.retry_count += 1
-                    time.sleep(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
+                    self._wait(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
         raise last_exc
 
     def _send_get(self, url, headers, redirect_guard=None):
@@ -198,6 +240,9 @@ class Fetcher:
             if resp.status_code not in _REDIRECT_STATUSES or not location:
                 return resp
 
+            self._count_body(resp)
+            if headers:
+                headers = {k: v for k, v in headers.items() if k.lower() not in ("if-none-match", "if-modified-since")}
             target_url = urljoin(str(resp.url), location)
             if self.guard is not None:
                 self.guard(target_url)
@@ -232,7 +277,7 @@ class Fetcher:
                 if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
                     if telemetry is not None:
                         telemetry.retry_count += 1
-                    time.sleep(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
+                    self._wait(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
                     continue
                 self._record_request_progress(telemetry)
                 snapshots.record(telemetry, "POST", url, resp, payload)
@@ -246,7 +291,7 @@ class Fetcher:
                 if attempt < self.max_retries:
                     if self._crawl_telemetry is not None:
                         self._crawl_telemetry.retry_count += 1
-                    time.sleep(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
+                    self._wait(max(self.delay * attempt, self.pacer.gap(_site_host(url))))
         raise last_exc
 
     def close(self):
@@ -270,10 +315,11 @@ class SiteClient:
         if pacer is not None:
             pacer.set_crawl_delay(_site_host(site.base_url), self.robots.crawl_delay)   # never below the floor
 
-    def get(self, url):
+    def get(self, url, headers=None):
         if not self.robots.allowed(url):
             raise RobotsDisallowed(url)
-        return self.fetcher.get(url, check_robots=True, redirect_guard=self._check_redirect)
+        extra = {"headers": headers} if headers else {}
+        return self.fetcher.get(url, check_robots=True, redirect_guard=self._check_redirect, **extra)
 
     def _check_redirect(self, source_url, target_url):
         expected = _site_host(self.site.base_url)

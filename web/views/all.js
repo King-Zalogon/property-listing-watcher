@@ -7,9 +7,9 @@ import {
   pageCount,
   pageWindow,
 } from "../pager.js";
-import { ago, dec, el, money, num } from "../ui.js";
+import { ago, dec, el, exploreNav, filterPanel, money, num } from "../ui.js";
 import { setParams, routeSeq, paintRoute } from "../runtime.js";
-import { freshnessLine } from "../listing-ui.js";
+import { freshnessLine, splitFreshness } from "../listing-ui.js";
 
 // ---- all listings -------------------------------------------------------------------
 
@@ -127,16 +127,35 @@ export async function renderAll(params) {
   ) =>
     el(
       "label",
-      { class: "inline-field" },
-      t(labelKey),
+      { class: `inline-field${key === "hood" ? " full" : ""}` },
+      el(
+        "span",
+        { class: labelKey === "matches.sort" ? "wide-only" : null },
+        t(labelKey),
+      ),
       el(
         "select",
-        { onchange },
+        { onchange, "aria-label": t(labelKey) },
         options.map(([v, text]) =>
           el("option", { value: v, selected: v === value }, text),
         ),
       ),
     );
+  const active = [site, match].filter(Boolean).length;
+  const more = filterPanel(
+    "all-filters",
+    active,
+    active > 0,
+    select("all.site", "site", site, [
+      ["", t("all.any")],
+      ...[...sites].sort(([, a], [, b]) => a.localeCompare(b)),
+    ]),
+    select("all.matches_search", "match", match, [
+      ["", t("all.any")],
+      ["yes", t("all.yes")],
+      ["no", t("all.no")],
+    ]),
+  );
   const filters = el(
     "div",
     { class: "filter-bar" },
@@ -147,35 +166,34 @@ export async function renderAll(params) {
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([n, c]) => [n, `${n} · ${c}`]),
     ]),
-    select("all.site", "site", site, [
-      ["", t("all.any")],
-      ...[...sites].sort(([, a], [, b]) => a.localeCompare(b)),
-    ]),
-    select("all.matches_search", "match", match, [
-      ["", t("all.any")],
-      ["yes", t("all.yes")],
-      ["no", t("all.no")],
-    ]),
     select(
       "matches.sort",
       "sort",
       sort,
       Object.entries(ALL_SORTS).map(([k, [label]]) => [k, t(label)]),
     ),
-    select("all.direction", "dir", dir, [
-      ["asc", t("matches.ascending")],
-      ["desc", t("matches.descending")],
-    ]),
-    select(
-      "all.per_page",
-      "size",
-      String(size),
-      PAGE_SIZES.map((n) => [String(n), String(n)]),
-      (e) => {
-        savePageSize(Number(e.target.value));
-        update("size", e.target.value);
+    el(
+      "button",
+      {
+        type: "button",
+        class: "btn sort-dir",
+        "aria-label": `${t("matches.sort_direction")}: ${t(dir === "asc" ? "matches.ascending" : "matches.descending")}. ${t("matches.reverse_hint")}`,
+        onclick: () => update("dir", dir === "asc" ? "desc" : "asc"),
       },
+      dir === "asc" ? "▲" : "▼",
     ),
+    more.button,
+    more.panel,
+  );
+  const perPage = select(
+    "all.per_page",
+    "size",
+    String(size),
+    PAGE_SIZES.map((n) => [String(n), String(n)]),
+    (e) => {
+      savePageSize(Number(e.target.value));
+      update("size", e.target.value);
+    },
   );
 
   const body = rows.map((r) =>
@@ -184,7 +202,7 @@ export async function renderAll(params) {
       {},
       el(
         "td",
-        { "data-label": t("all.neighborhood") },
+        {},
         r.neighborhood
           ? r.neighborhood
           : el(
@@ -198,7 +216,7 @@ export async function renderAll(params) {
       ),
       el(
         "td",
-        { "data-label": t("all.property") },
+        {},
         r.property_type || "—",
         r.status === "reserved"
           ? el("span", { class: "badge badge-reserved" }, t("all.reserved"))
@@ -206,7 +224,7 @@ export async function renderAll(params) {
       ),
       el(
         "td",
-        { "data-label": t("all.address") },
+        { class: "c-title" },
         el(
           "a",
           { href: `#/listing/${r.id}` },
@@ -215,25 +233,29 @@ export async function renderAll(params) {
       ),
       el(
         "td",
-        { class: "num", "data-label": t("all.price") },
+        { class: "num c-value" },
         r.usd_price ? money("USD", r.usd_price) : "—",
       ),
       el(
         "td",
-        { class: "num", "data-label": t("all.cost_m2") },
+        { class: "num" },
         r.cost_per_m2 ? `USD ${num(r.cost_per_m2)}/m²` : "—",
       ),
-      el("td", { class: "num", "data-label": "m²" }, r.m2 ? dec(r.m2) : "—"),
       el(
         "td",
-        { class: "num", "data-label": t("all.rooms") },
+        { class: "num c-unit", "data-label": "m²" },
+        r.m2 ? dec(r.m2) : "—",
+      ),
+      el(
+        "td",
+        { class: "num c-unit", "data-label": t("all.rooms") },
         r.rooms === null ? "—" : num(r.rooms),
       ),
-      el("td", { "data-label": t("all.site") }, r.site_name || ""),
-      el("td", { "data-label": t("all.first_seen") }, ago(r.first_seen)),
+      el("td", {}, r.site_name || ""),
+      el("td", {}, ago(r.first_seen)),
       el(
         "td",
-        { "data-label": t("all.matches") },
+        { class: "c-hide" },
         r.is_match ? t("all.yes") : el("span", { class: "muted" }, t("all.no")),
       ),
     ),
@@ -243,7 +265,7 @@ export async function renderAll(params) {
     { class: "table-wrap" },
     el(
       "table",
-      { class: "stack", id: "all-table" },
+      { class: "compact", id: "all-table" },
       el(
         "thead",
         {},
@@ -318,29 +340,16 @@ export async function renderAll(params) {
           { class: "muted kind pager-count" },
           t("all.page", { page: num(page), pages: num(pages) }),
         ),
+        perPage,
       )
     : null;
 
+  const [stale, synced] = splitFreshness(fresh);
   paintRoute(
     seq,
     el("h1", {}, t("all.title")),
-    el(
-      "p",
-      {},
-      el(
-        "a",
-        { class: "btn", href: "#/map", id: "all-map-link" },
-        t("map.open_map"),
-      ),
-    ),
-    el(
-      "p",
-      { class: "sub" },
-      t(everything === 1 ? "all.summary_one" : "all.summary_many", {
-        count: num(everything),
-      }),
-    ),
-    fresh,
+    exploreNav("#/all"),
+    stale,
     mine && mine.length === 0 ? noSearchBanner() : null,
     everything ? filters : null,
     range,
@@ -369,5 +378,6 @@ export async function renderAll(params) {
         )
       : null,
     pager,
+    synced,
   );
 }

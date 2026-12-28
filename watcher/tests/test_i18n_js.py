@@ -30,7 +30,7 @@ def test_locale_mapping_and_viewer_copy_cover_each_section():
         {"es": "es-AR", "en": "en-US"}, "es-AR", "en-US"
     ]
     keys = _node("Object.keys(DICT.es)")
-    for key in ("nav.matches", "all.title", "listing.price_history", "listing.fact.title",
+    for key in ("nav.matches", "all.title", "listing.prices_title", "listing.fact.title",
                 "listing.fact.provenance", "listing.fact.garage_no", "sites.title", "requests.title",
                 "searches.title", "time.days_many", "chart.caption", "footer.copy"):
         assert key in keys

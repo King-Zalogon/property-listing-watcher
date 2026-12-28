@@ -294,4 +294,4 @@ def test_dedupes_across_pages():
     adapter, _ = _adapter(pages)
     result = adapter.crawl()
     assert len(result.listings) == 1
-    assert result.complete is True
+    assert result.complete is False  # one unique listing of two expected cannot prove absence

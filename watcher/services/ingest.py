@@ -14,7 +14,10 @@ from ..fetch import snapshots
 from ..fetch.fetcher import CrawlBudgetExceeded, SiteClient, build_fetcher
 from ..geo.barrios import canonical_barrio
 from ..models import (
+    CatalogCommit,
+    CatalogStage,
     Currency,
+    DetailRefresh,
     Listing,
     ListingStatus,
     Observation,
@@ -22,7 +25,10 @@ from ..models import (
     SiteRun,
 )
 from ..normalize import address_block_key, compute_cost_per_m2
+from ..platforms import catalog
 from ..platforms.attributes import attribute_coverage
+from ..platforms.base import Adapter
+from ..platforms.generic import GenericConfigAdapter
 from ..platforms.registry import resolve_adapter
 from . import drift, lifecycle, site_quality
 from .changes import apply_delisting, detect_price_change
@@ -204,6 +210,13 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
     """Ingest one site. Pass ``client`` (anything with ``.get(url)``) to bypass
     the real robots-aware fetcher — used by offline tests."""
     report = RunReport(site=site)
+    run_id = getattr(fetcher, "watch_run_id", None)
+    if run_id:
+        receipt = CatalogCommit.objects.filter(site=site, run_id=run_id).first()
+        if receipt:
+            report.seen, report.complete = receipt.seen, receipt.complete
+            report.note = "already committed for this run"
+            return report
     health, _ = SiteHealth.objects.get_or_create(site=site)
     health.last_run_at = timezone.now()
 
@@ -218,13 +231,17 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
             ) as telemetry:
                 client = SiteClient(fetcher, site)
                 adapter = build_adapter(site, client)
-                result = adapter.crawl()
+                result = catalog.walk(adapter) if isinstance(adapter, Adapter) else adapter.crawl()
                 telemetry.check_deadline()
+                if isinstance(adapter, GenericConfigAdapter):
+                    adapter.refresh_details(result)
         else:
             if client is None:
                 client = SiteClient(fetcher, site)
             adapter = build_adapter(site, client)
-            result = adapter.crawl()
+            result = catalog.walk(adapter) if isinstance(adapter, Adapter) else adapter.crawl()
+            if isinstance(adapter, GenericConfigAdapter):
+                adapter.refresh_details(result)
     except CrawlBudgetExceeded as exc:
         from ..platforms.base import CrawlResult
 
@@ -247,6 +264,8 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
         report.http_error_count = telemetry.http_error_count
         report.last_progress = telemetry.last_progress
         report.quality_metrics = {
+            "transferred_bytes": telemetry.transferred_bytes,
+            "validated_pages": telemetry.validated_pages,
             "requests_attempted": telemetry.requests_attempted,
             "retry_count": telemetry.retry_count,
             "http_errors": telemetry.http_error_count,
@@ -260,6 +279,7 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
     # A timeout is an incomplete observation, never evidence that listings
     # disappeared or that a parser is broken (including during probation).
     if report.timed_out:
+        _keep_snapshot(site, telemetry, "failed", report)
         health.save(update_fields=["last_run_at"])
         return report
 
@@ -301,7 +321,7 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
         min_duration_baseline=settings.WATCHER["QUALITY_DURATION_MIN_BASELINE"],
     )
     report.quality_verdict = quality.verdict
-    report.quality_metrics = quality.metrics
+    report.quality_metrics.update(quality.metrics)
     drift_row = _observe_drift(site, telemetry, clean=quality.verdict == "ok")
     metrics = quality.metrics
     metric_note = (
@@ -360,6 +380,9 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
         for pl in quality.accepted:
             seen_ids.add(pl.publication_id)
             listing, created, prev_status = _upsert_listing(site, pl)
+            update = getattr(adapter, "detail_updates", {}).get(pl.publication_id)
+            if update:
+                DetailRefresh.objects.update_or_create(listing=listing, defaults=update)
             old_obs = None if created else listing.observations.first()
             new_obs = _create_observation(listing, pl, fx)
             lifecycle.record_scrape(listing, created=created, previous_status=prev_status,
@@ -397,12 +420,21 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
             reason = "incomplete enumeration: delisting skipped"
             report.note = (report.note + " | " if report.note else "") + reason
 
-    health.parse_anomaly = False
-    health.expected_fields_present = True
-    if result.complete and quality.verdict == "ok":
-        health.last_success_at = timezone.now()
+        journal = getattr(adapter, "journal", None)
+        if journal and journal.cache and not journal.skipped and result.complete and quality.verdict == "ok":
+            journal.cache.commit()
+        CatalogStage.objects.filter(site=site).delete()
+        if run_id:
+            CatalogCommit.objects.create(site=site, run_id=run_id, seen=report.seen, complete=result.complete)
+        health.parse_anomaly = False
+        health.expected_fields_present = True
+        if result.complete and quality.verdict == "ok":
+            health.last_success_at = timezone.now()
+        if on_probation:
+            health.probation_runs_left -= 1
+        health.save()
+
+    partial_capture = (journal and journal.skipped) or (telemetry and telemetry.validated_pages)
+    if result.complete and quality.verdict == "ok" and not partial_capture:
         _keep_snapshot(site, telemetry, "good", report)
-    if on_probation:
-        health.probation_runs_left -= 1
-    health.save()
     return report

@@ -224,9 +224,13 @@ export async function freshnessLine() {
   );
 }
 
+/** Stale data is a warning and goes first; the usual "last synced" line closes the page. */
+export function splitFreshness(node) {
+  return node?.id === "stale-sync" ? [node, null] : [null, node];
+}
+
 export function matchCard(
   m,
-  showSearches,
   onSeenChange = (_delta) => {},
   others = [],
   history = null,
@@ -308,13 +312,17 @@ export function matchCard(
       dismissBtn.disabled = false;
     }
   });
+  const tags = badges(m);
   add(
     card,
-    el("div", { class: "match-badges" }, badges(m)),
+    tags.length ? el("div", { class: "match-badges" }, tags) : null,
     el(
       "div",
-      { class: "match-price" },
-      money("USD", m.usd_price),
+      {
+        class: "match-price",
+        title: m.converted ? t("matches.converted") : null,
+      },
+      `${m.converted ? "≈ " : ""}${money("USD", m.usd_price)}`,
       m.cost_per_m2
         ? el("span", { class: "kind" }, `USD ${num(m.cost_per_m2)}/m²`)
         : null,
@@ -349,21 +357,21 @@ export function matchCard(
     el(
       "div",
       { class: "match-meta" },
-      [
-        m.site ? m.site.name : "",
-        t("matches.first_seen", { when: ago(m.first_seen) }),
-        marketSince(m)
-          ? t("matches.on_market", { when: ago(marketSince(m)) })
-          : null,
-      ]
-        .filter(Boolean)
-        .join(" · "),
+      source
+        ? el(
+            "a",
+            { href: source, target: "_blank", rel: "noopener noreferrer" },
+            `${m.site ? m.site.name : t("matches.source")} ↗`,
+          )
+        : m.site
+          ? m.site.name
+          : "",
+      " · ",
+      marketSince(m)
+        ? t("matches.on_market", { when: ago(marketSince(m)) })
+        : t("matches.first_seen", { when: ago(m.first_seen) }),
     ),
     others.length ? alsoAt(others) : null,
-    m.converted ? el("div", { class: "kind" }, t("matches.converted")) : null,
-    showSearches && m.searches && m.searches.length
-      ? el("div", { class: "kind" }, `🔎 ${m.searches.join(", ")}`)
-      : null,
     triage.note
       ? el("div", { class: "note-snippet" }, `📝 ${triage.note}`)
       : null,
@@ -373,13 +381,6 @@ export function matchCard(
       el("label", { class: "seen-toggle" }, seen, t("matches.seen")),
       dismissBtn,
       compareButton(m),
-      source
-        ? el(
-            "a",
-            { href: source, target: "_blank", rel: "noopener noreferrer" },
-            t("matches.source"),
-          )
-        : null,
     ),
   );
   return card;
@@ -483,6 +484,8 @@ export function listingFacts(m) {
     }
   };
   addFact("expensas", m.expensas_ars);
+  addFact("covered", m.covered_m2);
+  addFact("total", m.total_m2);
   addFact("age", m.age_years);
   addFact("new", m.a_estrenar);
   addFact("garage", m.garage);
@@ -501,8 +504,6 @@ export function listingFacts(m) {
         : null,
   );
   addFact("bathrooms", m.bathrooms);
-  addFact("covered", m.covered_m2);
-  addFact("total", m.total_m2);
   return facts;
 }
 
@@ -554,7 +555,11 @@ export function cardFactSummary(m) {
     "div",
     { class: "match-meta match-facts" },
     facts
-      .map((fact) => `${t(`listing.fact.${fact.key}`)}: ${factValue(fact)}`)
+      .map((fact) =>
+        fact.key === "expensas"
+          ? `${t("listing.fact.expensas")}: ${factValue(fact)}`
+          : factValue(fact),
+      )
       .join(" · "),
   );
 }
@@ -562,35 +567,6 @@ export function cardFactSummary(m) {
 export function listingFactsSection(m) {
   const facts = listingFacts(m);
   if (!facts.length) return null;
-  const groups = [
-    {
-      key: "costs",
-      facts: facts.filter((fact) =>
-        ["expensas", "covered", "total"].includes(fact.key),
-      ),
-    },
-    {
-      key: "property",
-      facts: facts.filter((fact) =>
-        ["age", "new", "floor", "disposition", "orientation"].includes(
-          fact.key,
-        ),
-      ),
-    },
-    {
-      key: "amenities",
-      facts: facts.filter((fact) =>
-        [
-          "garage",
-          "balcony",
-          "terrace",
-          "credit",
-          "amenities",
-          "bathrooms",
-        ].includes(fact.key),
-      ),
-    },
-  ].filter((group) => group.facts.length);
   const sourceLabels = {
     structured: t("listing.fact.source.structured"),
     description: t("listing.fact.source.description"),
@@ -600,29 +576,15 @@ export function listingFactsSection(m) {
     "section",
     { class: "card listing-facts", "aria-labelledby": "listing-facts-title" },
     el("h2", { id: "listing-facts-title" }, t("listing.fact.title")),
-    groups.map((group) =>
-      el(
-        "section",
-        {
-          class: "fact-group",
-          "aria-labelledby": `listing-facts-${group.key}`,
-        },
+    el(
+      "dl",
+      { class: "fact-grid" },
+      facts.map((fact) =>
         el(
-          "h3",
-          { id: `listing-facts-${group.key}` },
-          t(`listing.fact.group.${group.key}`),
-        ),
-        el(
-          "dl",
-          { class: "fact-grid" },
-          group.facts.map((fact) =>
-            el(
-              "div",
-              { class: "fact-item" },
-              el("dt", {}, t(`listing.fact.${fact.key}`)),
-              el("dd", {}, factValue(fact)),
-            ),
-          ),
+          "div",
+          { class: "fact-item" },
+          el("dt", {}, t(`listing.fact.${fact.key}`)),
+          el("dd", {}, factValue(fact)),
         ),
       ),
     ),

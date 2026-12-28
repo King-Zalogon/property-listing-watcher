@@ -112,6 +112,31 @@ def _sign_in(page, email=EMAIL, password=PASSWORD):
     page.click("button[type=submit]")
 
 
+def _filters(page, name="filters"):
+    """Open the panel with the less used filters."""
+    page.locator(f"#{name}-toggle").click()
+    expect(page.locator(f"#{name}-panel")).to_be_visible()
+
+
+def _fold(page, key):
+    """Open one of the closed sections and return it."""
+    section = page.locator(f"details.{key}")
+    section.locator("> summary").click()
+    expect(section).to_have_attribute("open", "")
+    return section
+
+
+def _open_search(page, name):
+    row = page.locator("details.search", has=page.locator("h2", has_text=name))
+    row.locator("> summary").click()
+    return row
+
+
+def _switch_language(page):
+    page.locator("#menu-btn").click()
+    page.locator("#lang-toggle").click()
+
+
 def test_wrong_password_shows_error(page):
     _sign_in(page, password="nope")
     expect(page.locator("[role=alert]")).to_contain_text("Invalid login credentials")
@@ -174,6 +199,7 @@ def test_hide_seen_toggle_counts_and_is_remembered(page):
     import re
     _sign_in(page)
     page.wait_for_selector("article.match")
+    _filters(page)
     btn = page.locator("#hide-seen")
     already = page.locator("article.match.seen").count()
     page.locator("article.match input[type=checkbox]:not(:checked)").first.check()
@@ -262,7 +288,7 @@ def test_the_market_page_shows_each_barrio_and_says_when_there_are_too_few(page,
     """Issue #234: the demo index has Villa Urquiza falling, Coghlan rising, Saavedra under 10 units."""
     _sign_in(page)
     page.wait_for_selector("article.match")
-    page.locator("[data-nav=market]").click()
+    page.goto(cloud.url + "/#/market")
     table = page.locator("#market-table")
     expect(table.locator("tbody tr")).to_have_count(3)
     vu = table.locator("tr", has_text="Villa Urquiza")
@@ -325,7 +351,7 @@ def test_the_map_draws_the_located_listings_coloured_by_verdict_and_links_to_eac
     page.evaluate("theme => { localStorage.setItem('pw-theme', theme); "
                   "document.documentElement.setAttribute('data-theme', theme); }", theme)
     page.goto(cloud.url + "/#/all")
-    page.locator("#all-map-link").click()
+    page.locator(".subnav").get_by_role("link", name="Map").click()
     expect(page.locator("h1")).to_have_text("Map")
     expect(page.locator("#map-count")).to_contain_text("2 listings with a known location")
     expect(page.locator("#map.leaflet-container")).to_be_visible()
@@ -337,7 +363,7 @@ def test_the_map_draws_the_located_listings_coloured_by_verdict_and_links_to_eac
     popup = page.locator(".leaflet-popup-content")
     expect(popup).to_contain_text("Open the listing")
     popup.get_by_role("link", name="Open the listing").click()
-    expect(page.locator("section.negotiation, section.places").first).to_be_visible()
+    expect(page.locator(".listing-facts")).to_be_visible()
     assert "#/listing/" in page.url
 
 
@@ -361,7 +387,7 @@ def test_the_market_page_can_show_one_room_band(page, cloud):
     cloud.psql("update market_index set cut_median_pct = -4.2 where barrio = 'Villa Urquiza' and kind = ''")
     _sign_in(page)
     page.wait_for_selector("article.match")
-    page.locator("[data-nav=market]").click()
+    page.goto(cloud.url + "/#/market")
     vu = page.locator("#market-table tr", has_text="Villa Urquiza")
     expect(vu).to_contain_text("(median cut -4.2%)")
     page.locator("#market-rooms").select_option("2")
@@ -376,7 +402,7 @@ def test_the_listing_page_compares_with_similar_flats_once_there_are_enough(page
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/listing/1")
-    card = page.locator("section.comparables")
+    card = page.locator("details.comparables")
     expect(card.locator("h2")).to_have_text("Similar listings")
     expect(card).to_contain_text("Villa Urquiza, 2 rooms, 34 to 50 m².")
     expect(card).to_contain_text("Only 2 similar listings: too few to compare.")
@@ -398,6 +424,7 @@ def test_matches_can_show_only_the_units_below_expected(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     total = page.locator("article.match").count()
+    _filters(page)
     toggle = page.locator("#below-only")
     expect(toggle).to_have_text("Below expected (1)")
     toggle.click()
@@ -420,6 +447,7 @@ def test_cards_show_their_price_trend_and_filter_to_drops_or_new(page, cloud):
         spark = card.locator("svg.spark")
         expect(spark).to_have_attribute("aria-label", "3 asking prices, -6.5% overall")
         expect(spark).to_have_class(re.compile(r"\bdown\b"))
+        _filters(page)
         drops = page.locator("#drops-only")
         expect(drops).to_have_text(re.compile(r"^Price dropped \(\d+\)$"))
         drops.click()
@@ -563,6 +591,7 @@ def test_on_a_phone_the_filter_chips_keep_their_labels_on_one_line(page, cloud):
     page.set_viewport_size({"width": 390, "height": 844})
     _sign_in(page)
     page.wait_for_selector("article.match")
+    _filters(page)
     chips = page.locator(".segmented.chips button")
     assert chips.count() >= 3
     for i in range(chips.count()):
@@ -598,12 +627,17 @@ def test_an_inferred_barrio_is_marked(page, cloud):
     expect(page.locator("p.sub")).to_contain_text("Villa Urquiza (inferred from the block)")
 
 
-def test_listing_page_chart_and_note(page, cloud):
+@pytest.mark.parametrize(("width", "view_box"), [(617, "0 0 360 220"), (618, "0 0 720 240")])
+def test_listing_page_chart_and_note(page, cloud, width, view_box):
+    page.set_viewport_size({"width": width, "height": 860})
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/listing/2")
-    page.wait_for_selector(".price-chart svg")
+    _fold(page, "prices")
+    expect(page.locator(".price-chart svg")).to_be_visible()
+    assert page.locator(".price-chart svg").get_attribute("viewBox") == view_box
     assert page.locator(".price-chart svg circle.marker").count() == 3
+    _fold(page, "notes")
     page.fill("#note", "Call Monday")
     page.get_by_role("button", name="Save note").click()
     page.wait_for_selector("text=Note saved.")
@@ -638,7 +672,7 @@ def test_a_listing_opened_directly_has_no_list_navigation(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/listing/2")
-    page.wait_for_selector(".price-chart svg")
+    page.wait_for_selector(".listing-facts")
     expect(page.locator(".listing-nav")).to_have_count(0)
 
 
@@ -647,8 +681,9 @@ def test_the_listing_page_states_the_negotiation_facts(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/listing/2")
-    card = page.locator("section.negotiation")
-    expect(card.locator("h2")).to_have_text("Negotiation")
+    card = _fold(page, "prices")
+    expect(card.locator("h2")).to_have_text("Price history")
+    expect(card.locator(".fold-answer")).to_have_text("-6.5% · 2 price changes")
     expect(card).to_contain_text("Cut 2 times: -6.5% since the first price we saw.")
     expect(card).to_contain_text("The last cut was today.")
     expect(card).to_contain_text("not a prediction")
@@ -663,7 +698,7 @@ def test_the_negotiation_card_places_the_price_in_the_barrio_and_states_the_agen
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/listing/2")
-    card = page.locator("section.negotiation")
+    card = _fold(page, "prices").locator(".negotiation")
     expect(card).to_contain_text("Cut 2 times")
     expect(card).to_contain_text(re.compile(r"Its asking USD/m\S* is in the cheapest quarter of Villa Urquiza listings this week \(46 units\)"))
     expect(card).to_contain_text("cut the price on 38% of its 24 listings.")
@@ -676,7 +711,7 @@ def test_the_listing_page_states_the_total_cost_and_the_assumptions_are_editable
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/listing/2")
-    card = page.locator("section.cost")
+    card = _fold(page, "cost")
     expect(card.locator("h2")).to_have_text("Total cost")
     expect(card).to_contain_text("Price plus buying costs: USD 83,")
     expect(card).to_contain_text("Stamp tax (buyer's half): USD 1,060.")
@@ -684,13 +719,13 @@ def test_the_listing_page_states_the_total_cost_and_the_assumptions_are_editable
     expect(card).to_contain_text(re.compile(r"First instalment: USD 372 \(≈ ARS 456,279, 279\.47 UVA\); fixed in UVA"))
     expect(card).to_contain_text("MEP dollar of 1,225")
     expect(card).to_contain_text("UVA at ARS 1,632.65 on")
-    card.locator("summary").click()
+    card.locator(".cost-assumptions summary").click()
     page.fill("#cost-years", "30")
     expect(card).to_contain_text("over 30 years")
     page.fill("#cost-incomeArs", "1000000")
     expect(card.locator("li.warn")).to_contain_text("more than a bank usually accepts")
     page.reload()
-    expect(page.locator("section.cost")).to_contain_text("over 30 years")          # kept in this browser
+    expect(page.locator("details.cost")).to_contain_text("over 30 years")          # kept in this browser
     page.evaluate("localStorage.removeItem('pw-cost')")
 
 
@@ -699,14 +734,14 @@ def test_the_listing_page_says_what_is_near_and_a_listing_without_a_location_has
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/listing/2")
-    card = page.locator("section.places")
+    card = _fold(page, "places")
     expect(card.locator("h2")).to_have_text("Nearby")
     expect(card).to_contain_text("Subte Plaza Italia (D):")
     expect(card).to_contain_text("away")
     expect(card).to_contain_text("Straight-line distance")
     expect(card).to_contain_text("CC BY 2.5 AR")
     page.goto(cloud.url + "/#/listing/6")
-    expect(page.locator("section.places")).to_have_count(0)           # retries until the page has re-rendered
+    expect(page.locator("details.places")).to_have_count(0)           # retries until the page has re-rendered
 
 
 def test_listing_facts_on_cards_and_detail_are_normalized_and_provenanced(page, cloud):
@@ -1072,24 +1107,25 @@ def test_the_viewer_is_translated_across_sections_in_spanish(new_context, cloud)
     expect(pg.locator("header.topbar").get_by_role("menuitem", name="Volver a Zalonline")).to_have_count(1)
     expect(pg.get_by_role("menuitem", name="Cerrar sesión")).to_be_visible()
     pg.keyboard.press("Escape")
-    expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "EN — Cambiar idioma")
+    expect(pg.locator("#lang-toggle")).to_have_text("English")
     expect(pg.locator("footer [data-i18n='footer.copy']")).to_contain_text("Visor privado")
     assert pg.locator("#app-version").count() == 1
     assert pg.locator("html").get_attribute("lang") == "es"
     assert "hace" in pg.locator("main").inner_text()
     for path, heading in (("/all", "Todas las publicaciones"), ("/searches", "Búsquedas"),
-                          ("/sites", "Sitios y corridas"), ("/requests", "Proponer un sitio")):
+                          ("/sites", "Sitios"), ("/map", "Mapa"), ("/market", "Mercado"), ("/requests", "Proponer un sitio")):
         pg.goto(cloud.url + "/#" + path)
         expect(pg.locator("main h1")).to_have_text(heading)
     pg.goto(cloud.url + "/#/listing/2")
     expect(pg.locator("#listing-facts-title")).to_have_text("Datos de la publicación")
     expect(pg.locator(".listing-facts")).to_contain_text("Sin cochera")
     expect(pg.locator("main h2").filter(has_text="Historial de precios")).to_be_visible()
-    pg.locator("#lang-toggle").click()
+    _switch_language(pg)
     expect(pg.locator("#listing-facts-title")).to_have_text("Listing facts")
     expect(pg.locator(".listing-facts")).to_contain_text("No garage")
-    expect(pg.locator("#lang-toggle")).to_have_attribute("aria-label", "ES — Change language")
+    expect(pg.locator("#lang-toggle")).to_have_text("Español")
     expect(pg.locator("main h2").filter(has_text="Price history")).to_be_visible()
+    expect(pg.locator("details.cost .fold-answer")).to_have_text(re.compile(r"^USD [\d,]+ – USD [\d,]+$"))
     assert pg.locator("html").get_attribute("lang") == "en"
 
 
@@ -1099,9 +1135,9 @@ def test_a_newcomer_gets_the_welcome_in_spanish_then_creates_a_first_search_from
     ctx, pg = _fresh_spanish_page(new_context, cloud, *cloudstack.DEMO_NEWCOMER)
     expect(pg.locator("#welcome")).to_contain_text("Bienvenido a Property Watcher")     # Spanish by default
     assert "Coincidencias" in pg.locator("header.topbar").inner_text()                   # the whole viewer, not just the welcome
-    pg.locator("#lang-toggle").click()                                                  # ... and English on request
+    _switch_language(pg)                                                  # ... and English on request
     expect(pg.locator("#welcome")).to_contain_text("Welcome to Property Watcher")
-    pg.locator("#lang-toggle").click()
+    _switch_language(pg)
     expect(pg.locator("#welcome")).to_contain_text("Bienvenido")
     pg.locator("#welcome-cta").click()
     pg.wait_for_selector("#first-search")
@@ -1136,7 +1172,7 @@ def test_the_first_search_form_explains_what_is_wrong_in_the_chosen_language(new
     pg.locator("#first-save").click()
     expect(pg.get_by_role("alert")).to_contain_text("El precio máximo no puede ser menor que el mínimo.")
     assert cloud.psql(f"select count(*) from search_criteria where user_id = '{cloudstack.user_id_for(cloudstack.DEMO_NEWCOMER[0])}'") == "0"
-    pg.locator("#lang-toggle").click()                                                  # the form is drawn again, in English
+    _switch_language(pg)                                                  # the form is drawn again, in English
     expect(pg.get_by_text("Minimum price", exact=True)).to_be_visible()                 # wait for async route redraw
     pg.locator("#first-price-min").fill("abc")
     pg.locator("#first-save").click()
@@ -1212,6 +1248,8 @@ def test_no_csp_violations(new_context, cloud):
     _sign_in(pg)
     pg.wait_for_selector("article.match")
     pg.goto(cloud.url + "/#/listing/2")
+    pg.wait_for_selector(".listing-facts")
+    _fold(pg, "prices")
     pg.wait_for_selector(".price-chart svg")
     assert not violations
 
@@ -1257,10 +1295,13 @@ def test_searches_page_shows_the_laptops_searches(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.get_by_role("link", name="Searches").click()
-    page.wait_for_selector("form.search-form")
+    page.wait_for_selector("details.search")
     assert page.locator("h1").inner_text() == "Searches"
-    assert page.locator("form.search-form").count() >= 3
-    card = page.locator("form.search-form", has_text="2+ rooms up to USD 75k")
+    assert page.locator("details.search").count() >= 3
+    assert page.locator("details.search[open]").count() == 0          # one line per search; the form on request
+    expect(page.locator("details.search", has_text="Villa Urquiza — venta").locator(".fold-answer")).to_have_text(
+        "on Sale · USD 45,000–80,000 · from 35 m² · Villa Urquiza")
+    card = _open_search(page, "2+ rooms up to USD 75k")
     assert card.locator("[name=price_max]").input_value() == "75000"
     assert card.locator("[name=neighborhoods]").input_value() == "Villa Urquiza, Coghlan"
     assert card.locator("[name=enabled]").is_checked()
@@ -1271,7 +1312,7 @@ def test_edit_a_search_and_save_it_to_the_cloud(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/searches")
-    card = page.locator("form.search-form", has_text="Rentals in Belgrano")
+    card = _open_search(page, "Rentals in Belgrano")
     card.locator("[name=price_max]").fill("900000")
     card.locator("[name=rooms_min]").fill("2")
     card.locator("[name=neighborhoods]").fill("Belgrano, Núñez")
@@ -1288,7 +1329,7 @@ def test_search_form_rejects_max_below_min_without_saving(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/searches")
-    card = page.locator("form.search-form", has_text="2+ rooms up to USD 75k")
+    card = _open_search(page, "2+ rooms up to USD 75k")
     card.locator("[name=price_min]").fill("90000")
     card.get_by_role("button", name="Save").click()
     expect(card.locator("[role=alert]")).to_contain_text("The max must be at least the min for price")
@@ -1300,10 +1341,11 @@ def test_add_a_search_creates_a_web_row_with_a_negative_id(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/searches")
-    page.wait_for_selector("form.search-form")           # the cards render after the fetch
-    before = page.locator("form.search-form").count()
+    page.wait_for_selector("details.search")             # the rows render after the fetch
+    before = page.locator("details.search").count()
     page.get_by_role("button", name="Add a search").click()
-    expect(page.locator("form.search-form")).to_have_count(before + 1)
+    expect(page.locator("details.search")).to_have_count(before + 1)
+    expect(page.locator("details.search[open]")).to_contain_text("New search")     # ready to fill in
     assert cloud.psql("select count(*) from search_criteria where id < 0 and name = 'New search' "
                       "and not enabled") == "1"
 
@@ -1312,12 +1354,12 @@ def test_delete_a_search_is_a_soft_delete(page, cloud):
     _sign_in(page)
     page.wait_for_selector("article.match")
     page.goto(cloud.url + "/#/searches")
-    page.wait_for_selector("form.search-form")
+    page.wait_for_selector("details.search")
     # Self-contained (#221): create the search it deletes instead of relying on an earlier test.
     page.get_by_role("button", name="Add a search").click()
-    expect(page.locator("form.search-form", has_text="New search")).to_have_count(1)
+    expect(page.locator("details.search[open]", has_text="New search")).to_have_count(1)
     page.once("dialog", lambda d: d.accept())
-    page.locator("form.search-form", has_text="New search").get_by_role("button", name="Delete").click()
+    page.locator("details.search[open]", has_text="New search").get_by_role("button", name="Delete").click()
     page.wait_for_selector("text=Deleted.")
     assert cloud.psql("select deleted from search_criteria where name = 'New search'") == "t"
 
@@ -1484,9 +1526,9 @@ def test_header_menu_keyboard_escape_returns_focus_and_marks_current_page(page, 
     button.focus()
     page.keyboard.press("ArrowDown")
     expect(button).to_have_attribute("aria-expanded", "true")
-    expect(page.locator("#menu-list [data-nav=feedback]")).to_be_focused()
-    page.keyboard.press("ArrowDown")
-    expect(page.locator("#menu-list [data-nav=account]")).to_be_focused()
+    expect(menu.get_by_role("menuitem").first).to_be_focused()
+    page.keyboard.press("End")
+    expect(page.locator("#sign-out")).to_be_focused()
     page.keyboard.press("Escape")
     expect(menu).to_be_hidden()
     expect(button).to_be_focused()
@@ -1519,7 +1561,7 @@ def test_feedback_browser_send_safe_text_own_history_and_locale(page, cloud):
     expect(page.locator(".feedback-message")).to_have_text(message)
     expect(page.locator("#feedback-message")).to_have_value("")
     assert page.evaluate("window.stolen") is None
-    page.locator("#lang-toggle").click()
+    _switch_language(page)
     expect(page.locator("#feedback-form-title")).to_have_text("Compartir una idea o un problema")
     expect(page.locator(".feedback-item-header .badge")).to_have_text("Nuevo")
 
@@ -1752,7 +1794,7 @@ def test_the_listing_back_link_returns_to_the_same_list_and_scroll(page):
     page.evaluate("window.scrollTo(0, 300)")
     page.wait_for_function("window.scrollY === 300")
     visible = page.evaluate("""() => [...document.querySelectorAll('article.match .match-title a')]
-        .findIndex(a => { const r = a.getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight - 20; })""")
+        .findIndex(a => { const r = a.getBoundingClientRect(); return r.top > document.querySelector('.topbar').offsetHeight && r.bottom < innerHeight - 20; })""")
     assert visible >= 0
     page.locator("article.match .match-title a").nth(visible).click()    # in view: Playwright does not scroll
     page.wait_for_function("location.hash.startsWith('#/listing/')")
@@ -1867,17 +1909,16 @@ def test_clicking_a_card_control_does_not_also_open_the_listing(page):
     assert page.evaluate("location.hash || '#/'") == "#/"
 
 
-def test_the_shortcuts_help_has_a_visible_button_that_opens_the_dialog_and_gets_focus_back(page):
+def test_the_shortcuts_help_is_in_the_menu_and_opens_the_dialog_and_gets_focus_back(page):
     _sign_in(page)
     page.wait_for_selector("article.match")
-    button = page.locator("#open-shortcuts")
-    expect(button).to_be_visible()
-    button.focus()
+    page.locator("#menu-btn").click()
+    page.locator("#open-shortcuts").focus()
     page.keyboard.press("Enter")
     expect(page.get_by_role("dialog", name="Keyboard shortcuts")).to_be_visible()
     page.keyboard.press("Escape")
     expect(page.locator("dialog")).to_have_count(0)
-    assert page.evaluate("document.activeElement.id") == "open-shortcuts"
+    assert page.evaluate("document.activeElement.id") == "menu-btn"          # where the entry lives
 
 
 def test_the_shortcuts_button_is_not_offered_signed_out(page):
@@ -1895,3 +1936,85 @@ def test_each_card_button_names_its_listing_and_seen_cards_keep_full_contrast(pa
     page.wait_for_function("document.querySelector('article.match.seen') !== null")
     # opacity on a card dims its text below WCAG AA (Lighthouse color-contrast), so seen cards must not use it
     assert page.locator("article.match.seen").first.evaluate("c => getComputedStyle(c).opacity") == "1"
+
+
+# -- Issue #426: fewer sections, the detail on request ------------------------------------------------
+
+def test_the_header_has_three_tabs_that_fit_a_small_phone_and_every_page_lights_one_entry(page, cloud):
+    page.set_viewport_size({"width": 360, "height": 800})
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    tabs = page.locator("header.topbar nav a")
+    expect(tabs).to_have_count(3)
+    for i in range(3):
+        box = tabs.nth(i).bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 360 and box["height"] >= 44
+    for path, nav in (("/", "matches"), ("/listing/2", "matches"), ("/all", "all"), ("/map", "all"), ("/market", "all"),
+                      ("/searches", "searches"), ("/sites", "sites"), ("/requests", "sites"), ("/account", "account")):
+        page.goto(cloud.url + "/#" + path)
+        expect(page.locator("header.topbar [aria-current=page]")).to_have_attribute("data-nav", nav)
+        assert page.evaluate("document.documentElement.scrollWidth") <= 360, path
+    for path, name in (("/all", "List"), ("/map", "Map"), ("/market", "Market"), ("/sites", "Sites"), ("/requests", "Add a site")):
+        page.goto(cloud.url + "/#" + path)
+        expect(page.locator(".subnav [aria-current=page]")).to_have_text(name)
+
+
+def test_run_now_is_a_menu_entry_for_admins_only(open_as, cloud):
+    _clock_sql(cloud, "delete from run_requests where coalesce(finished_at, requested_at) > now() - interval '30 minutes'")
+    owner = open_as(*cloudstack.DEMO_VIEWER)
+    owner.wait_for_selector("article.match")
+    owner.locator("#menu-btn").click()
+    owner.get_by_role("menuitem", name="Run now").click()
+    expect(owner.locator(".toast")).to_be_visible()
+    assert cloud.psql("select count(*) from run_requests where status = 'pending'") == "1"
+    ana = open_as(*cloudstack.DEMO_MEMBER)
+    ana.wait_for_selector("article.match")
+    ana.goto(cloud.url + "/#/sites")
+    ana.wait_for_selector("#sites-table")
+    ana.locator("#menu-btn").click()
+    expect(ana.get_by_role("menuitem", name="Run now")).to_have_count(0)
+
+
+def test_filters_that_are_on_are_counted_and_never_hidden_on_arrival(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    toggle, panel = page.locator("#filters-toggle"), page.locator("#filters-panel")
+    expect(toggle).to_have_text("Filters")
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(panel).to_be_hidden()
+    page.goto(cloud.url + "/#/?deal=below&max_total=900000")
+    page.reload()                                                       # as a bookmark would open it
+    expect(toggle).to_have_text("Filters (2)")
+    expect(panel).to_be_visible()
+    toggle.click()                                                      # closed by hand: it stays closed, and counted
+    expect(panel).to_be_hidden()
+    page.select_option("select[aria-label=Sort]", "price")
+    page.wait_for_function("location.hash.includes('sort=price')")
+    expect(panel).to_be_hidden()
+    expect(toggle).to_have_text("Filters (2)")
+
+
+def test_listing_sections_are_closed_with_their_answer_and_the_open_ones_are_remembered(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/2")
+    expect(page.locator(".folds > details")).to_have_count(5)
+    expect(page.locator(".folds > details[open]")).to_have_count(0)
+    expect(page.locator("details.cost .fold-answer")).to_have_text(re.compile(r"^USD 83,\d+ – USD 85,714$"))
+    expect(page.locator("details.places .fold-answer")).to_contain_text("Subte Plaza Italia (D)")
+    page.locator("details.cost > summary").focus()
+    page.keyboard.press("Enter")
+    expect(page.locator("details.cost")).to_have_attribute("open", "")
+    page.goto(cloud.url + "/#/listing/3")                               # the next listing opens the same way
+    expect(page.locator("h1")).not_to_contain_text("Monroe al 5100")
+    expect(page.locator("details.cost")).to_have_attribute("open", "")
+    expect(page.locator("details.places[open], details.prices[open]")).to_have_count(0)
+    page.evaluate("localStorage.removeItem('pw-open-folds')")
+
+
+def test_a_listing_with_a_note_shows_it_open(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/listing/1")
+    expect(page.locator("details.notes")).to_have_attribute("open", "")
+    expect(page.locator("#note")).to_have_value(re.compile("Visit Saturday"))

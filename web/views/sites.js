@@ -2,9 +2,18 @@ import { healthLabel, siteHealth, sparkline } from "../health.js";
 import { api, currentUserId } from "../api.js";
 import { getLocale, localizeStored, t, tn } from "../i18n.js";
 import { parsePausedReason } from "../paused-reason.js";
-import { ago, el, fmtDate, num, safeUrl, toast } from "../ui.js";
+import {
+  ago,
+  el,
+  fmtDate,
+  fold,
+  num,
+  safeUrl,
+  sitesNav,
+  toast,
+} from "../ui.js";
 import { parseHash, routeSeq, paintRoute, route } from "../runtime.js";
-import { freshnessLine } from "../listing-ui.js";
+import { freshnessLine, splitFreshness } from "../listing-ui.js";
 import {
   isOpenRun,
   laptopState,
@@ -144,8 +153,7 @@ export async function runNowCard() {
     "section",
     { class: "card run-now" },
     el("h2", {}, t("run.title")),
-    el("p", { class: "muted" }, t("run.explanation")),
-    el("div", { class: `banner ${laptop.warn ? "warn" : "ok"}` }, laptop.text),
+    laptop.warn ? el("div", { class: "banner warn" }, laptop.text) : null,
     state,
     waitUntil
       ? el(
@@ -160,6 +168,12 @@ export async function runNowCard() {
         )
       : null,
     el("div", { class: "run-actions" }, button, cancel),
+    el(
+      "p",
+      { class: "kind" },
+      laptop.warn ? null : `${laptop.text} `,
+      t("run.explanation"),
+    ),
   );
 }
 
@@ -246,18 +260,20 @@ export async function renderSites() {
         : null,
     );
   };
+  const [stale, synced] = splitFreshness(fresh);
+  const lastRun = runs[0];
   paintRoute(
     seq,
     el("h1", {}, t("sites.title")),
-    fresh,
-    runCard,
+    sitesNav("#/sites"),
+    stale,
     admin ? pausedSummary(paused, proposals) : null,
     el(
       "div",
       { class: "table-wrap" },
       el(
         "table",
-        { class: "stack", id: "sites-table" },
+        { class: "compact", id: "sites-table" },
         el(
           "thead",
           {},
@@ -281,15 +297,11 @@ export async function renderSites() {
             el(
               "tr",
               {},
-              el("td", { "data-label": t("sites.site") }, siteLinks(s)),
+              el("td", { class: "c-title" }, siteLinks(s)),
+              el("td", { class: "c-hide" }, s.platform || "—"),
               el(
                 "td",
-                { "data-label": t("sites.platform") },
-                s.platform || "—",
-              ),
-              el(
-                "td",
-                { "data-label": t("sites.status") },
+                { class: "c-value" },
                 s.paused
                   ? el("span", { class: "badge badge-bad" }, t("sites.paused"))
                   : s.enabled
@@ -302,85 +314,106 @@ export async function renderSites() {
               ),
               el(
                 "td",
-                { "data-label": t("sites.last_run") },
+                { class: "c-label", "data-label": t("sites.last_run") },
                 ago(s.last_run_at),
               ),
               el(
                 "td",
-                { "data-label": t("sites.last_success") },
+                {
+                  // On a phone it only matters when it is not the last run.
+                  class:
+                    ago(s.last_success_at) === ago(s.last_run_at)
+                      ? "c-hide"
+                      : "c-label",
+                  "data-label": t("sites.last_success"),
+                },
                 ago(s.last_success_at),
               ),
               admin
-                ? el("td", { "data-label": t("health.column") }, healthCell(s))
+                ? el(
+                    "td",
+                    { class: health.has(s.name) ? "c-wide" : "c-hide" },
+                    healthCell(s),
+                  )
                 : null,
             ),
           ),
         ),
       ),
     ),
-    admin ? el("h2", {}, t("sites.recent_runs")) : null,
+    runCard,
     admin
-      ? runs.length
-        ? el(
-            "div",
-            { class: "table-wrap" },
-            el(
-              "table",
-              { class: "stack" },
-              el(
-                "thead",
-                {},
-                el(
-                  "tr",
-                  {},
-                  [
-                    "sites.started",
-                    "sites.trigger",
-                    "sites.status",
-                    "sites.summary",
-                  ].map((k) => el("th", {}, t(k))),
-                ),
-              ),
-              el(
-                "tbody",
-                {},
-                runs.map((r) =>
+      ? el(
+          "div",
+          { class: "folds card" },
+          fold(
+            {
+              key: "runs",
+              title: t("sites.recent_runs"),
+              answer: lastRun
+                ? `${t(`sites.run_status.${lastRun.status}`)} · ${ago(lastRun.started_at)}`
+                : null,
+            },
+            runs.length
+              ? el(
+                  "div",
+                  { class: "table-wrap" },
                   el(
-                    "tr",
-                    {},
+                    "table",
+                    { class: "compact" },
                     el(
-                      "td",
-                      { "data-label": t("sites.started") },
-                      `${fmtDate(r.started_at, true)} · ${ago(r.started_at)}`,
-                    ),
-                    el(
-                      "td",
-                      { "data-label": t("sites.trigger") },
-                      t(`sites.trigger.${r.trigger}`),
-                    ),
-                    el(
-                      "td",
-                      { "data-label": t("sites.status") },
+                      "thead",
+                      {},
                       el(
-                        "span",
-                        {
-                          class: `badge ${r.status === "ok" ? "badge-ok" : r.status === "failed" ? "badge-bad" : "badge-warn"}`,
-                        },
-                        t(`sites.run_status.${r.status}`),
+                        "tr",
+                        {},
+                        [
+                          "sites.started",
+                          "sites.trigger",
+                          "sites.status",
+                          "sites.summary",
+                        ].map((k) => el("th", {}, t(k))),
                       ),
                     ),
                     el(
-                      "td",
-                      { "data-label": t("sites.summary") },
-                      localizeStored(r.summary),
+                      "tbody",
+                      {},
+                      runs.map((r) =>
+                        el(
+                          "tr",
+                          {},
+                          el(
+                            "td",
+                            { class: "c-title" },
+                            `${fmtDate(r.started_at, true)} · ${ago(r.started_at)}`,
+                          ),
+                          el("td", {}, t(`sites.trigger.${r.trigger}`)),
+                          el(
+                            "td",
+                            { class: "c-value" },
+                            el(
+                              "span",
+                              {
+                                class: `badge ${r.status === "ok" ? "badge-ok" : r.status === "failed" ? "badge-bad" : "badge-warn"}`,
+                              },
+                              t(`sites.run_status.${r.status}`),
+                            ),
+                          ),
+                          el(
+                            "td",
+                            { class: "c-wide" },
+                            localizeStored(r.summary),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-            ),
-          )
-        : el("p", { class: "empty" }, t("sites.no_runs"))
+                )
+              : el("p", { class: "empty" }, t("sites.no_runs")),
+          ),
+        )
       : null,
+    synced,
   );
 }
 

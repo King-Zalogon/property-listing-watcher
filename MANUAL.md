@@ -253,6 +253,14 @@ choose which to `add_site --save`. The public list's bar is low ("is an agency
 homepage"), so expect some entries to be unusable; that's why nothing is
 auto-added by default.
 
+**The scheduled `cycle` works through this list by itself** (Issue #423): after each
+run it checks up to 5 agencies (15 minutes at most), new ones first, then old
+rejections worth another look. A site that passes the quality gates and has
+listings in the barrios of your searches is enabled on probation and crawled from
+the next run. What you rejected, and sites that refuse automated access, are left
+alone. Turn it off with `PW_ROSTER_SWEEP_PER_CYCLE=0` in `.env`; see what is due with
+`python manage.py sync_roster --sweep --dry-run`. Details: `docs/roster-sweeps.md`.
+
 ---
 
 ## 4. Editing your search criteria
@@ -377,8 +385,8 @@ So scrapes can run on the laptop schedule or the hosted GitHub Actions schedule:
 5. **Conditions**: start only if a network connection is available.
 6. Click **Run** once to test, then check `run_watch.log`.
 
-**"Run now" from the web viewer.** The web viewer's **Sites & runs** page has a
-**Run now** button. A browser cannot start anything on your laptop, so it leaves a
+**"Run now" from the web viewer.** The web viewer has **Run now** in its
+menu and on the **Sites** page (admins only). A browser cannot start anything on your laptop, so it leaves a
 request and the laptop picks it up with a second, tiny task that checks every 5
 minutes (one small HTTPS call when nothing is pending; it runs a full cycle only
 when you asked). Create it once, in PowerShell from the project folder:
@@ -462,6 +470,10 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
   The current database is kept next to it as `db.sqlite3.before-restore-<time>`, so a restore can be undone.
   `python manage.py backup_db` makes a copy right now; `PW_BACKUP_DIR` moves the folder (OneDrive, for example)
   and `PW_BACKUP_EVERY_DAYS=0` turns the daily copy off.
+- **After a `git pull`** nothing else is needed: if the update changes the database, the next scheduled run makes
+  a backup, applies the change and continues (a line `== migrate:` in `run_watch.log`). If something goes wrong it
+  stops, and the message says how to restore that backup. To use the app before that run, or with
+  `PW_AUTO_MIGRATE=0`, run `python manage.py migrate` yourself.
 - **"Run now" waits forever; the card says the laptop synced recently but "the task that handles Run now has not
   checked in since …"** (or "checked in N days ago") — the **PropertyWatcher poll** task is not running, while
   the scheduled cycle still is. In PowerShell from the project folder:

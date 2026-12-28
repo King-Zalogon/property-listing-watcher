@@ -113,6 +113,7 @@ class TriageOutcome:
     listing_count: object = None
     complete: object = None
     sample_neighborhoods: list = field(default_factory=list)
+    neighborhoods: list = field(default_factory=list)   # every barrio, not only the sample (Issue #423)
     spec: object = None               # selected spec (for persistence on approve)
     spec_origin: object = None
     site_config_override: object = None
@@ -165,7 +166,8 @@ def triage_url(url, fetcher, cmd=None):
     except Exception as exc:
         return out("rejected", platform=platform, reason=f"crawl error — {type(exc).__name__}: {exc}"[:200])
 
-    nbs = sorted({pl.neighborhood for pl in result.listings if pl.neighborhood})[:12]
+    barrios = sorted({pl.neighborhood for pl in result.listings if pl.neighborhood})
+    nbs = barrios[:12]
     if result.anomaly:
         return out("needs_review", platform=platform,
                    reason=f"parse anomaly: {result.note[:100]} (possible 2nd theme / JS — Issue #22 class)")
@@ -186,7 +188,7 @@ def triage_url(url, fetcher, cmd=None):
 
     targets = sorted({nb for nb in nbs if any(t in _fold(nb) for t in TARGET_NB)})
     return out("approved", platform=platform, listing_count=enum, complete=result.complete,
-               sample_neighborhoods=nbs, spec=spec, spec_origin=spec_origin,
+               sample_neighborhoods=nbs, neighborhoods=barrios, spec=spec, spec_origin=spec_origin,
                site_config_override=override,
                reason=f"{enum} listings, complete; target neighbourhoods in sample: {targets or 'none (gates-only)'}")
 
@@ -210,7 +212,8 @@ def _try_synthesize(site, client, html, out, cmd=None):
     n = len(result.listings)
     if result.anomaly or n < 3:
         return None
-    nbs = sorted({pl.neighborhood for pl in result.listings if pl.neighborhood})[:12]
+    barrios = sorted({pl.neighborhood for pl in result.listings if pl.neighborhood})
+    nbs = barrios[:12]
     summary = (f"auto-generated scraper config from {page_url}: {n} listings parsed "
                f"(prices {score.price:.0%}, m² {score.m2:.0%}, type {score.kind:.0%})")
     failures = (cmd or _make_cmd())._gate_failures(site.platform, result, site.base_url)
@@ -219,12 +222,15 @@ def _try_synthesize(site, client, html, out, cmd=None):
                    sample_neighborhoods=nbs, spec=spec, spec_origin=SiteConfig.Origin.INDUCED,
                    reason=f"{summary}; not enabled, quality gates failed: " + "; ".join(failures))
     return out("approved", platform=site.platform, listing_count=n, complete=result.complete,
-               sample_neighborhoods=nbs, spec=spec, spec_origin=SiteConfig.Origin.INDUCED,
+               sample_neighborhoods=nbs, neighborhoods=barrios, spec=spec, spec_origin=SiteConfig.Origin.INDUCED,
                reason=f"{summary}; passed the quality gates, enabled on probation")
 
 
-def _persist_candidate(o):
-    """Upsert a RosterCandidate row from a TriageOutcome."""
+def _persist_candidate(o, count=True):
+    """Upsert a RosterCandidate row from a TriageOutcome. ``count=False`` when the caller already
+    counted this check (the sweep does it before the first request)."""
+    from .roster_sweep import engine_revision
+
     cand, _ = RosterCandidate.objects.update_or_create(
         url=o.url,
         defaults={
@@ -234,8 +240,13 @@ def _persist_candidate(o):
             "listing_count": o.listing_count,
             "complete": o.complete,
             "sample_neighborhoods": o.sample_neighborhoods,
+            "checked_at": timezone.now(),
+            "engine": engine_revision(),
         },
     )
+    if count:
+        cand.checks += 1
+        cand.save(update_fields=["checks"])
     return cand
 
 

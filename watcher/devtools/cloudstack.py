@@ -265,7 +265,28 @@ class LocalSupabase:
                            "-c", "listen_addresses=127.0.0.1", *sockets, "-c", "fsync=off"]),
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         self._procs.append(proc)
-        self._wait_port(self._pg_port, proc, "postgres")
+        self._wait_postgres(proc)
+
+    def _wait_postgres(self, proc, timeout=90):
+        """A listening socket can still reject bootstrap connections during recovery (#417)."""
+        command = [_tool("psql"), "-X", "-w", "-h", "127.0.0.1", "-p", str(self._pg_port),
+                   "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "SELECT 1"]
+        deadline = time.monotonic() + timeout
+        last_error = ""
+        while (remaining := deadline - time.monotonic()) > 0:
+            if proc.poll() is not None:
+                raise RuntimeError("postgres exited during startup")
+            try:
+                result = subprocess.run(command, capture_output=True, text=True, timeout=remaining)
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError("postgres readiness probe timed out") from exc
+            if result.returncode == 0:
+                return
+            last_error = result.stderr.strip()
+            if result.returncode != 2:  # psql reserves 2 for a lost or unavailable connection.
+                raise RuntimeError(f"postgres readiness probe failed: {last_error}")
+            time.sleep(max(0, min(0.1, deadline - time.monotonic())))
+        raise RuntimeError(f"postgres readiness probe timed out: {last_error}")
 
     def _as_user(self, cmd):
         return ["runuser", "-u", self._run_as, "--", *cmd] if self._run_as else cmd
@@ -337,7 +358,7 @@ class LocalSupabase:
         threading.Thread(target=self._httpd.serve_forever, daemon=True).start()
 
     @staticmethod
-    def _wait_port(port, proc, name, timeout=90):     # a busy shared machine can take a minute to start Postgres
+    def _wait_port(port, proc, name, timeout=90):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if proc.poll() is not None:
@@ -385,6 +406,9 @@ def user_id_for(email):
 class _GatewayHandler(BaseHTTPRequestHandler):
     sb = None  # set per stack
     protocol_version = "HTTP/1.1"
+    # Headers and body are separate writes. On reused HTTP/1.1 sockets,
+    # Nagle can hold a small body until the delayed header ACK (~40 ms).
+    disable_nagle_algorithm = True
 
     def log_message(self, *args):
         pass

@@ -69,7 +69,7 @@
   functions `all_listings_page(...)` (filters, whitelisted sort, 25/50/100 rows, total, "matches my searches")
   and `listing_facets()` (neighborhood x site counts for the filter lists) run as the caller, so RLS still
   decides what each person sees.
-- **Sites & runs page** (Issue #184): everyone sees the list of sites (name and address link to the agency) and when
+- **Sites page** (Issue #184): everyone sees the list of sites (name and address link to the agency) and when
   the laptop last synced; the Run now card, the paused-site banners and the run history are shown to admins only
   (and are not even requested for members). This is hiding in the page, not a database restriction.
 - **Total cost** (Issue #237): the listing page adds the buyer's CABA closing costs (stamp tax, agency commission,
@@ -141,7 +141,7 @@ A static, dependency-free single page (HTML + ES modules, no build step, no
 CDN) that talks to Supabase's `/auth/v1` and `/rest/v1` APIs with `fetch`:
 sign in, Matches (open/dismissed, search, sort, hide seen), All listings (every active
 listing, with a neighborhood / site / matches filter, including "no neighborhood"), a listing page
-with the price-history chart and notes, Searches (the filters), Sites & runs, and
+with the price-history chart and notes, Searches (the filters), Sites, and
 "Add a site", and the Account page (preferences, digest, and "Delete my data": the `delete_my_data()` RPC,
 members only, see `docs/MULTI_USER.md`, "Privacy").
 Deployed on Vercel (`vercel.json`): the build step `web/build-config.mjs`

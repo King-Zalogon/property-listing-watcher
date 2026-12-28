@@ -165,6 +165,8 @@ WATCHER = {
     # than this; 0 = never (#372). `manage.py backup_db` makes one by hand.
     "BACKUP_EVERY_DAYS": int(os.environ.get("PW_BACKUP_EVERY_DAYS", "1")),
     "BACKUP_DIR": os.environ.get("PW_BACKUP_DIR", ""),
+    # The scheduled cycle applies pending database migrations itself, after a backup (#427). 0 = it stops and says so.
+    "AUTO_MIGRATE": os.environ.get("PW_AUTO_MIGRATE", "1") in ("1", "true", "True"),
     # cycle retrains the valuation model (offline, CPU only) when the last run is older than this; 0 = by hand (#233).
     "VALUATION_EVERY_DAYS": int(os.environ.get("PW_VALUATION_EVERY_DAYS", "1")),
     # cycle rebuilds the weekly market index per barrio (offline) when older than this; 0 = by hand (#234).
@@ -182,6 +184,10 @@ WATCHER = {
     "PUSH_QUIET_HOURS": os.environ.get("PW_PUSH_QUIET_HOURS", ""),     # e.g. "23-8" (local time)
     "PUSH_MAX_PER_RUN": int(os.environ.get("PW_PUSH_MAX_PER_RUN", "10")),
     "PUSH_HEARTBEAT": os.environ.get("PW_PUSH_HEARTBEAT", "0") in ("1", "true", "True"),
+    # Roster sites `cycle` checks by itself after each scheduled run, and the seconds it may spend on them
+    # (services/roster_sweep, Issue #423). 0 = off.
+    "ROSTER_SWEEP_PER_CYCLE": int(os.environ.get("PW_ROSTER_SWEEP_PER_CYCLE", "5")),
+    "ROSTER_SWEEP_SECONDS": int(os.environ.get("PW_ROSTER_SWEEP_SECONDS", "900")),
     # Cloud copy for the web viewer (Supabase). The service_role key bypasses
     # row-level security: it stays in .env on this laptop only.
     "SUPABASE_URL": os.environ.get("PW_SUPABASE_URL", "").rstrip("/"),

@@ -8,9 +8,9 @@ import {
   verdictOf,
 } from "../map.js";
 import { t } from "../i18n.js";
-import { el, num } from "../ui.js";
+import { el, exploreNav, num } from "../ui.js";
 import { routeSeq, paintRoute } from "../runtime.js";
-import { freshnessLine } from "../listing-ui.js";
+import { freshnessLine, splitFreshness } from "../listing-ui.js";
 
 // ---- map (Issue #227) ------------------------------------------------------------------------------------------
 
@@ -103,11 +103,12 @@ export async function renderMap(params = new URLSearchParams()) {
       ),
     ),
   );
+  const [stale, synced] = splitFreshness(fresh);
   paintRoute(
     seq,
-    el("p", { class: "crumbs" }, el("a", { href: "#/all" }, t("map.back"))),
     el("h1", {}, t("map.title")),
-    fresh,
+    exploreNav("#/map"),
+    stale,
     el("label", { class: "check" }, toggle, el("span", {}, t("map.mine"))),
     el(
       "p",
@@ -119,6 +120,7 @@ export async function renderMap(params = new URLSearchParams()) {
     box,
     legend,
     el("p", { class: "kind" }, t("map.caveat")),
+    synced,
   );
   if (!points.length) return;
   if (typeof L === "undefined") {

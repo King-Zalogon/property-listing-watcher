@@ -9,6 +9,7 @@ Steps, each isolated so one failure doesn't stop the rest:
   2. sites  process "add a site" requests from the web viewer (live dry-runs)
   3. crawl  run_watch over every enabled site (records a WatchRun)
   4. push   results to the cloud copy the web viewer reads
+  5. roster check a few agencies of the public roster (services/roster_sweep; not on Run now)
 Cloud steps are skipped (not failed) when PW_SUPABASE_* aren't configured.
 Exits non-zero if any step failed, so Task Scheduler shows the run as failed.
 """
@@ -27,7 +28,7 @@ from watcher.cloud.state import StateLease, publish_snapshot, restore_snapshot
 from watcher.cloud.sync import SyncReport, pull, push
 from watcher.market import index as market
 from watcher.models import WatchRun
-from watcher.services import backup, crawl_lock, preflight, uva
+from watcher.services import backup, crawl_lock, preflight, roster_sweep, uva
 from watcher.services.currency import backfill, backfill_due, mark_backfilled
 from watcher.services.run_log import summarize
 from watcher.valuation.service import valuation_due
@@ -74,8 +75,21 @@ class Command(BaseCommand):
                 raise CommandError("--shared-state requires Supabase cloud sync; remove --no-cloud.")
             self._handle_shared_state(opts)
             return
+        if opts["trigger"] == WatchRun.Trigger.SCHEDULED and preflight.pending():
+            self._migrate()
         preflight.require_migrated()
         self._run_cycle(opts)
+
+    def _migrate(self):
+        """Only the scheduled run does it: nobody is there to type the command (Issue #427)."""
+        try:
+            with crawl_lock.hold("database migration", wait=crawl_lock.SCHEDULED_WAIT_SECONDS):
+                line = preflight.migrate_unattended()
+        except crawl_lock.CrawlBusy as exc:
+            raise CommandError(f"{exc} Database migrations are pending: the next scheduled run applies them.") from exc
+        if line:
+            self.stdout.write(f"== migrate: {line}")
+            logs.event("auto_migrate", result=line)
 
     def _run_cycle(self, opts):
         cloud = not opts["no_cloud"] and is_configured()
@@ -111,6 +125,7 @@ class Command(BaseCommand):
         finally:
             if client:
                 client.close()
+        self._roster_step(opts, failures)
         if failures:
             raise CommandError(f"cycle finished with failed step(s): {', '.join(failures)}")
         self.stdout.write(self.style.SUCCESS("cycle complete."))
@@ -199,6 +214,19 @@ class Command(BaseCommand):
                 self._step("uva", failures, self._uva)
         except crawl_lock.CrawlBusy as exc:
             self.stdout.write(self.style.WARNING(f"{exc} Skipping site requests and crawl this cycle."))
+
+    def _roster_step(self, opts, failures):
+        """Look for new sites (Issue #423) last, once this run's results are out: it must never delay
+        them. A site it enables is crawled from the next cycle on."""
+        if (opts["no_crawl"] or opts["trigger"] == WatchRun.Trigger.MANUAL
+                or settings.WATCHER.get("ROSTER_SWEEP_PER_CYCLE", 0) <= 0):
+            return
+        try:
+            with crawl_lock.hold("roster sweep"):
+                time.sleep(settings.WATCHER["REQUEST_DELAY_SECONDS"])   # the shared >=5s gap
+                self._step("roster", failures, roster_sweep.sweep)
+        except crawl_lock.CrawlBusy as exc:
+            self.stdout.write(self.style.WARNING(f"{exc} Skipping the roster sweep this cycle."))
 
     def _places(self):
         """Nearest subte/train/metrobús/park per located listing (Issue #236); only changed points are redone."""

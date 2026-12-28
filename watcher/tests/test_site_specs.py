@@ -282,7 +282,7 @@ def test_parse_price_treats_u_dollar_d_as_usd():
     assert parse_price("U$D 120.000") == (Decimal("120000"), "USD")
 
 
-# Detail pages: once per listing, capped per run (owner data, 2026-10-10: 441 units had no surface).
+# Detail pages: bounded refresh per listing (owner data, 2026-10-10: 441 units had no surface).
 
 MIG_INDEX = MIGLIORISI_BASE + "/listado-de-propiedades/venta/departamentos/"
 MIG_DETAIL = MIGLIORISI_BASE + "/propiedad/ver/a4239/departamento-4-ambientes-venta-villa-crespo-corrientes-al-6000"
@@ -315,7 +315,7 @@ def test_detail_fetches_are_capped_per_run():
     assert len(detail_calls) == 2
 
 
-def test_a_detail_page_fetched_on_an_earlier_run_is_never_fetched_again(db):
+def test_unversioned_detail_markers_do_not_prevent_refresh(db):
     from watcher.models import Listing, Observation, Operation, Site
 
     site = Site.objects.create(name="Migliorisi", base_url=MIGLIORISI_BASE, platform="other")
@@ -327,6 +327,73 @@ def test_a_detail_page_fetched_on_an_earlier_run_is_never_fetched_again(db):
         Observation.objects.create(listing=li, native_price=Decimal("100000"), native_currency="USD",
                                    covered_m2=m2, attribute_sources=sources)
     by, detail_calls, _ = _migliorisi_crawl(site, details={})
-    assert by["a4239"].covered_m2 == Decimal("30")    # reused, not refetched
-    assert not any("a4239" in u or "a14480" in u for u in detail_calls)
-    assert sorted(u.split("/ver/")[1].split("/")[0] for u in detail_calls) == ["a18149", "a18332"]
+    assert by["a4239"].covered_m2 == Decimal("30")
+    assert sorted(u.split("/ver/")[1].split("/")[0] for u in detail_calls) == ["a14480", "a18149", "a18332", "a4239"]
+
+
+def test_detail_refresh_lifecycle_and_discovery_priority(db):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from watcher.models import DetailRefresh, Site, SiteConfig
+    from watcher.services.ingest import ingest_site
+
+    site = Site.objects.create(name="Migliorisi", base_url=MIGLIORISI_BASE, platform="other")
+    config = SiteConfig.objects.create(site=site, spec=spec_for_host("migliorisi.com.ar"))
+    html = fixture("migliorisi_detail_snippet.html")
+
+    def crawl(body):
+        client = FakeClient({MIG_INDEX: fixture("migliorisi_venta.html"), MIG_INDEX + "2": "<body></body>",
+                             MIG_DETAIL: body})
+        result = ingest_site(site, client=client)
+        assert result.complete and result.seen == 4
+        assert client.calls[:2] == [MIG_INDEX, MIG_INDEX + "2"]
+        return client.calls[2:]
+
+    assert len(crawl(html)) == 4
+    state = DetailRefresh.objects.get(listing__publication_id="a4239")
+    assert state.last_success and state.facts["covered_m2"] == "30"
+    failed = DetailRefresh.objects.get(listing__publication_id="a14480")
+    assert not failed.last_success and failed.missing and failed.failures == 1
+    assert crawl("unused") == []
+    assert state.listing.observations.first().covered_m2 == Decimal("30")
+    failed.failures = 6
+    failed.retry_at = timezone.now()
+    failed.save()
+    assert "a14480" in crawl(html)[0]
+    failed.refresh_from_db()
+    assert timedelta(days=6) < failed.retry_at - timezone.now() <= timedelta(days=7)
+
+    state.last_success = timezone.now() - timedelta(days=31)
+    state.retry_at = timezone.now()
+    state.save()
+    assert crawl("<body>surface absent</body>") == [MIG_DETAIL]
+    assert state.listing.observations.first().covered_m2 is None
+    state.refresh_from_db()
+    state.retry_at = timezone.now()
+    state.save()
+    assert crawl(html.replace("30 m2", "42 m2")) == [MIG_DETAIL]
+    assert state.listing.observations.first().covered_m2 == Decimal("42")
+    config.spec["detail_fetch"]["version"] = 2
+    assert len(crawl(html)) == 4
+
+
+def test_new_detail_precedes_due_retries(db):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from watcher.models import DetailRefresh, Site, SiteConfig
+    from watcher.services.ingest import ingest_site
+
+    site = Site.objects.create(name="Priority", base_url=MIGLIORISI_BASE, platform="other")
+    config = SiteConfig.objects.create(site=site, spec=spec_for_host("migliorisi.com.ar"))
+    pages = {MIG_INDEX: fixture("migliorisi_venta.html"), MIG_INDEX + "2": "<body></body>"}
+    ingest_site(site, client=FakeClient(pages))
+    DetailRefresh.objects.update(retry_at=timezone.now() - timedelta(days=1))
+    pages[MIG_INDEX] = pages[MIG_INDEX].replace("a18332", "a99999")
+    config.spec["detail_fetch"]["max_per_run"] = 1
+    client = FakeClient(pages)
+    ingest_site(site, client=client)
+    assert len(client.calls) == 3 and "a99999" in client.calls[-1]

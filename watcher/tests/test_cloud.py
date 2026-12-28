@@ -2464,3 +2464,27 @@ def test_the_gateway_takes_its_port_when_it_binds_it():
         stack._httpd.server_close()
     fixed = cloudstack.LocalSupabase(serve_web=False, port=54321)
     assert fixed.port == 54321 and fixed.url == "http://127.0.0.1:54321"   # web_dev --port still works
+
+
+def test_gateway_sends_small_responses_without_waiting_for_header_ack(monkeypatch):
+    import socket
+
+    options = []
+    original = cloudstack._GatewayHandler._send
+
+    def observe(handler, *args, **kwargs):
+        options.append(handler.connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+        return original(handler, *args, **kwargs)
+
+    monkeypatch.setattr(cloudstack._GatewayHandler, "_send", observe)
+    stack = cloudstack.LocalSupabase(serve_web=True)
+    stack._start_gateway()
+    try:
+        with httpx.Client(base_url=stack.url, trust_env=False) as client:
+            for _ in range(2):
+                response = client.get("/theme.js")
+                assert response.content == (cloudstack.WEB_DIR / "theme.js").read_bytes()
+        assert options == [1, 1]
+    finally:
+        stack._httpd.shutdown()
+        stack._httpd.server_close()

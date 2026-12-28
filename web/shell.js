@@ -59,12 +59,12 @@ export async function renderNewBadge(force = false) {
   slot.title = n > 0 ? tn("matches.new_since_visit", n, { count: num(n) }) : "";
 }
 
-// ---- run request (header button, admins only) -------------------------------------------------
+// ---- run request (menu item, admins only) -------------------------------------------------
 
 /** @type {{user: string | null, admin: boolean}} */
 let adminCache = { user: null, admin: false };
 
-// Show the header's "run now" button to admins only (the database enforces it; this hides the control).
+// Show the menu's "run now" item to admins only (the database enforces it; this hides the control).
 export async function renderRunButton() {
   const button = document.getElementById("run-request");
   if (!button) return;
@@ -246,14 +246,14 @@ document.getElementById("sign-out").addEventListener("click", async () => {
   route();
 });
 
-// ---- header menu: Feedback + Account (WAI-ARIA menu button pattern) ------------------------------
+// ---- header menu: what is not used every day (WAI-ARIA menu button pattern) ------------------------------
 
 const menuButton = document.getElementById("menu-btn");
 const menuList = document.getElementById("menu-list");
 
 function menuItems() {
   return /** @type {HTMLElement[]} */ ([
-    ...menuList.querySelectorAll('[role="menuitem"]'),
+    ...menuList.querySelectorAll('[role="menuitem"]:not([hidden])'),
   ]);
 }
 

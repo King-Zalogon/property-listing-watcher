@@ -44,6 +44,7 @@ from ..normalize import (
 )
 from .attributes import extract_attributes, photo_candidate
 from .base import Adapter, CrawlResult, ParsedListing
+from .catalog import read_page
 
 SENTINEL = "--NoMoreProperties--"
 _PRICE_RE = re.compile(r"(?:USD|U\$S|US\$|\$)\s*[\d.,]+")
@@ -570,7 +571,18 @@ class TokkoAdapter(Adapter):
             raise ValueError(f"next-page link points off-site: {url}")
         return url
 
-    def _walk_next_links(self, html, result, add):
+    def _catalog_page(self, body):
+        rows = self.parse_cards(body)
+        meta = {"theme": self.detected_theme, "large": len(body) > _MIN_PAGE_BYTES,
+                "end": not rows and SENTINEL in body, "next": None, "offsite": False}
+        if self.detected_theme == "d":
+            try:
+                meta["next"] = self._next_page_url(body)
+            except ValueError:
+                meta["offsite"] = True
+        return rows, meta
+
+    def _walk_next_links(self, meta, result, add):
         """Theme D enumeration: full pages linked by ``a[rel=next]`` (?page=N).
         Complete only when a page that parsed cards has no next link; anything
         else (HTTP error, a page with no cards, an off-site or repeated link,
@@ -578,10 +590,9 @@ class TokkoAdapter(Adapter):
         followed = set()
         page = 1
         while True:
-            try:
-                url = self._next_page_url(html)
-            except ValueError as exc:
-                result.note = str(exc)
+            url = meta["next"]
+            if meta["offsite"]:
+                result.note = "next-page link points off-site"
                 return result
             if url is None:
                 result.complete = True
@@ -592,18 +603,18 @@ class TokkoAdapter(Adapter):
                 return result
             followed.add(url)
             page += 1
-            resp = self.client.get(url)
+            resp = read_page(self, url, self._catalog_page)
             result.pages_fetched += 1
-            if resp.status_code != 200:
-                result.note = f"page {page} returned HTTP {resp.status_code}"
+            if resp.status != 200:
+                result.note = f"page {page} returned HTTP {resp.status}"
                 return result
-            cards = self.parse_cards(resp.text)
+            cards = resp.rows
             if not cards:
                 result.anomaly = True
                 result.note = f"page {page}: 200 but no cards parsed"
                 return result
             add(cards)
-            html = resp.text
+            meta = resp.meta
 
     def crawl(self):
         base = self.site.base_url
@@ -617,13 +628,14 @@ class TokkoAdapter(Adapter):
                     result.listings.append(c)
 
         # page 1 = full HTML page
-        resp = self.client.get(urljoin(base, self.category_path))
+        resp = read_page(self, urljoin(base, self.category_path), self._catalog_page)
         result.pages_fetched += 1
-        if resp.status_code != 200:
-            result.note = f"page 1 returned HTTP {resp.status_code}"
+        if resp.status != 200:
+            result.note = f"page 1 returned HTTP {resp.status}"
             return result
-        page1_cards = self.parse_cards(resp.text)
-        if not page1_cards and len(resp.text) > _MIN_PAGE_BYTES:
+        self.detected_theme = resp.meta["theme"]
+        page1_cards = resp.rows
+        if not page1_cards and resp.meta["large"]:
             # 200 + substantial body but nothing parsed -> template changed.
             result.anomaly = True
             result.note = "page 1: HTTP 200 + substantial body but no cards parsed"
@@ -638,22 +650,21 @@ class TokkoAdapter(Adapter):
         self._record_theme()
         add(page1_cards)
         if self.detected_theme == "d":
-            return self._walk_next_links(resp.text, result, add)
+            return self._walk_next_links(resp.meta, result, add)
 
         # subsequent pages = AJAX fragments, until the sentinel fragment
         page = 2
         while page <= _MAX_PAGES:
             url = self._page_url(base, page)
-            resp = self.client.get(url)
+            resp = read_page(self, url, self._catalog_page)
             result.pages_fetched += 1
-            if resp.status_code != 200:
-                result.note = f"page {page} returned HTTP {resp.status_code}"
+            if resp.status != 200:
+                result.note = f"page {page} returned HTTP {resp.status}"
                 return result
-            body = resp.text
-            if SENTINEL in body:
+            if resp.meta["end"]:
                 result.complete = True
                 return result
-            cards = self.parse_cards(body)
+            cards = resp.rows
             if not cards:
                 # 200 + body, no sentinel, no cards -> structure changed
                 result.anomaly = True

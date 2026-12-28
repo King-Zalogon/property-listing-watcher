@@ -256,6 +256,7 @@ def spec_for_cards(html, card_selector, index_url="/", operation="sale"):
         return None
     url, pub = _link_field(cards)
     price_sel, price_match = _field_selector(cards, PRICE_RE)
+    split_currency = price_sel is None
     if price_sel is None:  # currency split off: take the price-classed amount
         votes = Counter(_sig(n) for card in cards for n in _price_nodes(card))
         price_sel = votes.most_common(1)[0][0] if votes else None
@@ -293,7 +294,19 @@ def spec_for_cards(html, card_selector, index_url="/", operation="sale"):
     addr, needs_match = _field_selector(cards, ADDRESS_RE, max_len=60)
     if addr and addr not in (price_sel, fields.get("surface_m2", {}).get("selector")):
         fields["address_block"] = {**text_field(addr, needs_match, ADDRESS_RE), "transform": "strip"}
+    # RealHomes puts the currency in the sale caption and the unit type
+    # after the amount. Development cards advertise a project, not a unit.
+    exclusions = {}
+    if split_currency and price_sel == "h5.price" and all(
+        card.css_first("h5.price small") is not None and card.css_first("figcaption") is not None
+        for card in cards
+    ):
+        fields["currency"] = {"source": "selector_text", "selector": "figcaption", "transform": "currency"}
+        fields["property_type"] = {"source": "selector_text", "selector": "h5.price small",
+                                   "transform": "type_after_dash"}
+        exclusions["skip_types"] = ["emprendimiento"]
     return {
+        **exclusions,
         "source_type": "selectors",
         "enumeration": {"mode": "index_pages", "index_urls": [index_url], "operation": operation,
                         "pagination": detect_pagination(html, index_url)},

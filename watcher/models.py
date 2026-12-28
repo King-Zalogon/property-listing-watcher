@@ -581,6 +581,11 @@ class RosterCandidate(models.Model):
     decided_at = models.DateTimeField(
         null=True, blank=True, help_text="When a human approved/rejected it in-app."
     )
+    # What the automatic sweep needs to space its re-checks (services/roster_sweep, Issue #423).
+    checked_at = models.DateTimeField(null=True, blank=True, help_text="Last live check.")
+    checks = models.PositiveIntegerField(default=0, help_text="Live checks so far (spaces the next one).")
+    engine = models.CharField(max_length=12, blank=True,
+                              help_text="Fingerprint of the parsing code that gave the verdict.")
 
     class Meta:
         ordering = ["-updated_at"]
@@ -925,3 +930,49 @@ class MarketIndex(models.Model):
 
     def __str__(self):
         return f"{self.week_end:%Y-%m-%d} {self.barrio} {self.kind or 'all'}: {self.usd_m2_median}"
+
+
+class CatalogStage(models.Model):
+    """Local-only normalized pages. The contiguous prefix defines the resume cursor."""
+
+    site = models.ForeignKey(Site, on_delete=models.CASCADE)
+    position = models.PositiveIntegerField()
+    signature = models.CharField(max_length=64)
+    cursor = models.CharField(max_length=64)
+    page = models.JSONField()
+    started_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["site", "position"], name="unique_stage_position")]
+
+
+class CatalogCommit(models.Model):
+    """Idempotency receipt for an already published site within a logical run."""
+
+    site = models.ForeignKey(Site, on_delete=models.CASCADE)
+    run = models.ForeignKey(WatchRun, on_delete=models.CASCADE)
+    seen = models.PositiveIntegerField()
+    complete = models.BooleanField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["site", "run"], name="unique_catalog_commit")]
+
+
+class DetailRefresh(models.Model):
+    """Local enrichment cache, independent of catalog presence and published attributes."""
+
+    listing = models.OneToOneField(Listing, on_delete=models.CASCADE)
+    version = models.CharField(max_length=64)
+    last_success = models.DateTimeField(null=True)
+    missing = models.JSONField(default=list)
+    facts = models.JSONField(default=dict)
+    failures = models.PositiveIntegerField(default=0)
+    retry_at = models.DateTimeField()
+
+
+class CatalogCache(models.Model):
+    """Last validated local GET pages, replaced as one bounded set per source."""
+
+    site = models.OneToOneField(Site, on_delete=models.CASCADE)
+    reconciled_at = models.DateTimeField()
+    entries = models.JSONField(default=dict)

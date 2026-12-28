@@ -128,7 +128,7 @@ _VEGA_VENDE = {
 # than guessing slugs that could 404 and read as a parse anomaly.
 # Surface area is detail-page-only ("Superficie Cubierta" / "30 m2" under
 # "Información general"). It used to be left off given the volume (~780 listings
-# x a fetch each, every crawl). Detail fetches now happen once per listing (later
+# x a fetch each, every crawl). Detail fetches use a bounded refresh cache (later
 # runs reuse what was stored) and at most 60 per run, so the backlog fills over a
 # few runs inside the site's time budget (owner data, 2026-10-10: 441 units had
 # no surface and could not be valued).
@@ -177,7 +177,7 @@ _MIGLIORISI = {
     "notes": (
         "Only /listado-de-propiedades/venta/departamentos/ confirmed; add other "
         "property-type index URLs once their slugs are verified. Surface from the "
-        "detail page, fetched once per listing, at most 60 per run."
+        "detail page, refreshed on expiry, at most 60 requests per run."
     ),
 }
 

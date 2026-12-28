@@ -8,7 +8,7 @@ import pytest
 from django.core.management import call_command
 
 from watcher.fetch import snapshots
-from watcher.fetch.fetcher import Fetcher
+from watcher.fetch.fetcher import CrawlBudgetExceeded, Fetcher
 from watcher.models import Platform, Site
 from watcher.services.ingest import build_adapter, ingest_site
 
@@ -174,3 +174,29 @@ def test_snapshots_can_be_turned_off(site, snap_root, settings):
     ingest_site(site, fx=None, fetcher=fetcher)
     fetcher.close()
     assert snapshots.load(site, "good") is None
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_timeout_preserves_only_bounded_diagnostics(site, snap_root, settings, monkeypatch, enabled):
+    settings.WATCHER = {**settings.WATCHER, "SNAPSHOTS": enabled}
+    snapshots.save(site, "good", [_page(1)])
+    before = snapshots.load(site, "good")
+    with _fetcher({"/Venta": fixture("venta_page1.html") + PAGE}) as fetcher:
+        def check_budget():
+            if fetcher._crawl_telemetry.pages:
+                raise CrawlBudgetExceeded("site crawl exceeded its budget")
+
+        monkeypatch.setattr(fetcher, "_before_request", check_budget)
+        report = ingest_site(site, fx=None, fetcher=fetcher)
+
+    assert report.timed_out and not report.complete and not report.anomaly
+    assert not site.listings.exists()
+    assert snapshots.load(site, "good") == before
+    failed = snapshots.load(site, "failed")
+    if enabled:
+        assert failed.meta["complete"] is False
+        assert "timed out" in failed.meta["note"]
+        assert len(failed.pages) == 1
+        assert "ventas@agencia.com.ar" not in failed.pages[0]["body"]
+    else:
+        assert failed is None
