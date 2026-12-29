@@ -29,6 +29,10 @@ _ORIENTATIONS = {
     "noreste": "NE", "noroeste": "NW", "sudeste": "SE", "sureste": "SE",
     "sudoeste": "SW", "suroeste": "SW",
 }
+# In free text a compass word needs its context: "este departamento" and "zona norte" orient nothing (Issue #449).
+_ORIENTATION_RE = re.compile(
+    r"\b(?:orientacion|orientad[oa]s?)\s*:?\s*(?:hacia\s+el\s+|hacia\s+|al\s+)?("
+    + "|".join(sorted(_ORIENTATIONS, key=len, reverse=True)) + r")\b")
 _DISPOSITIONS = {
     "frente": "front", "al frente": "front", "contrafrente": "rear",
     "contra frente": "rear", "interno": "interior", "interna": "interior",
@@ -199,6 +203,16 @@ def _clean_text(value: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", value or ""))).strip()
 
 
+def _count(label: str, text: str) -> int | None:
+    """The count next to a label: "Baños. 1", then "2 baños", then "Baños 1" (not "baño 60 m²", where the number
+    belongs to what follows). None when there is none."""
+    for pattern in (rf"\b(?:{label})\s*[.:]\s*(\d{{1,2}})\b", rf"(?<![\d.,])(\d{{1,2}})\s+(?:{label})\b",
+                    rf"\b(?:{label})\s+(\d{{1,2}})\b(?!\s*(?:[.,]\d|m|dorm|hab|amb|ban|toil|coch|gar))"):
+        if m := re.search(pattern, text):
+            return int(m.group(1))
+    return None
+
+
 def _from_text(text: str) -> dict:
     normalized = _fold(_clean_text(text))
     result = {}
@@ -208,13 +222,13 @@ def _from_text(text: str) -> dict:
     else:
         m = re.search(
             r"\bexpensas(?:\s+mensuales?)?\s*(?::|\bde\b)?\s*\$?\s*"
-            r"([\d.,]+\s*[kK]?)",
+            r"(\d[\d.,]*\s*[kK]?)",
             _clean_text(text),
             re.I,
         )
         if not m:
             m = re.search(
-                r"\$\s*([\d.,]+\s*[kK]?)\s+expensas\b",
+                r"\$\s*(\d[\d.,]*\s*[kK]?)\s+expensas\b",
                 _clean_text(text),
                 re.I,
             )
@@ -237,14 +251,12 @@ def _from_text(text: str) -> dict:
 
     if floor := parse_floor(normalized):
         result["floor"] = floor
-    for raw, canonical in _DISPOSITIONS.items():
+    for raw in sorted(_DISPOSITIONS, key=len, reverse=True):          # "contra frente" before "frente"
         if re.search(rf"\b{re.escape(raw)}\b", normalized):
-            result["disposition"] = canonical
+            result["disposition"] = _DISPOSITIONS[raw]
             break
-    for raw, canonical in _ORIENTATIONS.items():
-        if re.search(rf"\b{re.escape(raw)}\b", normalized):
-            result["orientation"] = canonical
-            break
+    if m := _ORIENTATION_RE.search(normalized):
+        result["orientation"] = _ORIENTATIONS[m.group(1)]
 
     for field, terms in {
         "garage": ("cochera", "garage"),
@@ -255,6 +267,8 @@ def _from_text(text: str) -> dict:
         value = _text_bool(normalized, terms)
         if value is not None:
             result[field] = value
+    if (spaces := _count("cocheras?|garages?|garajes?", normalized)) is not None:
+        result["garage"] = spaces > 0
     if re.search(r"\bno\s+(?:es\s+)?apto\s+a?\s+credito\b", normalized):
         result["apto_credito"] = False
 
@@ -269,9 +283,8 @@ def _from_text(text: str) -> dict:
     elif amenities:
         result["amenities"] = sorted(amenities)
 
-    m = re.search(r"\b(\d{1,2})\s+banos?\b", normalized)
-    if m:
-        result["bathrooms"] = int(m.group(1))
+    if (bathrooms := _count("banos?", normalized)) is not None:
+        result["bathrooms"] = bathrooms
     if total_rooms := parse_rooms_from_text(normalized):
         result["rooms"] = total_rooms
     if m := re.search(
@@ -312,6 +325,8 @@ def _structured_value(field: str, value):
     if field in {"total_m2", "covered_m2"}:
         parsed = parse_m2(str(value))
         return parsed if parsed is not None and parsed > 0 else None
+    if field == "garage" and re.fullmatch(r"\d{1,2}", str(value).strip()):
+        return int(value) > 0                 # a number of spaces
     if field in {"a_estrenar", "garage", "balcony", "terrace", "apto_credito"}:
         return _boolean(value)
     if field == "floor":

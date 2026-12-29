@@ -35,7 +35,7 @@ def canonicalize(pl: ParsedListing) -> ParsedListing:
         pl.native_price, pl.native_currency = None, ""
 
     # Zero means "not published" here, and a zero covered surface would hide a real total one.
-    for name in ("covered_m2", "total_m2", "rooms"):
+    for name in ("covered_m2", "total_m2", "rooms", "bathrooms"):
         if getattr(pl, name) == 0:
             setattr(pl, name, None)
     if pl.covered_m2 is None and pl.total_m2 is None:

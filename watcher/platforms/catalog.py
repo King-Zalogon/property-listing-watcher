@@ -12,7 +12,7 @@ from ..models import CatalogStage
 from .base import ParsedListing
 from .conditional import Conditional
 
-REVISION = 1
+REVISION = 2   # raise it when the same page parses into more: stored pages are then read again
 MAX_PAGES = 200
 MAX_BYTES = 8 * 1024 * 1024
 TTL = timedelta(hours=6)
