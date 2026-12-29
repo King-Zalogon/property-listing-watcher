@@ -50,7 +50,8 @@ _TEXT_KEYS = {"description", "descripcion", "title", "titulo"}
 _BEDROOM_KEYS = {"dormitorios", "bedrooms"}
 _AMBIENTES = re.compile(r"\bamb(?:ientes?)?\b|\bmono\s*ambiente", re.I)
 # Images of the page's own look, not of the unit.
-_DECORATIVE_IMAGE = re.compile(r"logo|icon|placeholder|sin[-_]?foto|no[-_]?(?:image|photo|foto)|/img/\w{1,2}\.png", re.I)
+_DECORATIVE_IMAGE = re.compile(
+    r"logo|icon|placeholder|sin[-_]?foto|no[-_]?(?:image|photo|foto)|/img/\w{1,2}\.png", re.I)
 _INTL_NUM_RE = re.compile(r"[\d,.]+")
 
 
