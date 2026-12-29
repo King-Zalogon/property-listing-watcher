@@ -2018,3 +2018,61 @@ def test_a_listing_with_a_note_shows_it_open(page, cloud):
     page.goto(cloud.url + "/#/listing/1")
     expect(page.locator("details.notes")).to_have_attribute("open", "")
     expect(page.locator("#note")).to_have_value(re.compile("Visit Saturday"))
+
+
+def test_explore_header_sort_and_combined_filters(page, cloud):
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/all")
+    page.wait_for_selector("#all-table tbody tr")
+    headers = page.locator("#all-table th button")
+    assert headers.count() == 10
+    for key in ("property", "site", "match", "price", "cost_m2", "m2", "rooms", "neighborhood", "newest", "address"):
+        header = page.locator(f'#all-table button[data-sort="{key}"]')
+        header.click()
+        direction = "descending" if key in ("newest", "match", "m2") else "ascending"
+        expect(page.locator("#all-table th[aria-sort]")).to_have_attribute("aria-sort", direction)
+        expect(page.locator("#all-table th[aria-sort] button")).to_have_attribute("data-sort", key)
+    page.locator('#all-table button[data-sort="address"]').click()
+    expect(page.locator("#all-table th[aria-sort]")).to_have_attribute("aria-sort", "descending")
+    page.locator("#all-filters-toggle").click()
+    panel = page.locator("#all-filters-panel")
+    panel.locator("[name=address]").fill("cabildo al 3200")
+    panel.locator("[name=price_min]").fill("100")
+    panel.locator("[name=price_max]").fill("10")
+    panel.locator("button[type=submit]").click()
+    assert "price_min" not in page.url
+    panel.locator("[name=price_min]").fill("")
+    panel.locator("[name=price_max]").fill("")
+    panel.locator("button[type=submit]").click()
+    expect(page.locator("#all-table tbody tr")).to_have_count(1)
+    expect(page.locator("#all-table tbody tr")).to_contain_text("Cabildo al 3200")
+    page.reload()
+    expect(panel.locator("[name=address]")).to_have_value("cabildo al 3200")
+    panel.locator("[name=rooms_min]").fill("500")
+    panel.locator("button[type=submit]").click()
+    expect(page.locator("#all-table")).to_have_count(0)
+    panel.get_by_role("button", name="Clear filters").click()
+    expect(page.locator("#all-table tbody tr")).to_have_count(11)
+    expect(page.locator("#all-table th[aria-sort]")).to_have_attribute("aria-sort", "descending")
+
+
+def test_explore_mobile_column_ranges_and_sort(page, cloud):
+    page.set_viewport_size({"width": 360, "height": 800})
+    _sign_in(page)
+    page.wait_for_selector("article.match")
+    page.goto(cloud.url + "/#/all")
+    page.locator("#all-filters-toggle").click()
+    panel = page.locator("#all-filters-panel")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    panel.locator("[name=property]").select_option("Departamento")
+    panel.locator("[name=m2_min]").fill("1.5")
+    panel.locator("[name=rooms_min]").fill("1")
+    page.locator(".filter-bar select[name=sort]").select_option("site")
+    page.wait_for_url("**/*m2_min=1.5*sort=site*")
+    expect(page.locator("#all-table tbody tr").first).to_be_visible()
+    expect(panel.locator("[name=property]")).to_have_value("Departamento")
+    expect(panel.locator("[name=rooms_min]")).to_have_value("1")
+    assert page.locator(".filter-bar select[name=sort] option").count() == 11
+    page.set_viewport_size({"width": 1024, "height": 800})
+    assert page.evaluate("document.querySelector('.table-wrap').scrollWidth <= document.querySelector('.table-wrap').clientWidth")

@@ -50,7 +50,7 @@ select is((select count(*)::integer from public.user_matches), 2,
   'the member sees their own match membership only');
 select results_eq($$select is_match from public.all_listings_page(p_limit => 10)$$,
   $$values (true), (false), (true)$$, 'page match markers reflect this user only');
-select is(has_function_privilege('anon', 'public.all_listings_page(text,boolean,bigint,text,text,text,integer,integer)', 'execute'),
+select is(has_function_privilege('anon', 'public.all_listings_page(text,boolean,bigint,text,text,text,integer,integer,jsonb)', 'execute'),
   false, 'anonymous callers cannot invoke the paged listing RPC');
 select is(has_function_privilege('anon', 'public.new_matches_since(timestamp with time zone)', 'execute'),
   false, 'anonymous callers cannot invoke the new-match RPC');

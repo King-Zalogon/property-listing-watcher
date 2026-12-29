@@ -90,7 +90,7 @@ h2 { font-size:1.1rem; margin:var(--space-6) 0 var(--space-2); }
 .icon-btn { background:none; border:1px solid var(--border); border-radius:var(--radius); color:var(--text-1);
             cursor:pointer; min-width:36px; min-height:36px; font-size:1rem; }
 .icon-btn:hover { background:var(--bg-2); color:var(--text-0); }
-input[type=text], input[type=email], input[type=password], input[type=url], input[type=number], select, textarea {
+input[type=text], input[type=email], input[type=password], input[type=url], input[type=number], .column-filters input[type=date], select, textarea {
   width:100%; background:var(--bg-2); color:var(--text-0); border:1px solid var(--border-strong);
   border-radius:var(--radius); padding:var(--space-2) var(--space-3); font-size:.95rem; min-height:40px; font-family:inherit; }
 textarea { min-height:90px; resize:vertical; }
@@ -411,3 +411,37 @@ kbd { font-family:inherit; background:var(--bg-3); border:1px solid var(--border
 .paused-item { margin:var(--space-2) 0; }
 .paused-tech summary { cursor:pointer; min-height:28px; padding:var(--space-1) 0; }
 .paused-tech pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:var(--space-1) 0 0; font-size:.85rem; }
+
+/* Explore: a single submit combines column constraints before the server pages the rows. */
+.column-filters { display:grid; width:100%; min-width:0; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--space-4); }
+.column-filters .inline-field { display:flex; flex-direction:column; align-items:stretch; min-width:0; justify-content:flex-end; }
+.column-filters .inline-field select, .column-filters .inline-field input { width:100%; flex:none; min-height:40px; }
+.column-range { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-2); min-width:0; margin:0; padding:0; border:0; font-size:.9rem; color:var(--text-1); }
+.column-range legend { padding:0; margin-bottom:var(--space-2); }
+.column-range input, .column-range label { min-width:0; }
+.column-range.dates { grid-column:span 2; }
+.column-range.dates label { display:flex; align-items:center; gap:var(--space-2); }
+.column-actions { grid-column:span 2; display:flex; align-items:end; justify-content:flex-end; flex-wrap:wrap; gap:var(--space-2); }
+.column-actions button { min-height:40px; }
+#all-table th { vertical-align:middle; padding:var(--space-1) var(--space-2); }
+#all-table th button { display:inline-flex; align-items:center; gap:3px; background:none; color:inherit; text-align:inherit; border:0; padding:0; font:inherit; cursor:pointer; min-height:36px; min-width:24px; }
+#all-table th button:hover, #all-table th[aria-sort] { color:var(--accent-ink); }
+#all-table th[aria-sort] { background:var(--accent-bg); box-shadow:inset 0 -2px var(--accent); }
+#all-table th button span { font-size:.85rem; }
+#all-table td.c-title, #all-table td:nth-child(8) { overflow-wrap:anywhere; }
+.column-filters input::placeholder { color:var(--text-1); opacity:1; }
+@media (min-width:1001px) {
+  #all-table td { padding-inline:var(--space-2); }
+  #all-table td:nth-child(8) { min-width:8rem; }
+  #all-table td.num { white-space:nowrap; }
+}
+@media (max-width:1000px) {
+  .column-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:640px) {
+  .column-filters { grid-template-columns:minmax(0,1fr); gap:var(--space-3); }
+  .column-range.dates, .column-actions { grid-column:auto; }
+  .column-range.dates label { flex-direction:column; align-items:stretch; gap:var(--space-1); }
+  .column-filters .column-range input { padding-inline:var(--space-1); }
+  .column-actions button { flex:1; min-height:44px; }
+}

@@ -2488,3 +2488,33 @@ def test_gateway_sends_small_responses_without_waiting_for_header_ack(monkeypatc
     finally:
         stack._httpd.shutdown()
         stack._httpd.server_close()
+
+
+def test_explore_column_ranges_dates_and_literal_address(sb):
+    _seed_listings(sb)
+    sb.psql("update listings set property_type='Casa', address_block='Florida 10%_A', "
+            "first_seen='2026-01-03 02:59:59+00' where id=3;")
+    filters = dict(property="Casa", address="florida 10%_", price_min=3000, price_max=3000,
+                   cost_m2_min=60, cost_m2_max=60, m2_min=49.5, m2_max=50, rooms_min=2, rooms_max=2,
+                   first_min="2026-01-02", first_max="2026-01-02")
+    with _as(sb, VIEWER) as v:
+        rows = _rows(v, p_filters=filters, p_site=2, p_hood="Palermo", p_match="no")
+        assert [(r["id"], r["total"]) for r in rows] == [(3, 1)]
+        for key, val in dict(property="PH", address="Florida 10%_B", price_min=3001, price_max=2999,
+                             cost_m2_min=61, cost_m2_max=59, m2_min=51, m2_max=49, rooms_min=3, rooms_max=1,
+                             first_min="2026-01-03", first_max="2026-01-01").items():
+            assert not _rows(v, p_filters={**filters, key: val}), key
+        assert {f["property_type"] for f in v.post("/rpc/listing_facets", json={}).json()} == {"Casa", "Departamento"}
+        assert _rows(v, p_filters={"address": "%_"})[0]["total"] == 1
+        assert _rows(v, p_filters={"price_min": 100000}, p_offset=1, p_limit=1, p_sort="price", p_dir="asc")[0]["id"] == 102
+
+
+def test_explore_additional_sorts_respect_viewer_identity(sb):
+    _seed_listings(sb)
+    sb.psql("update listings set property_type='Casa' where id=5; "
+            f"insert into user_matches (user_id, listing_id, searches) values ('{cloudstack.user_id_for(ANA)}', 3, '{{a}}');")
+    with _as(sb, VIEWER) as v, _as(sb, ANA) as a:
+        for column, ascending, descending in (("property", 5, 1), ("site", 2, 1), ("match", 1, 3)):
+            assert _rows(a, p_sort=column, p_dir="asc", p_limit=1)[0]["id"] == ascending
+            assert _rows(a, p_sort=column, p_dir="desc", p_limit=1)[0]["id"] == descending
+        assert _rows(v, p_sort="match", p_dir="desc", p_limit=1)[0]["id"] == 1
