@@ -92,6 +92,9 @@ Read-only means:
   pushed to the cloud `market_index` table for the viewer's Mercado page; Issue #234). `agency.py`: how each
   agency usually behaves on price (share cut, median days to the first cut, median total move; from the event log, min 10
   listings), pushed to `agency_behavior` for the Negociación card (Issue #235).
+- `watcher/platforms/canonical.py`: the one normalize step between adapters and quality checks (Issue #448): shared
+  property-type vocabulary (the site's words stay in `property_type_published`), "USD 1" placeholders and zero m²/rooms
+  become "not published". It never repairs a value the quality checks must see.
 - `watcher/services/`: `crawl_lock` (cross-process one-crawl-at-a-time lock file; every
   crawling command holds it), `ingest` (crawl → Listing/Observation), `changes`
   (price change, delisting), `matching`, `dedup`, `alerts`, `push_alerts` (Telegram/ntfy, Issue #239), `health_alerts`,

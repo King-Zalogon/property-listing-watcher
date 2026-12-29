@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from ..geo.barrios import same_barrio
 from ..models import Listing, ListingStatus, Observation, SearchCriteria
-from ..normalize import _fold_accents, compute_cost_per_m2
+from ..normalize import _fold_accents, compute_cost_per_m2, type_spelling
 from .changes import detect_price_change
 
 
@@ -72,15 +72,19 @@ def split_type_filter(entries):
     return wanted, excluded
 
 
-def property_type_allowed(entries, property_type):
+def property_type_allowed(entries, property_type, published=""):
     """Search property types (Issue #143). Plain entries are an allow-list matched on the whole type;
     "-word" entries exclude any type containing that word or phrase as whole words ("-local" drops
-    "Local" and "Local comercial", not "Localidad"). Only exclusions = every type except those."""
+    "Local" and "Local comercial", not "Localidad"). Only exclusions = every type except those.
+
+    ``published`` is the site's own wording (Issue #448): both are tried, so "-local comercial" and
+    "Monoambiente" keep working although those listings are stored as Local and Departamento. A
+    one-word entry also accepts other spellings of the same type ("Depto")."""
     wanted, excluded = split_type_filter(entries)
-    folded = _fold(property_type)
-    if any(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", folded) for word in excluded):
+    names = {_fold(property_type), _fold(published)} - {""}
+    if any(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", name) for word in excluded for name in names):
         return False
-    return not wanted or folded in wanted
+    return not wanted or any(word in names or _fold(type_spelling(word)) in names for word in wanted)
 
 
 def exclusion_reason(criteria, listing, obs):
@@ -94,7 +98,8 @@ def exclusion_reason(criteria, listing, obs):
     if criteria.neighborhoods and not any(same_barrio(listing.neighborhood, n) for n in criteria.neighborhoods):
         return "neighborhood"
 
-    if criteria.property_types and not property_type_allowed(criteria.property_types, listing.property_type):
+    if criteria.property_types and not property_type_allowed(
+            criteria.property_types, listing.property_type, listing.property_type_published):
         return "property_type"
 
     # Price (compared in USD). Missing/zero price -> not a match for v1.

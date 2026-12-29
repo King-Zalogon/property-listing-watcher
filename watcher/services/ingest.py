@@ -28,6 +28,7 @@ from ..normalize import address_block_key, compute_cost_per_m2
 from ..platforms import catalog
 from ..platforms.attributes import attribute_coverage
 from ..platforms.base import Adapter
+from ..platforms.canonical import canonicalize
 from ..platforms.generic import GenericConfigAdapter
 from ..platforms.registry import resolve_adapter
 from . import drift, lifecycle, site_quality
@@ -96,6 +97,7 @@ def _upsert_listing(site, pl):
             "canonical_url": pl.canonical_url,
             "operation_type": pl.operation_type,
             "property_type": pl.property_type,
+            "property_type_published": pl.property_type_published,
             "neighborhood": canonical_barrio(pl.neighborhood) or pl.neighborhood,
             "neighborhood_published": pl.neighborhood,
             "neighborhood_source": "published" if pl.neighborhood else "",
@@ -114,7 +116,9 @@ def _upsert_listing(site, pl):
     listing._before = {name: getattr(listing, name) for name in lifecycle.LISTING_FIELDS}   # for the event log
     listing.canonical_url = pl.canonical_url or listing.canonical_url
     listing.operation_type = pl.operation_type or listing.operation_type
-    listing.property_type = pl.property_type or listing.property_type
+    if pl.property_type:
+        listing.property_type = pl.property_type
+        listing.property_type_published = pl.property_type_published
     if pl.neighborhood:
         # A published neighborhood always wins over an inferred one (Issue #224).
         listing.neighborhood = canonical_barrio(pl.neighborhood) or pl.neighborhood
@@ -276,6 +280,8 @@ def _ingest_site(site, fetcher=None, fx=None, client=None):
         }
     if report.timed_out:
         report.note = f"site crawl timed out: {report.note}; delisting skipped"
+    for pl in result.listings:
+        canonicalize(pl)
     report.attribute_coverage = attribute_coverage(result.listings)
     report.seen = sum(pl.has_core_fields() for pl in result.listings)
 
