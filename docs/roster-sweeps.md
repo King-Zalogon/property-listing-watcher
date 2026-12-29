@@ -104,3 +104,17 @@ under the sole enabled criteria (Villa Urquiza, sale, USD 45–85k, ≥35 m²) �
 **Belgrano (145), Palermo (81), Núñez (36+), Coghlan (17)** — neighborhoods not in the active
 criteria. They would start producing matches the moment criteria for those areas are enabled.
 The fixed cross-site dedup (Prompt #21) surfaced **4 new pending duplicate flags** for review.
+
+### Manual review only
+
+A `review_only: true` entry in `batch_candidates.yaml` is excluded from batch activation
+and automatic roster checks. For Lobo Inmobiliaria, run from the project directory:
+
+```sh
+python manage.py review_candidate https://loboinmobiliaria.com/
+```
+
+The command records a pending candidate and checks robots.txt and the declared catalog
+at most once per 24 hours per local database, including failed attempts. Counts describe
+the first page only. No listings or active Site are saved. Before lifting the review flag,
+verify the sale scope, pagination, stable IDs, and a schedule of at most one crawl per day.
