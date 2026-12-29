@@ -26,7 +26,7 @@ def canonicalize(pl: ParsedListing) -> ParsedListing:
     for name in ("neighborhood", "address_block", "source_agency", "property_type"):
         setattr(pl, name, _spaces(getattr(pl, name)))
     if isinstance(pl.property_type, str):
-        pl.property_type_published = pl.property_type_published or pl.property_type[:120]
+        pl.property_type_published = getattr(pl, "property_type_published", "") or pl.property_type[:120]
         pl.property_type = canonical_property_type(pl.property_type)
 
     price = pl.native_price
