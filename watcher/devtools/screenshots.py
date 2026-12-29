@@ -68,6 +68,7 @@ WEB_PAGES = {
     "requests": "/?p=requests#/requests",
     # The same pages with every closed section and filter panel opened (Issue #426): what a page folds away
     # must pass the audit too.
+    "all_open": "/?p=all_open#/all",
     "matches_open": "/?p=matches_open#/",
     "listing_open": "/?p=listing_open#/listing/2",
     "searches_open": "/?p=searches_open#/searches",

@@ -218,10 +218,20 @@ export const api = {
   },
   // One page of the All listings table (Issue #182): the database filters, sorts and counts; every row
   // carries `total`, the number of rows matching the filters. `is_match` is "matches MY searches".
-  allListingsPage: async ({ hood, site, match, sort, dir, limit, offset }) => {
+  allListingsPage: async ({
+    hood,
+    site,
+    match,
+    sort,
+    dir,
+    limit,
+    offset,
+    filters,
+  }) => {
     const rows = await rest("/rpc/all_listings_page", {
       method: "POST",
       body: {
+        ...(Object.keys(filters).length ? { p_filters: filters } : {}),
         p_hood: hood && hood !== NO_HOOD_FILTER ? hood : null,
         p_no_hood: hood === NO_HOOD_FILTER,
         p_site: site ? Number(site) : null,

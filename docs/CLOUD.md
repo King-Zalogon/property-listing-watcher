@@ -67,8 +67,10 @@
   has portal role `owner` or `admin`. Enforced in RLS; the page only hides the controls from members.
 - **All listings, paged** (Issue #182): the viewer's All listings page does not download the catalogue. The
   functions `all_listings_page(...)` (filters, whitelisted sort, 25/50/100 rows, total, "matches my searches")
-  and `listing_facets()` (neighborhood x site counts for the filter lists) run as the caller, so RLS still
-  decides what each person sees.
+  and `listing_facets()` (neighborhood, site and property type counts) run as the caller, so RLS still
+  decides what each person sees. Apply `supabase/migrations/20261229000000_explore_columns.sql` before
+  deploying the Explore viewer for #445. Old clients can omit the optional `p_filters` argument.
+  The date range includes both selected days in Buenos Aires time. No listing data is rewritten.
 - **Sites page** (Issue #184): everyone sees the list of sites (name and address link to the agency) and when
   the laptop last synced; the Run now card, the paused-site banners and the run history are shown to admins only
   (and are not even requested for members). This is hiding in the page, not a database restriction.
