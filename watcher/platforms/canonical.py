@@ -35,8 +35,8 @@ def canonicalize(pl: ParsedListing) -> ParsedListing:
         pl.native_price, pl.native_currency = None, ""
 
     # Zero means "not published" here, and a zero covered surface would hide a real total one.
-    for name in ("covered_m2", "total_m2", "rooms"):
-        if getattr(pl, name) == 0:
+    for name in ("covered_m2", "total_m2", "rooms", "bathrooms"):
+        if getattr(pl, name, None) == 0:
             setattr(pl, name, None)
     if pl.covered_m2 is None and pl.total_m2 is None:
         pl.surface_kind = SurfaceKind.UNKNOWN if pl.surface_kind in SurfaceKind.values else pl.surface_kind

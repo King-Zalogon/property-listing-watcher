@@ -268,7 +268,7 @@ def test_raulpita_core_fields():
 
 def test_raulpita_card_without_bedrooms_and_long_address():
     by = _raulpita()
-    assert by["20876"].rooms is None  # office: no bedrooms line
+    assert by["20876"].rooms == 3  # office: no bedrooms line, its title says "3 amb" (Issue #449)
     assert by["20774"].neighborhood == "Colegiales"
     assert by["20638"].neighborhood == "Saavedra"
     assert all(c.native_currency == "USD" for c in by.values())

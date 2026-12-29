@@ -71,7 +71,8 @@ Read-only means:
   `contracts.py`: golden contracts, i.e. saved pages + the parse they must keep giving (`record_contract`, `check_contracts`,
   `watcher/tests/contracts/`; Issue #250).
 - `watcher/platforms/`: one adapter per platform (`tokko`, `pixel`, `xintel`,
-  `generic` config-driven), all yielding `ParsedListing`.
+  `generic` config-driven), all yielding `ParsedListing`. Every one runs `attributes.extract_attributes` over the card
+  (baths, garage, expensas, age, photo URL); raise `catalog.REVISION` when a page starts parsing into more (Issue #449).
 - `watcher/identity/`: which listings publish the same unit (Fellegi-Sunter scoring,
   clustering into `Property`, learning from the owner's duplicate decisions; ADR 0001).
 - `watcher/geo/`: canonical CABA barrios (`barrios`, with each barrio's comuna), the street-block

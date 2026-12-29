@@ -1,6 +1,7 @@
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -156,3 +157,40 @@ def test_expensas_parser_property_argentine_grouping(amount):
 @given(st.integers(min_value=1, max_value=99))
 def test_floor_parser_property_degree_suffix(floor):
     assert parse_floor(f"{floor}° piso") == str(floor)
+
+
+# --- counts and labels (Issue #449) --------------------------------------------------------------
+
+@pytest.mark.parametrize("text, bathrooms, garage", [
+    ("Hab. 3 | Baños. 1 | Cocheras. 0", 1, False),
+    ("Hab. 3 Baños. 1 Cocheras. 2", 1, True),                 # the label's own number, not its neighbour's
+    ("2 Dormitorios 1 Baño 1 Garage 63 m²", 1, True),
+    ("Cant. Pisos 11 | Baños 1", 1, None),
+    ("1 Dormitorio 1 Baño 60 m²", 1, None),
+    ("Baño 60 m²", None, None),
+    ("100.00 | 0 | M | 2 | Baños", None, None),               # the 2 is the one of m²
+    ("sin cochera", None, False),
+    ("Departamento con cochera", None, True),
+])
+def test_a_count_belongs_to_its_own_label(text, bathrooms, garage):
+    values, _ = extract_attributes(text=text)
+    assert (values.get("bathrooms"), values.get("garage")) == (bathrooms, garage)
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Este departamento tiene 2 ambientes", None), ("Zona norte, a metros de Barrio Norte", None),
+    ("Acceso oeste", None), ("Orientación: Noreste", "NE"), ("orientado al sur", "S"),
+    ("con orientacion noreste - ambientes amplios", "NE"),
+])
+def test_a_compass_word_needs_an_orientation_context(text, expected):
+    assert extract_attributes(text=text)[0].get("orientation") == expected
+
+
+def test_contra_frente_is_not_front():
+    assert extract_attributes(text="Contra frente luminoso")[0]["disposition"] == "rear"
+    assert extract_attributes(text="Al frente")[0]["disposition"] == "front"
+
+
+def test_expensas_need_a_number():
+    text = "el valor de expensas mensuales, servicios y ABL | Expensas 229079"
+    assert extract_attributes(text=text)[0]["expensas_ars"] == Decimal("229079")
