@@ -34,6 +34,7 @@ from ..models import Platform, RosterCandidate, Site, SiteConfig
 from ..platforms.detector import detect_platform
 from ..platforms.registry import platform_for_spec, resolve_onboarding_spec
 from .agency_list import db_site_urls, fetch_public_list, normalize_url
+from .roster_queue import review_entries
 from .run_quality import assess
 
 # Neighbourhoods any current/likely SearchCriteria targets (Prompt #23 rule).
@@ -295,6 +296,8 @@ def sync_roster(limit=None, urls=None, stdout=None, budget_seconds=None):
         known_sites = db_site_urls()
         known_cands = set(RosterCandidate.objects.values_list("url", flat=True))
         targets = sorted(roster - known_sites - known_cands)
+    reserved = review_entries()
+    targets = [u for u in targets if normalize_url(u) not in reserved]
     total_new = len(targets)
     if limit is not None:
         targets = targets[:limit]
@@ -379,6 +382,8 @@ def approve_candidate(candidate, cmd=None, budget_seconds=None):
     `budget_seconds` (Issue #50; the in-app button passes one) time-boxes the
     re-check like a sync does. If it runs out the candidate is left untouched
     in needs-review: a half-crawled result is never onboarded."""
+    if normalize_url(candidate.url) in review_entries():
+        return False, "Review-only candidate. Check the catalog and confirm a compatible schedule before enabling."
     cmd = cmd or _make_cmd()
     if Site.objects.filter(base_url__in=_host_variants(candidate.url)).exists():
         candidate.status = RosterCandidate.Status.APPROVED

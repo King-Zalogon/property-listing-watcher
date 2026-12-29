@@ -31,6 +31,8 @@ from watcher.platforms.registry import (
     resolve_onboarding_spec,
 )
 from watcher.services import crawl_lock, preflight, site_quality
+from watcher.services.agency_list import normalize_url
+from watcher.services.roster_queue import review_entries
 from watcher.services.site_config import store_site_config
 from watcher.services.site_identity import find_existing_site
 
@@ -94,6 +96,7 @@ class Command(BaseCommand):
     def _run(self, candidates, auto_approve):
         rows = []
         fetcher = build_fetcher()
+        reserved = review_entries()
         total = len(candidates)
         try:
             for i, cand in enumerate(candidates, 1):
@@ -102,7 +105,11 @@ class Command(BaseCommand):
                 self.stdout.write(f"[{i}/{total}] {cand.get('name') or cand.get('url')} ...")
                 self.stdout.flush()
                 try:
-                    rows.append(self._process_one(cand, fetcher, auto_approve))
+                    if cand.get("review_only") or normalize_url(cand["url"]) in reserved:
+                        rows.append(dict(name=cand.get("name", ""), url=cand["url"], status="needs-review",
+                                         platform="", network_note="", reason="Review only: use review_candidate."))
+                    else:
+                        rows.append(self._process_one(cand, fetcher, auto_approve))
                 except KeyboardInterrupt:
                     self.stdout.write(self.style.WARNING(
                         f"\nInterrupted after {len(rows)} of {total} site(s); report for those so far:"))
