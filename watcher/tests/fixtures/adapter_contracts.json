@@ -1673,7 +1673,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": true,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -1682,9 +1682,13 @@
       "apto_credito": null,
       "amenities": null,
       "bathrooms": null,
-      "main_photo_url": "",
+      "main_photo_url": "https://elitepropiedades.com.ar/wp-content/uploads/2025/04/3_Watermarked-13.jpg",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "garage": "description",
+        "main_photo_url": "image"
+      }
     },
     {
       "publication_id": "23890",
@@ -1702,20 +1706,31 @@
       "source_agency": "",
       "availability": "available",
       "expensas_ars": null,
-      "age_years": null,
-      "a_estrenar": null,
+      "age_years": 0,
+      "a_estrenar": true,
       "garage": null,
       "balcony": null,
-      "terrace": null,
+      "terrace": true,
       "floor": "",
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
-      "amenities": null,
+      "amenities": [
+        "grill",
+        "jacuzzi"
+      ],
       "bathrooms": null,
-      "main_photo_url": "",
+      "main_photo_url": "https://elitepropiedades.com.ar/wp-content/uploads/2025/08/Edificio-Echeverria.jpg",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "a_estrenar": "description",
+        "age_years": "description",
+        "terrace": "description",
+        "amenities": "description",
+        "main_photo_url": "image"
+      }
     },
     {
       "publication_id": "23930",
@@ -1733,20 +1748,31 @@
       "source_agency": "",
       "availability": "available",
       "expensas_ars": null,
-      "age_years": null,
-      "a_estrenar": null,
+      "age_years": 0,
+      "a_estrenar": true,
       "garage": null,
       "balcony": null,
-      "terrace": null,
+      "terrace": true,
       "floor": "",
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
-      "amenities": null,
+      "amenities": [
+        "grill",
+        "jacuzzi"
+      ],
       "bathrooms": null,
-      "main_photo_url": "",
+      "main_photo_url": "https://elitepropiedades.com.ar/wp-content/uploads/2025/08/Edificio-Echeverria.jpg",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "a_estrenar": "description",
+        "age_years": "description",
+        "terrace": "description",
+        "amenities": "description",
+        "main_photo_url": "image"
+      }
     },
     {
       "publication_id": "24065",
@@ -1764,20 +1790,28 @@
       "source_agency": "",
       "availability": "available",
       "expensas_ars": null,
-      "age_years": null,
-      "a_estrenar": null,
+      "age_years": 0,
+      "a_estrenar": true,
       "garage": null,
-      "balcony": null,
+      "balcony": true,
       "terrace": null,
       "floor": "",
-      "disposition": "",
+      "disposition": "front",
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
       "bathrooms": null,
-      "main_photo_url": "",
+      "main_photo_url": "https://elitepropiedades.com.ar/wp-content/uploads/2025/08/Edificio-Echeverria.jpg",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "a_estrenar": "description",
+        "age_years": "description",
+        "disposition": "description",
+        "balcony": "description",
+        "main_photo_url": "image"
+      }
     },
     {
       "publication_id": "24097",
@@ -1795,8 +1829,8 @@
       "source_agency": "",
       "availability": "available",
       "expensas_ars": null,
-      "age_years": null,
-      "a_estrenar": null,
+      "age_years": 0,
+      "a_estrenar": true,
       "garage": null,
       "balcony": null,
       "terrace": null,
@@ -1804,11 +1838,20 @@
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
-      "amenities": null,
+      "amenities": [
+        "grill"
+      ],
       "bathrooms": null,
-      "main_photo_url": "",
+      "main_photo_url": "https://elitepropiedades.com.ar/wp-content/uploads/2025/08/Edificio-Echeverria.jpg",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "a_estrenar": "description",
+        "age_years": "description",
+        "amenities": "description",
+        "main_photo_url": "image"
+      }
     },
     {
       "publication_id": "24917",
@@ -1825,21 +1868,29 @@
       "surface_kind": "total",
       "source_agency": "",
       "availability": "available",
-      "expensas_ars": null,
+      "expensas_ars": "0",
       "age_years": null,
       "a_estrenar": null,
       "garage": null,
-      "balcony": null,
+      "balcony": true,
       "terrace": null,
-      "floor": "",
-      "disposition": "",
+      "floor": "1",
+      "disposition": "rear",
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
       "bathrooms": null,
-      "main_photo_url": "",
+      "main_photo_url": "https://elitepropiedades.com.ar/wp-content/uploads/2025/10/1-488x326.png",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "expensas_ars": "description",
+        "floor": "description",
+        "disposition": "description",
+        "balcony": "description",
+        "main_photo_url": "image"
+      }
     },
     {
       "publication_id": "24945",
@@ -1862,15 +1913,19 @@
       "garage": null,
       "balcony": null,
       "terrace": null,
-      "floor": "",
+      "floor": "1",
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
       "bathrooms": null,
-      "main_photo_url": "",
+      "main_photo_url": "https://elitepropiedades.com.ar/wp-content/uploads/2025/10/1-2-488x326.png",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "floor": "description",
+        "main_photo_url": "image"
+      }
     },
     {
       "publication_id": "24955",
@@ -1887,21 +1942,27 @@
       "surface_kind": "total",
       "source_agency": "",
       "availability": "available",
-      "expensas_ars": null,
+      "expensas_ars": "0",
       "age_years": null,
       "a_estrenar": null,
       "garage": null,
       "balcony": null,
       "terrace": null,
-      "floor": "",
+      "floor": "1",
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
       "bathrooms": null,
-      "main_photo_url": "",
+      "main_photo_url": "https://elitepropiedades.com.ar/wp-content/uploads/2025/10/1-2-488x326.png",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "expensas_ars": "description",
+        "floor": "description",
+        "main_photo_url": "image"
+      }
     },
     {
       "publication_id": "25204",
@@ -1928,11 +1989,18 @@
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
-      "amenities": null,
+      "amenities": [
+        "pool"
+      ],
       "bathrooms": null,
-      "main_photo_url": "",
+      "main_photo_url": "https://elitepropiedades.com.ar/wp-content/uploads/2025/11/1_Watermarked-28.jpg",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "amenities": "description",
+        "main_photo_url": "image"
+      }
     },
     {
       "publication_id": "25286",
@@ -1952,18 +2020,25 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
-      "balcony": null,
-      "terrace": null,
+      "garage": true,
+      "balcony": true,
+      "terrace": true,
       "floor": "",
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
       "bathrooms": null,
-      "main_photo_url": "",
+      "main_photo_url": "https://elitepropiedades.com.ar/wp-content/uploads/2025/12/1_Watermarked-29.jpg",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "garage": "description",
+        "balcony": "description",
+        "terrace": "description",
+        "main_photo_url": "image"
+      }
     }
   ],
   "marcolini_resultados_venta.html": [
@@ -1983,7 +2058,7 @@
       "source_agency": "",
       "availability": "available",
       "expensas_ars": null,
-      "age_years": null,
+      "age_years": 70,
       "a_estrenar": null,
       "garage": null,
       "balcony": null,
@@ -1993,10 +2068,15 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 3,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "structured",
+        "age_years": "structured",
+        "bathrooms": "structured"
+      }
     },
     {
       "publication_id": "lp779537",
@@ -2013,8 +2093,8 @@
       "surface_kind": "total",
       "source_agency": "",
       "availability": "available",
-      "expensas_ars": null,
-      "age_years": null,
+      "expensas_ars": "360000",
+      "age_years": 40,
       "a_estrenar": null,
       "garage": null,
       "balcony": null,
@@ -2024,10 +2104,16 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "structured",
+        "expensas_ars": "structured",
+        "age_years": "structured",
+        "bathrooms": "structured"
+      }
     },
     {
       "publication_id": "lp808018",
@@ -2045,7 +2131,7 @@
       "source_agency": "",
       "availability": "available",
       "expensas_ars": null,
-      "age_years": null,
+      "age_years": 30,
       "a_estrenar": null,
       "garage": null,
       "balcony": null,
@@ -2055,10 +2141,15 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 6,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "structured",
+        "age_years": "structured",
+        "bathrooms": "structured"
+      }
     },
     {
       "publication_id": "lp831727",
@@ -2075,8 +2166,8 @@
       "surface_kind": "total",
       "source_agency": "",
       "availability": "available",
-      "expensas_ars": null,
-      "age_years": null,
+      "expensas_ars": "235000",
+      "age_years": 46,
       "a_estrenar": null,
       "garage": null,
       "balcony": null,
@@ -2086,10 +2177,16 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "structured",
+        "expensas_ars": "structured",
+        "age_years": "structured",
+        "bathrooms": "structured"
+      }
     },
     {
       "publication_id": "lp832646",
@@ -2107,7 +2204,7 @@
       "source_agency": "",
       "availability": "available",
       "expensas_ars": null,
-      "age_years": null,
+      "age_years": 50,
       "a_estrenar": null,
       "garage": null,
       "balcony": null,
@@ -2117,10 +2214,15 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "structured",
+        "age_years": "structured",
+        "bathrooms": "structured"
+      }
     },
     {
       "publication_id": "lp835072",
@@ -2137,8 +2239,8 @@
       "surface_kind": "total",
       "source_agency": "",
       "availability": "available",
-      "expensas_ars": null,
-      "age_years": null,
+      "expensas_ars": "285000",
+      "age_years": 18,
       "a_estrenar": null,
       "garage": null,
       "balcony": null,
@@ -2148,10 +2250,16 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "structured",
+        "expensas_ars": "structured",
+        "age_years": "structured",
+        "bathrooms": "structured"
+      }
     },
     {
       "publication_id": "lp835931",
@@ -2168,8 +2276,8 @@
       "surface_kind": "total",
       "source_agency": "",
       "availability": "available",
-      "expensas_ars": null,
-      "age_years": null,
+      "expensas_ars": "135000",
+      "age_years": 52,
       "a_estrenar": null,
       "garage": null,
       "balcony": null,
@@ -2179,10 +2287,16 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "structured",
+        "expensas_ars": "structured",
+        "age_years": "structured",
+        "bathrooms": "structured"
+      }
     },
     {
       "publication_id": "lp835983",
@@ -2199,8 +2313,8 @@
       "surface_kind": "total",
       "source_agency": "",
       "availability": "available",
-      "expensas_ars": null,
-      "age_years": null,
+      "expensas_ars": "70000",
+      "age_years": 60,
       "a_estrenar": null,
       "garage": null,
       "balcony": null,
@@ -2210,10 +2324,16 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "structured",
+        "expensas_ars": "structured",
+        "age_years": "structured",
+        "bathrooms": "structured"
+      }
     },
     {
       "publication_id": "lp838593",
@@ -2230,8 +2350,8 @@
       "surface_kind": "total",
       "source_agency": "",
       "availability": "available",
-      "expensas_ars": null,
-      "age_years": null,
+      "expensas_ars": "175000",
+      "age_years": 26,
       "a_estrenar": null,
       "garage": null,
       "balcony": null,
@@ -2241,10 +2361,16 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "structured",
+        "expensas_ars": "structured",
+        "age_years": "structured",
+        "bathrooms": "structured"
+      }
     }
   ],
   "ashardjian_ventacasa.html": [
@@ -2277,7 +2403,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "covered_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "20251",
@@ -2308,7 +2437,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "covered_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "20281",
@@ -2339,7 +2471,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "covered_m2": "card",
+        "rooms": "card"
+      }
     }
   ],
   "lopezmagnolio_venta.html": [
@@ -2372,7 +2507,9 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card"
+      }
     },
     {
       "publication_id": "hz-18641",
@@ -2403,7 +2540,9 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card"
+      }
     },
     {
       "publication_id": "hz-18660",
@@ -2434,7 +2573,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "hz-18683",
@@ -2465,7 +2607,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "hz-18845",
@@ -2496,7 +2641,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "hz-18856",
@@ -2527,7 +2675,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "hz-18886",
@@ -2558,7 +2709,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "hz-18914",
@@ -2589,7 +2743,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "hz-18961",
@@ -2620,7 +2777,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "hz-19028",
@@ -2651,7 +2811,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "hz-19048",
@@ -2682,7 +2845,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "hz-19117",
@@ -2713,7 +2879,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "hz-19192",
@@ -2744,7 +2913,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "hz-19225",
@@ -2775,7 +2947,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     },
     {
       "publication_id": "hz-19316",
@@ -2806,7 +2981,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card"
+      }
     }
   ],
   "desimonegrillo_venta.html": [
@@ -2825,10 +3003,10 @@
       "surface_kind": "total",
       "source_agency": "",
       "availability": "available",
-      "expensas_ars": null,
+      "expensas_ars": "0",
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -2836,10 +3014,15 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "expensas_ars": "description",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7627170",
@@ -2859,7 +3042,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": true,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -2867,10 +3050,14 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 0,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7627173",
@@ -2890,7 +3077,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -2898,10 +3085,15 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7627177",
@@ -2921,7 +3113,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -2929,10 +3121,14 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7627261",
@@ -2952,7 +3148,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -2960,10 +3156,15 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7627265",
@@ -2983,7 +3184,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -2991,10 +3192,15 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7627297",
@@ -3014,18 +3220,23 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
-      "floor": "",
+      "floor": "PB",
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 0,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "floor": "description",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7694111",
@@ -3045,18 +3256,25 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
-      "balcony": null,
+      "garage": false,
+      "balcony": true,
       "terrace": null,
       "floor": "",
-      "disposition": "",
+      "disposition": "front",
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "disposition": "description",
+        "balcony": "description",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7777812",
@@ -3076,7 +3294,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -3084,10 +3302,14 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "rooms": "card",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7835782",
@@ -3107,18 +3329,23 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
-      "floor": "",
+      "floor": "1",
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "rooms": "card",
+        "floor": "description",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7959699",
@@ -3138,7 +3365,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -3146,10 +3373,15 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7970658",
@@ -3169,7 +3401,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -3177,10 +3409,14 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 0,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7985195",
@@ -3200,18 +3436,24 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
-      "balcony": null,
+      "garage": false,
+      "balcony": true,
       "terrace": null,
       "floor": "",
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "balcony": "description",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "8161299",
@@ -3231,7 +3473,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -3239,10 +3481,14 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "8166030",
@@ -3262,7 +3508,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -3270,10 +3516,15 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "8425811",
@@ -3293,7 +3544,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -3301,10 +3552,14 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "8554159",
@@ -3324,7 +3579,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": false,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -3332,10 +3587,15 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "rooms": "card",
+        "garage": "description",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "8677573",
@@ -3348,25 +3608,31 @@
       "native_currency": "USD",
       "covered_m2": null,
       "total_m2": "32.94",
-      "rooms": 0,
+      "rooms": 1,
       "surface_kind": "total",
       "source_agency": "",
       "availability": "available",
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
-      "balcony": null,
+      "garage": false,
+      "balcony": true,
       "terrace": null,
       "floor": "",
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "balcony": "description",
+        "garage": "description",
+        "bathrooms": "description",
+        "rooms": "description"
+      }
     },
     {
       "publication_id": "8677647",
@@ -3379,25 +3645,31 @@
       "native_currency": "USD",
       "covered_m2": null,
       "total_m2": "31.89",
-      "rooms": 0,
+      "rooms": 1,
       "surface_kind": "total",
       "source_agency": "",
       "availability": "available",
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
-      "balcony": null,
+      "garage": true,
+      "balcony": true,
       "terrace": null,
       "floor": "",
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "balcony": "description",
+        "garage": "description",
+        "bathrooms": "description",
+        "rooms": "description"
+      }
     },
     {
       "publication_id": "9314938",
@@ -3410,25 +3682,31 @@
       "native_currency": "USD",
       "covered_m2": null,
       "total_m2": "56.00",
-      "rooms": 0,
+      "rooms": 3,
       "surface_kind": "total",
       "source_agency": "",
       "availability": "available",
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
-      "balcony": null,
+      "garage": false,
+      "balcony": true,
       "terrace": null,
       "floor": "",
       "disposition": "",
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "balcony": "description",
+        "garage": "description",
+        "bathrooms": "description",
+        "rooms": "description"
+      }
     }
   ],
   "oppel_venta.html": [
@@ -3458,10 +3736,13 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "16847",
@@ -3489,10 +3770,13 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "17247",
@@ -3512,7 +3796,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": true,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -3523,7 +3807,9 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "garage": "description"
+      }
     },
     {
       "publication_id": "18039",
@@ -3551,10 +3837,13 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "257",
@@ -3582,10 +3871,13 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "27367",
@@ -3613,10 +3905,13 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "3695",
@@ -3644,10 +3939,13 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7082",
@@ -3675,10 +3973,13 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7117",
@@ -3706,10 +4007,13 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7253",
@@ -3729,7 +4033,7 @@
       "expensas_ars": null,
       "age_years": null,
       "a_estrenar": null,
-      "garage": null,
+      "garage": true,
       "balcony": null,
       "terrace": null,
       "floor": "",
@@ -3740,7 +4044,10 @@
       "bathrooms": null,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "garage": "description"
+      }
     },
     {
       "publication_id": "7330",
@@ -3768,10 +4075,13 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7923",
@@ -3799,10 +4109,13 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "7959",
@@ -3830,10 +4143,13 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "bathrooms": "description"
+      }
     },
     {
       "publication_id": "8042",
@@ -3861,10 +4177,13 @@
       "orientation": "",
       "apto_credito": null,
       "amenities": null,
-      "bathrooms": null,
+      "bathrooms": 1,
       "main_photo_url": "",
       "property_type_published": "",
-      "attribute_sources": {}
+      "attribute_sources": {
+        "total_m2": "card",
+        "bathrooms": "description"
+      }
     }
   ]
 }
