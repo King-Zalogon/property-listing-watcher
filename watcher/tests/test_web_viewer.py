@@ -1523,6 +1523,8 @@ def test_header_menu_keyboard_escape_returns_focus_and_marks_current_page(page, 
     expect(button).to_be_visible()
     expect(menu).to_be_hidden()
     expect(page.locator("header.topbar nav [data-nav=feedback]")).to_have_count(0)
+    # "Run now" is revealed once the role is known; opening the menu before that focuses the item then first.
+    expect(page.locator("#run-request")).not_to_have_attribute("hidden", "")
     button.focus()
     page.keyboard.press("ArrowDown")
     expect(button).to_have_attribute("aria-expanded", "true")

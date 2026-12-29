@@ -52,6 +52,8 @@ class ParsedListing:
     amenities: list[str] | None = None
     bathrooms: int | None = None
     main_photo_url: str = ""
+    # The type as the site wrote it; ``canonical.canonicalize`` fills it when it maps ``property_type``.
+    property_type_published: str = ""
     attribute_sources: dict[str, str] = field(default_factory=dict)
 
     def has_core_fields(self) -> bool:

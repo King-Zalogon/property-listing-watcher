@@ -200,6 +200,61 @@ _TYPE_PATTERNS = (
 )
 
 
+# One word a site uses for a type -> the shared vocabulary (Issue #448). Only words that always mean that
+# type: "dúplex" is a flat for one agency and a house for another, so it stays as published.
+_TYPE_WORDS = {
+    "departamento": "Departamento", "depto": "Departamento", "dpto": "Departamento", "apartamento": "Departamento",
+    "monoambiente": "Departamento", "semipiso": "Departamento", "piso": "Departamento", "loft": "Departamento",
+    "ph": "PH", "casa": "Casa", "chalet": "Casa", "local": "Local", "oficina": "Oficina",
+    "terreno": "Terreno", "lote": "Terreno", "loteo": "Terreno", "fraccion": "Terreno",
+    "cochera": "Cochera", "garage": "Cochera", "garaje": "Cochera", "galpon": "Galpón",
+    "quinta": "Quinta", "campo": "Campo", "edificio": "Edificio",
+}
+# Words that narrow a type without changing it ("Oficina Comercial", "Cochera Individual", "Casa en venta").
+_TYPE_QUALIFIERS = {"comercial", "individual", "fija", "movil", "cubierta", "descubierta", "en", "venta"}
+# Narrower than the type they belong to: a search for one of these must not widen to the whole type.
+_SUBTYPE_WORDS = {"monoambiente", "semipiso", "piso", "loft", "chalet", "loteo", "fraccion"}
+
+
+def _type_word(word: str) -> str:
+    """``word`` in the singular when that is a known type ("locales" -> "local"), else unchanged."""
+    for ending in ("", "s", "es"):
+        stem = word.removesuffix(ending) if ending else word
+        if stem in _TYPE_WORDS:
+            return stem
+    return word
+
+
+def _type_words(label: str | None) -> list[str]:
+    return [_type_word(w) for w in re.findall(r"[a-z0-9]+", _fold_accents(label or "").lower())]
+
+
+def canonical_property_type(label: str | None) -> str:
+    """The shared name of a published type label: "DEPTO", "Departamentos" -> "Departamento";
+    "Terreno/Fracción/Loteo Terrenos" -> "Terreno".
+
+    Every word must be a known type or qualifier and all types must agree; anything else ("Departamento
+    tipo casa", "Casa quinta", "Fondo de comercio") is a type of its own and keeps its words, with only
+    an all-caps or all-lowercase label re-cased."""
+    text = " ".join((label or "").split())
+    words = _type_words(text)
+    found = {_TYPE_WORDS[w] for w in words if w in _TYPE_WORDS}
+    if len(found) == 1 and all(w in _TYPE_WORDS or w in _TYPE_QUALIFIERS for w in words):
+        return found.pop()
+    return re.sub(r"\bph\b", "PH", text.capitalize(), flags=re.I) if text.isupper() or text.islower() else text
+
+
+def is_studio(label: str | None) -> bool:
+    return "monoambiente" in _type_words(label)
+
+
+def type_spelling(entry: str) -> str:
+    """The type a one-word search entry spells ("Deptos" -> "Departamento"), or "" when the entry is a
+    narrower type ("Monoambiente") or a phrase, which only match a listing published that way."""
+    words = _type_words(entry)
+    return _TYPE_WORDS.get(words[0], "") if len(words) == 1 and words[0] not in _SUBTYPE_WORDS else ""
+
+
 def infer_property_type(*texts: str | None) -> str:
     """Conservative fallback for sites that publish no type field.
 

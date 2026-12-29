@@ -109,7 +109,10 @@ class Listing(models.Model):
     canonical_url = models.URLField(max_length=500)
 
     operation_type = models.CharField(max_length=10, choices=Operation.choices)
+    # The shared vocabulary (normalize.canonical_property_type); the site's own words are kept beside it.
     property_type = models.CharField(max_length=60, blank=True)
+    property_type_published = models.CharField(
+        max_length=120, blank=True, help_text="The property type as the site published it.")
     # The barrio used everywhere (matching, area medians, the viewer): the official name when the
     # published text names a CABA barrio, else the published text, else one inferred from other
     # listings on the same street block (Issue #224; ``neighborhood_source`` says which).

@@ -28,6 +28,7 @@ from ..normalize import (
     parse_m2,
     parse_price,
 )
+from .attributes import extract_attributes, photo_candidate
 from .base import Adapter, CrawlResult, ParsedListing
 from .catalog import digest, read_page
 
@@ -44,6 +45,13 @@ def _ends_catalog(status):
 
 
 _GENERIC_CITIES = {"capital-federal", "buenos-aires", "gran-buenos-aires", "caba"}
+# A JSON record's free-text keys (read for facts, never stored) and its bedroom counts (not ambientes).
+_TEXT_KEYS = {"description", "descripcion", "title", "titulo"}
+_BEDROOM_KEYS = {"dormitorios", "bedrooms"}
+_AMBIENTES = re.compile(r"\bamb(?:ientes?)?\b|\bmono\s*ambiente", re.I)
+# Images of the page's own look, not of the unit.
+_DECORATIVE_IMAGE = re.compile(
+    r"logo|icon|placeholder|sin[-_]?foto|no[-_]?(?:image|photo|foto)|/img/\w{1,2}\.png", re.I)
 _INTL_NUM_RE = re.compile(r"[\d,.]+")
 
 
@@ -219,6 +227,18 @@ _TRANSFORMS = {
 }
 
 
+def _card_text(card):
+    """The card's text with " | " between elements, so a number is never read with a neighbour's label
+    ("Cant. Pisos 11 | Baños 1", "M² | Baños"). A small element holding one number and its label in
+    separate children ("<li><label>Baños</label><span>1</span></li>") is added joined."""
+    parts = [card.text(separator=" | ", strip=True)]
+    for node in card.css("*"):
+        text = " ".join(node.text(separator=" ", strip=True).split())
+        if len(text) <= 40 and node.child is not None and len(re.findall(r"\d[\d.,]*", text)) == 1:
+            parts.append(text)
+    return " | ".join(parts)
+
+
 def _select(card, selector, nth):
     """Nth match of ``selector`` within ``card`` (0-indexed; default 0 == css_first)."""
     nodes = card.css(selector)
@@ -379,7 +399,7 @@ class GenericConfigAdapter(Adapter):
         covered = surface if kind == "covered" else None
         total = surface if kind == "total" else None
         operation = field("operation") or self.spec.get("enumeration", {}).get("operation", "")
-        return ParsedListing(
+        listing = ParsedListing(
             publication_id=str(pub),
             canonical_url=field("canonical_url") or "",
             operation_type=operation,
@@ -393,6 +413,34 @@ class GenericConfigAdapter(Adapter):
             surface_kind=kind,
             rooms=field("rooms"),
         )
+        self._add_attributes(listing, card)
+        return listing
+
+    def _add_attributes(self, listing, card):
+        """The optional facts the card (or JSON record) already shows: baths, garage, expensas, age, photo
+        URL... (Issue #449). Same extractor as Tokko and Pixel, no extra request; the text is read in memory
+        and never kept. Whatever the spec reads wins."""
+        core = ("covered_m2", "total_m2", "rooms")
+        initial = {name: value for name in core if (value := getattr(listing, name)) not in (None, 0)}
+        if isinstance(card, dict):
+            text = " | ".join(str(value) for key, value in card.items()
+                            if isinstance(value, str) and key.lower() in _TEXT_KEYS)
+            photo, structured = "", {key: value for key, value in card.items() if key.lower() not in _BEDROOM_KEYS}
+        else:
+            text, structured = _card_text(card), {}
+            photo = next((url for image in card.css("img") if (url := photo_candidate(image))
+                          and not _DECORATIVE_IMAGE.search(url)), "")
+        values, sources = extract_attributes(
+            structured=structured, text=text, base_url=self.site.base_url, photo_url=photo,
+            initial=initial, initial_sources=dict.fromkeys(initial, "card"))
+        if "rooms" not in initial and not _AMBIENTES.search(text):
+            values.pop("rooms", None)      # "2 dormitorios" is not a count of ambientes
+            sources.pop("rooms", None)
+        for name, value in values.items():
+            setattr(listing, name, value)
+        if listing.surface_kind == "unknown":
+            listing.surface_kind = "covered" if listing.covered_m2 else "total" if listing.total_m2 else "unknown"
+        listing.attribute_sources = sources
 
     def _page_url(self, idx, pagination, page):
         url = urljoin(self.site.base_url, idx)

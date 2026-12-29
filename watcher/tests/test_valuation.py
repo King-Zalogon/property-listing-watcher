@@ -89,7 +89,9 @@ def test_property_kind(raw, kind):
 def market(db):
     """The synthetic market stored as listings, with one implausible price and one rent."""
     site = Site.objects.create(name="S", base_url="https://s.example", platform="tokko")
-    now = timezone.now()
+    # Midnight: the model counts whole days since EPOCH, so at another hour other rows change day and the
+    # same data backtests anywhere from 75.2% to 80.5% coverage, on the edge of the gate (Issue #448).
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
     listings, observations = [], []
     for r in synthetic.rows(n=800):
         m2 = Decimal(str(round(math.exp(r.features["log_m2"]), 1)))
