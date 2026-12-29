@@ -34,6 +34,22 @@ def test_property_type_allowed(entries, ptype, allowed):
     assert property_type_allowed(entries, ptype) is allowed
 
 
+@pytest.mark.parametrize("entries, ptype, published, allowed", [
+    (["Departamento"], "Departamento", "DEPTO", True),
+    (["Depto"], "Departamento", "Departamento", True),             # an entry in another spelling
+    (["Locales"], "Local", "Local", True),
+    (["Monoambiente"], "Departamento", "Monoambiente", True),      # the site's own word still matches
+    (["Monoambiente"], "Departamento", "Departamento", False),     # ... and does not widen to every flat
+    (["Local comercial"], "Local", "Local comercial", True),
+    (["Local comercial"], "Local", "Local", False),
+    (["-Local comercial"], "Local", "Local Comercial", False),     # exclusions see the published words
+    (["-Local comercial"], "Local", "Local", True),
+    (["-Local"], "Local", "Locales", False),
+])
+def test_the_published_type_still_counts(entries, ptype, published, allowed):
+    assert property_type_allowed(entries, ptype, published) is allowed
+
+
 def test_split_type_filter():
     assert split_type_filter(["Departamento", " -Local ", "-", "", "-Fondo de Comercio"]) == (
         ["departamento"], ["local", "fondo de comercio"])
