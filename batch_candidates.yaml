@@ -3,7 +3,7 @@
 # Each entry: name, url, platform_hint (used only when robots.txt/detection
 # doesn't already resolve an adapter -- e.g. "mapaprop" for a custom platform
 # with a registered preset), and optional site_config (adapter settings stored
-# on the Site, e.g. a Tokko catalog path). Recon has already vetted every site below for
+# on the Site, e.g. a Tokko catalog path). Except for review-only entries, recon has vetted the sites below for
 # Villa Urquiza relevance and legal/robots-clean scraping; this file is the
 # reusable input for the batch-onboarding command, not a one-off script.
 
@@ -112,3 +112,14 @@
 - name: "Daniel Cohen Propiedades"
   url: "https://www.danielcohenprop.com.ar"
   platform_hint: custom
+
+# Review only (#454). Never activate through a batch or unattended sweep.
+- name: "Lobo Inmobiliaria"
+  url: "https://loboinmobiliaria.com"
+  landing_url: "https://loboinmobiliaria.com/"
+  listing_url: "https://loboinmobiliaria.com/propiedades.html"
+  example_detail_url: null
+  agency_owned: true
+  requested_action: "test and prepare for approval"
+  crawl_frequency: "daily or less"
+  review_only: true

@@ -29,7 +29,7 @@ from ..geo.barrios import same_barrio
 from ..models import RosterCandidate, SearchCriteria
 from . import roster_triage
 from .agency_list import db_site_urls, fetch_public_list, normalize_url
-from .roster_queue import QUEUED_REASON
+from .roster_queue import QUEUED_REASON, review_entries
 
 # Longest check of one site: a big catalog (~200 s at >=5 s per page) plus the bounded detail pass (300 s).
 SITE_SECONDS = 600
@@ -126,11 +126,12 @@ def queue(roster, now=None):
     now = now or timezone.now()
     wanted = target_barrios()
     sites = db_site_urls()
+    reserved = review_entries()
     rows = {c.url: c for c in RosterCandidate.objects.all()}
-    out = [(url, "new") for url in sorted(roster - sites - set(rows))]
+    out = [(url, "new") for url in sorted(roster - sites - set(rows)) if normalize_url(url) not in reserved]
     due = []
     for url, cand in rows.items():
-        if normalize_url(url) in sites:
+        if normalize_url(url) in sites or normalize_url(url) in reserved:
             continue
         when = due_at(cand, wanted)
         if when is not None and when <= now:

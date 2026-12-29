@@ -16,6 +16,7 @@ in any status, are skipped, and at most `limit` rows are written per run.
 from pathlib import Path
 
 import yaml
+from django.conf import settings
 
 from ..models import RosterCandidate
 from .agency_list import db_site_urls, normalize_url, parse_list
@@ -24,6 +25,13 @@ DEFAULT_LIMIT = 10
 MAX_LIMIT = 50
 QUEUED_REASON = ("Queued from the candidate list, not evaluated yet. Nothing was crawled: "
                  "Approve runs a fresh check before the site is enabled; Reject drops it.")
+
+
+def review_entries():
+    """Reserved for individual, rate-limited checks, never automatic onboarding."""
+    path = Path(settings.BASE_DIR) / "batch_candidates.yaml"
+    entries = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else []
+    return {normalize_url(entry["url"]): entry for entry in entries or [] if entry.get("review_only")}
 
 
 def read_batch_urls(path):
