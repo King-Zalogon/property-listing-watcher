@@ -241,13 +241,14 @@ def rebuild(weeks=12, now=None):
 
 
 def due(now=None):
-    """True when the index was not rebuilt within ``MARKET_INDEX_EVERY_DAYS`` (0 = only by hand)."""
+    """Check the one-hour cycle limit. A zero day setting disables this step."""
     from django.conf import settings
 
+    from ..job_limits import cycle_step_due
     from ..models import MarketIndex
 
     every = settings.WATCHER.get("MARKET_INDEX_EVERY_DAYS", 1)
     if every <= 0:
         return False
     latest = MarketIndex.objects.order_by("-computed_at").values_list("computed_at", flat=True).first()
-    return latest is None or latest < (now or timezone.now()) - timedelta(days=every) + timedelta(hours=1)
+    return cycle_step_due(latest, every, now)

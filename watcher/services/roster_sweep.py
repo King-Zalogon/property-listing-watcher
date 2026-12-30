@@ -10,12 +10,11 @@ taken-down site keeps its row), and a site that refused us (robots.txt, 401, 403
 
 An unattended sweep is stricter than a click: every site it enables is crawled on every run, so a site that
 passes the gates but lists nothing in the barrios of the enabled searches is parked, not enabled. A re-check
-can only improve a verdict; a worse answer (a DNS blip) just moves the next check further away.
+can only improve a verdict; a worse answer (a DNS blip) just resets the one-hour wait.
 """
 import hashlib
 import re
 from dataclasses import dataclass, field
-from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 
@@ -26,6 +25,7 @@ from django.utils import timezone
 
 from .. import logs
 from ..geo.barrios import same_barrio
+from ..job_limits import JOB_INTERVAL
 from ..models import RosterCandidate, SearchCriteria
 from . import roster_triage
 from .agency_list import db_site_urls, fetch_public_list, normalize_url
@@ -35,13 +35,6 @@ from .roster_queue import QUEUED_REASON, review_entries
 SITE_SECONDS = 600
 # Don't start a site with less than this left: it would be cut and done again in the next cycle.
 MIN_START_SECONDS = 120
-
-# Days before the second check; doubled after each further one.
-UNFINISHED_DAYS = 1
-TRANSIENT_DAYS = 7
-PARSING_DAYS = 30
-ENGINE_CHANGED_DAYS = 7     # a parsing verdict, when the parsing code is no longer the one that gave it
-MAX_DAYS = 180
 
 OFF_TARGET = "parked: passes the quality gates, but lists nothing in the barrios of your searches"
 _MAX_BARRIOS = 80
@@ -110,15 +103,7 @@ def due_at(cand, wanted=()):
         return checked
     if kind == "off_target" and _on_target(cand.sample_neighborhoods, wanted):
         return checked      # the searches changed and now cover it
-    if kind == "unfinished":
-        days = UNFINISHED_DAYS
-    elif kind == "transient":
-        days = TRANSIENT_DAYS
-    elif kind == "parsing" and cand.engine != engine_revision():
-        days = ENGINE_CHANGED_DAYS
-    else:
-        days = PARSING_DAYS
-    return checked + timedelta(days=min(MAX_DAYS, days * 2 ** min(max(cand.checks - 1, 0), 10)))
+    return checked + JOB_INTERVAL
 
 
 def queue(roster, now=None):

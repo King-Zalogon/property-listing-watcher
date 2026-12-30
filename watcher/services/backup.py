@@ -1,7 +1,7 @@
-"""Daily copies of the local database (Issue #372).
+"""Cycle backups of the local database (Issue #372).
 
 The laptop's SQLite file holds what the cloud does not: every observation, the listing event log, property identity
-and the owner's decisions. ``cycle`` makes one copy a day (``BACKUP_EVERY_DAYS``) before it writes anything, with
+and the owner's decisions. ``cycle`` makes at most one copy per hour (``BACKUP_EVERY_DAYS``) before writing, with
 SQLite's online backup API (consistent while the file is open), gzip-compressed into ``BACKUP_DIR`` (git-ignored).
 Rotation keeps the ``KEEP_DAILY`` newest copies plus the newest copy of each of the last ``KEEP_WEEKLY`` ISO weeks.
 """
@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 from django.conf import settings
@@ -125,15 +125,15 @@ def restore(backup_path, target):
 
 
 def due(now=None):
-    """True when no copy was made for ``BACKUP_EVERY_DAYS`` (0 disables the cycle step)."""
+    """Check the one-hour cycle limit. A zero day setting disables this step."""
+    from ..job_limits import cycle_step_due
     from ..models import SyncState
 
     every = settings.WATCHER.get("BACKUP_EVERY_DAYS", 1)
     if every <= 0:
         return False
     row = SyncState.objects.filter(key=KEY).first()
-    # A few minutes of slack: a daily schedule must not skip a day because today's run started a bit earlier.
-    return row is None or row.updated_at < (now or timezone.now()) - timedelta(days=every) + timedelta(minutes=30)
+    return cycle_step_due(row.updated_at if row else None, every, now)
 
 
 def mark_taken(backup):

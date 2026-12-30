@@ -120,20 +120,20 @@ def test_the_reasons_triage_really_writes_are_recognised(monkeypatch):
     assert kind(cmd()) == "parsing"
 
 
-@pytest.mark.parametrize("reason, kw, days", [
-    (NO_ADAPTER, {}, 30),
-    (NO_ADAPTER, {"checks": 3}, 120),
-    (NO_ADAPTER, {"checks": 50}, 180),                       # capped
-    (NO_ADAPTER, {"engine": "older"}, 7),                    # the parsing code changed since
-    (NO_ADAPTER, {"engine": "older", "checks": 3}, 28),
-    (DNS, {}, 7),
-    (DNS, {"engine": "older", "checks": 2}, 14),             # a dead domain does not care about our parser
+@pytest.mark.parametrize("reason, kw, hours", [
+    (NO_ADAPTER, {}, 1),
+    (NO_ADAPTER, {"checks": 3}, 1),
+    (NO_ADAPTER, {"checks": 50}, 1),
+    (NO_ADAPTER, {"engine": "older"}, 1),
+    (NO_ADAPTER, {"engine": "older", "checks": 3}, 1),
+    (DNS, {}, 1),
+    (DNS, {"engine": "older", "checks": 2}, 1),
     (roster_triage.UNFINISHED_REASON, {"checks": 0}, 0),
-    (roster_triage.UNFINISHED_REASON, {"checks": 2}, 2),     # a site that keeps killing the run backs off
+    (roster_triage.UNFINISHED_REASON, {"checks": 2}, 1),
 ])
-def test_when_a_verdict_is_due_again(db, reason, kw, days):
+def test_when_a_verdict_is_due_again(db, reason, kw, hours):
     cand = _cand("https://x.com", reason, days=0, **kw)
-    assert roster_sweep.due_at(cand) == cand.checked_at + timedelta(days=days)
+    assert roster_sweep.due_at(cand) == cand.checked_at + timedelta(hours=hours)
 
 
 def test_never_due(db):
@@ -145,7 +145,7 @@ def test_never_due(db):
 
 def test_a_row_from_before_the_sweep_counts_from_its_last_change(db):
     cand = RosterCandidate.objects.create(url="https://a.com", status=R.REJECTED, reason=NO_ADAPTER)
-    assert roster_sweep.due_at(cand) == cand.updated_at + timedelta(days=7)
+    assert roster_sweep.due_at(cand) == cand.updated_at + timedelta(hours=1)
 
 
 def test_the_queue_puts_new_urls_first_then_unfinished_then_the_oldest_verdict(db):
@@ -154,7 +154,7 @@ def test_the_queue_puts_new_urls_first_then_unfinished_then_the_oldest_verdict(d
     _cand("https://newer.com", days=100)
     _cand("https://older.com", days=300)
     _cand("https://half.com", roster_triage.UNFINISHED_REASON, R.NEEDS_REVIEW, days=5)
-    _cand("https://recent.com", days=3)
+    _cand("https://recent.com", days=0)
     _cand("https://human.com", decided_at=NOW)
     due = roster_sweep.queue({"https://off.com", "https://z.com", "https://b.com", "https://older.com"})
     assert due == [("https://b.com", "new"), ("https://z.com", "new"),
@@ -253,7 +253,7 @@ def test_a_site_that_uses_up_its_own_cap_goes_to_review_and_backs_off(world):
     world.answers = {"https://a.com": _slow(1000)}
     assert roster_sweep.sweep(budget_seconds=900).review == ["https://a.com"]
     assert len(world.fetcher.urls) == roster_sweep.SITE_SECONDS // 10
-    assert roster_sweep.due_at(RosterCandidate.objects.get()) > NOW + timedelta(days=29)
+    assert roster_sweep.due_at(RosterCandidate.objects.get()) >= NOW + timedelta(hours=1)
 
 
 def test_a_killed_sweep_has_already_counted_the_site(world):

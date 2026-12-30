@@ -37,16 +37,15 @@ then old verdicts, oldest check first.
 
 | Stored verdict | Next check | Why |
 |---|---|---|
-| Not finished, or stopped by the button's 90 s cap | 1 day (at once if only queued) | It says nothing about the site; the sweep allows 600 s. |
-| DNS, TLS, timeout, 5xx | 7 days | Often temporary. |
-| No adapter, anomaly, failed gate | 30 days; 7 if the parsing code changed since | A better parser may read it now. |
-| Parked: passes, but nothing in your barrios | 30 days; at once if the enabled searches now cover it | Every enabled site adds time to every crawl. |
+| Not finished, or stopped by the button's 90 s cap | 1 hour (at once if only queued) | It says nothing about the site; the sweep allows 600 s. |
+| DNS, TLS, timeout, 5xx | 1 hour | Often temporary. |
+| No adapter, anomaly, failed gate | 1 hour | A better parser may read it now. |
+| Parked: passes, but nothing in your barrios | 1 hour, at once if the enabled searches now cover it | Every enabled site adds time to every crawl. |
 | robots.txt, 401, 403 | never | They refused us. |
 | Approved or rejected by a person; already a Site (disabled or taken down too) | never | Your decision stands. |
 
-Each further check doubles the wait, up to 180 days. A re-check can improve a verdict,
-never worsen it. `RosterCandidate.engine` is a hash of the parsing code, so an improved
-adapter or synthesizer triggers the re-checks by itself. Unattended rejections are not
+An hour makes a candidate eligible for a future sweep. It does not start a sweep.
+A re-check can only improve a verdict. Unattended rejections are not
 posted to Issue #20; the Candidates page and `logs/watcher.jsonl` (`roster_check`) have them.
 
 `python manage.py sync_roster --sweep --dry-run` lists what is due and contacts no agency site.
@@ -115,6 +114,6 @@ python manage.py review_candidate https://loboinmobiliaria.com/
 ```
 
 The command records a pending candidate and checks robots.txt and the declared catalog
-at most once per 24 hours per local database, including failed attempts. Counts describe
+at most once per hour per local database, including failed attempts. Counts describe
 the first page only. No listings or active Site are saved. Before lifting the review flag,
-verify the sale scope, pagination, stable IDs, and a schedule of at most one crawl per day.
+verify the sale scope, pagination, stable IDs, and the intended crawl schedule.

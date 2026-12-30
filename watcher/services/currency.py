@@ -181,19 +181,15 @@ BACKFILL_KEY = "fx_backfill_at"
 
 
 def backfill_due(now=None):
-    """True when the history was never filled, or not for ``FX_BACKFILL_EVERY_DAYS`` (it fills the days
-    a turned-off laptop didn't record). 0 disables it."""
-    from datetime import timedelta
-
-    from django.utils import timezone
-
+    """Check the one-hour cycle limit. A zero day setting disables this step."""
+    from ..job_limits import cycle_step_due
     from ..models import SyncState
 
     every = settings.WATCHER.get("FX_BACKFILL_EVERY_DAYS", 7)
     if every <= 0:
         return False
     row = SyncState.objects.filter(key=BACKFILL_KEY).first()
-    return row is None or row.updated_at < (now or timezone.now()) - timedelta(days=every)
+    return cycle_step_due(row.updated_at if row else None, every, now)
 
 
 def mark_backfilled():

@@ -21,6 +21,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 from ..fetch.fetcher import CrawlBudgetExceeded, RobotsDisallowed
 from ..fetch.netguard import BlockedTarget
 from ..geo.barrios import fold
+from ..job_limits import JOB_INTERVAL
 from ..normalize import (
     infer_property_type,
     normalize_neighborhood,
@@ -709,7 +710,7 @@ class GenericConfigAdapter(Adapter):
             missing = [key for key in targets if not self._has_field(pl, key)]
             satisfied = not missing or (any_ok and len(missing) < len(targets))
             failures = 0 if satisfied else min(failures + 1, 6)
-            delay = timedelta(days=30) if satisfied else timedelta(hours=min(6 * 2 ** (failures - 1), 168))
+            delay = timedelta(days=30) if satisfied else JOB_INTERVAL
             previous = old if old and old.version == version else None
             last_success = previous.last_success if previous else None
             if facts:
