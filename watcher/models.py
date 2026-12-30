@@ -973,6 +973,23 @@ class DetailRefresh(models.Model):
     retry_at = models.DateTimeField()
 
 
+class CatalogRecord(models.Model):
+    """What one unit's own page said, for sites enumerated from their sitemap (Issue #72). Local only.
+
+    ``row`` holds the normalized ParsedListing (never a description); it is null for a unit the spec leaves out
+    (a rental) or whose page is gone, remembered so it isn't requested again every run."""
+
+    site = models.ForeignKey(Site, on_delete=models.CASCADE, related_name="catalog_records")
+    publication_id = models.CharField(max_length=64)
+    version = models.CharField(max_length=64)
+    status = models.CharField(max_length=10)
+    row = models.JSONField(null=True)
+    checked_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["site", "publication_id"], name="unique_catalog_record")]
+
+
 class CatalogCache(models.Model):
     """Last validated local GET pages, replaced as one bounded set per source."""
 

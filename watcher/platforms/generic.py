@@ -20,7 +20,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from ..fetch.fetcher import CrawlBudgetExceeded, RobotsDisallowed
 from ..fetch.netguard import BlockedTarget
-from ..geo.barrios import fold
+from ..geo.barrios import canonical_barrio, fold
 from ..job_limits import JOB_INTERVAL
 from ..normalize import (
     infer_property_type,
@@ -47,7 +47,7 @@ def _ends_catalog(status):
 
 _GENERIC_CITIES = {"capital-federal", "buenos-aires", "gran-buenos-aires", "caba"}
 # A JSON record's free-text keys (read for facts, never stored) and its bedroom counts (not ambientes).
-_TEXT_KEYS = {"description", "descripcion", "title", "titulo"}
+_TEXT_KEYS = {"description", "descripcion", "title", "titulo", "characteristics", "typesofrooms"}
 _BEDROOM_KEYS = {"dormitorios", "bedrooms"}
 _AMBIENTES = re.compile(r"\bamb(?:ientes?)?\b|\bmono\s*ambiente", re.I)
 # Images of the page's own look, not of the unit.
@@ -206,7 +206,30 @@ def _t_positive_int(text):
     return _t_first_int(text) or None
 
 
+def _t_number(text):
+    """A plain JSON number ("188", "45.125"), never the Argentine text form; 0 means "not filled in"."""
+    try:
+        value = Decimal(str(text).strip())
+    except InvalidOperation:
+        return None
+    return value if value.is_finite() and value > 0 else None
+
+
+def _t_tokko_location(text):
+    """The barrio in Tokko's full location: "| Argentina | Capital Federal | Palermo | Las Cañitas |" ->
+    Palermo; "| ... | Centro (Capital Federal) | Microcentro |" -> San Nicolás; outside CABA the most
+    specific place ("| ... | Escobar | Garin |" -> Garin)."""
+    parts = [part.strip() for part in (text or "").split("|") if part.strip()][1:]      # drop the country
+    if len(parts) < 2:
+        return ""
+    if fold(parts[0]) != "capital federal":
+        return parts[-1]
+    return next((name for part in parts[1:] if (name := canonical_barrio(part))), parts[1])
+
+
 _TRANSFORMS = {
+    "number": _t_number,
+    "tokko_location": _t_tokko_location,
     "positive_int": _t_positive_int,
     "tokko_type_code": _t_tokko_type_code,
     "property_type_label": _t_property_type_label,
@@ -228,6 +251,27 @@ _TRANSFORMS = {
 }
 
 
+_FLIGHT_CHUNK = re.compile(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)')
+
+
+def flight_records(html, key):
+    """The objects a Next.js App Router page carries under ``key``. The page's data travels as text in
+    ``self.__next_f.push([1,"..."])`` calls; it is decoded here, never executed (Issue #72)."""
+    try:
+        text = "".join(json.loads(chunk) for chunk in _FLIGHT_CHUNK.findall(html or ""))
+    except ValueError:
+        return []
+    marker, records, at = f'"{key}":{{', [], 0
+    while (at := text.find(marker, at)) >= 0:
+        at += len(marker) - 1
+        try:
+            record, _ = json.JSONDecoder().raw_decode(text, at)
+        except ValueError:
+            continue
+        records.append(record)
+    return records
+
+
 def _card_text(card):
     """The card's text with " | " between elements, so a number is never read with a neighbour's label
     ("Cant. Pisos 11 | Baños 1", "M² | Baños"). A small element holding one number and its label in
@@ -247,11 +291,14 @@ def _select(card, selector, nth):
 
 
 def _json_value(item, key):
-    """``item[key]`` where ``key`` may be dotted ("meta.price"); None when absent."""
+    """``item[key]`` where ``key`` may be dotted ("meta.price", "files.0.url"); None when absent."""
     for part in key.split("."):
-        if not isinstance(item, dict) or part not in item:
+        if isinstance(item, list) and part.isdigit() and int(part) < len(item):
+            item = item[int(part)]
+        elif isinstance(item, dict) and part in item:
+            item = item[part]
+        else:
             return None
-        item = item[part]
     return item
 
 
@@ -345,6 +392,8 @@ class GenericConfigAdapter(Adapter):
         """Listing dicts from a JSON <script> embedded in the page (Inertia ``data-page``,
         ``__NEXT_DATA__``, ...): ``json.selector`` finds the script, ``json.path`` the array."""
         cfg = self.spec.get("json", {})
+        if cfg.get("flight_key"):
+            return flight_records(html, cfg["flight_key"])
         # Several scripts can match (JSON-LD pages carry an Organization block before the list):
         # the first one whose path resolves to an array wins.
         for node in HTMLParser(html or "").css(cfg.get("selector", "script[type='application/json']")):
@@ -374,6 +423,8 @@ class GenericConfigAdapter(Adapter):
         else:
             cards = HTMLParser(html or "").css(self.spec.get("card_selector", ""))
         for card in cards:
+            if isinstance(card, dict) and not self.wanted(card):
+                continue
             pl = self._build(card, fields)
             if pl is None:
                 continue
@@ -381,6 +432,11 @@ class GenericConfigAdapter(Adapter):
                 continue  # developments / excluded types
             out.append(pl)
         return out
+
+    def wanted(self, record):
+        """Whether a JSON record passes the spec's ``require`` ({key: regex}), e.g. only sales."""
+        return all(re.search(regex, str(_json_value(record, key) or ""))
+                   for key, regex in self.spec.get("require", {}).items())
 
     @staticmethod
     def _inferred_type(card, url):
@@ -397,8 +453,10 @@ class GenericConfigAdapter(Adapter):
             return None
         surface = field("surface_m2")
         kind = field("surface_kind") or "unknown"
-        covered = surface if kind == "covered" else None
-        total = surface if kind == "total" else None
+        covered = field("covered_m2") or (surface if kind == "covered" else None)
+        total = field("total_m2") or (surface if kind == "total" else None)
+        price = field("price")
+        const_currency = fields.get("currency", {}).get("source") == "const"
         operation = field("operation") or self.spec.get("enumeration", {}).get("operation", "")
         listing = ParsedListing(
             publication_id=str(pub),
@@ -407,17 +465,18 @@ class GenericConfigAdapter(Adapter):
             property_type=field("property_type") or self._inferred_type(card, field("canonical_url")),
             neighborhood=field("neighborhood") or "",
             address_block=field("address_block") or "",
-            native_price=field("price"),
-            native_currency=field("currency") or "",
+            native_price=price,
+            # A constant currency belongs to a price; without one it would claim a price in dollars.
+            native_currency=(field("currency") or "") if price is not None or not const_currency else "",
             covered_m2=covered,
             total_m2=total,
             surface_kind=kind,
             rooms=field("rooms"),
         )
-        self._add_attributes(listing, card)
+        self._add_attributes(listing, card, field("main_photo_url") or "")
         return listing
 
-    def _add_attributes(self, listing, card):
+    def _add_attributes(self, listing, card, photo=""):
         """The optional facts the card (or JSON record) already shows: baths, garage, expensas, age, photo
         URL... (Issue #449). Same extractor as Tokko and Pixel, no extra request; the text is read in memory
         and never kept. Whatever the spec reads wins."""
@@ -426,7 +485,7 @@ class GenericConfigAdapter(Adapter):
         if isinstance(card, dict):
             text = " | ".join(str(value) for key, value in card.items()
                             if isinstance(value, str) and key.lower() in _TEXT_KEYS)
-            photo, structured = "", {key: value for key, value in card.items() if key.lower() not in _BEDROOM_KEYS}
+            structured = {key: value for key, value in card.items() if key.lower() not in _BEDROOM_KEYS}
         else:
             text, structured = _card_text(card), {}
             photo = next((url for image in card.css("img") if (url := photo_candidate(image))
@@ -541,6 +600,10 @@ class GenericConfigAdapter(Adapter):
     def crawl(self):
         if self.spec.get("api"):
             return self._crawl_api()
+        if self.spec.get("enumeration", {}).get("mode") == "sitemap":
+            from .sitemap import crawl
+
+            return crawl(self)
         result = CrawlResult()
         seen = set()
 
