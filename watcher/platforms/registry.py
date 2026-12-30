@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 
 from ..models import Platform, SiteConfig
 from .generic import GenericConfigAdapter
+from .lobo import BASE as LOBO_BASE
+from .lobo import LoboAdapter
 from .pixel import PixelAdapter
 from .presets import preset_for
 from .site_specs import spec_for_host
@@ -69,4 +71,6 @@ def resolve_adapter(site, client, spec=None):
         return XintelAdapter(site, client)
     if getattr(site, "config", None) is not None:
         return GenericConfigAdapter(site, client)
+    if site.base_url.rstrip("/") == LOBO_BASE:
+        return LoboAdapter(site, client)
     return None

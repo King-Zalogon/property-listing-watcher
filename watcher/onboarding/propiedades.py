@@ -25,7 +25,7 @@ def script_url(html, catalog, filename):
     return next(iter(urls), None)
 
 
-def available_sales(source, base_url):
+def sale_records(source, base_url):
     match = re.match(r"\s*const\s+PROPIEDADES\s*=\s*", source.removeprefix("\ufeff"))
     if not match or len(source) > 2_000_000:
         raise ValueError("Unexpected catalog script")
@@ -35,10 +35,14 @@ def available_sales(source, base_url):
     listings = []
     codes, slugs = set(), set()
     for row in rows:
-        if normalize_operation(row.get("operacion")) != "sale":
+        operation = normalize_operation(row.get("operacion"))
+        if not operation:
+            raise ValueError("Unknown operation")
+        if operation != "sale":
             continue
-        if any(row.get(key, False) is not False for key in ("reservada", "vendida")):
-            continue
+        if any(not isinstance(row.get(key, False), bool) for key in ("reservada", "vendida")):
+            raise ValueError("Invalid availability")
+        availability = "sold" if row.get("vendida") else "reserved" if row.get("reservada") else "available"
         code, slug = row.get("codigo"), row.get("id")
         if not isinstance(code, str) or not code.strip() or not isinstance(slug, str) or not slug.strip():
             raise ValueError("Missing publication identity")
@@ -53,13 +57,18 @@ def available_sales(source, base_url):
         rooms = row.get("ambientes")
         listings.append(ParsedListing(
             publication_id=code, canonical_url=urljoin(base_url, "/propiedad.html") + "?" + urlencode({"p": slug}),
-            operation_type="sale", property_type=canonical_property_type(row.get("tipo")),
+            operation_type="sale", availability=availability, property_type=canonical_property_type(row.get("tipo")),
             neighborhood=row.get("localidad") or "", address_block=row.get("direccion") or "",
             native_price=price, native_currency=currency, total_m2=total, covered_m2=covered,
             surface_kind="total" if total else "covered" if covered else "unknown",
             rooms=rooms if type(rooms) is int and rooms > 0 else None,
         ))
     return listings, len(rows)
+
+
+def available_sales(source, base_url):
+    listings, total = sale_records(source, base_url)
+    return [item for item in listings if item.availability == "available"], total
 
 
 def review_script(client, url, base_url):
