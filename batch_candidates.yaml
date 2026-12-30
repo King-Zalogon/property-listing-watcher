@@ -113,7 +113,7 @@
   url: "https://www.danielcohenprop.com.ar"
   platform_hint: custom
 
-# Review only (#454). Never activate through a batch or unattended sweep.
+# Reserved from bulk discovery. Owner approved dedicated run_watch registration (#462).
 - name: "Lobo Inmobiliaria"
   url: "https://loboinmobiliaria.com"
   landing_url: "https://loboinmobiliaria.com/"
@@ -121,6 +121,6 @@
   example_detail_url: "https://loboinmobiliaria.com/propiedad.html?p=ph-ituzaingo"
   catalog_script: "propiedades.php"
   agency_owned: true
-  requested_action: "test and prepare for approval"
+  requested_action: "approved for monitoring via run_watch"
   crawl_frequency: "hourly or less"
   review_only: true

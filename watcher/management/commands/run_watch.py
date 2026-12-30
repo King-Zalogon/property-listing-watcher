@@ -10,7 +10,9 @@ from django.utils import timezone
 
 from watcher.fetch.fetcher import build_fetcher
 from watcher.geo import gazetteer
+from watcher.job_limits import JOB_INTERVAL
 from watcher.models import Site, SiteHealth, WatchRun
+from watcher.platforms.lobo import BASE as LOBO_BASE
 from watcher.services import crawl_lock, preflight
 from watcher.services.alerts import run_alerts
 from watcher.services.config_repair import (
@@ -24,6 +26,7 @@ from watcher.services.currency import fetch_fx_rate
 from watcher.services.dedup import find_duplicate_candidates
 from watcher.services.health_alerts import run_operational_alerts
 from watcher.services.ingest import RunReport, ingest_site
+from watcher.services.lobo import register_approved_lobo
 from watcher.services.push_alerts import run_push_alerts
 from watcher.services.run_log import finish_run, record_site, record_skipped, start_run
 from watcher.services.site_retry import abort_retry, begin_retry, due_for_retry, finish_retry
@@ -100,7 +103,10 @@ class Command(BaseCommand):
             run.fx_rate, run.fx_source = fx.rate, fx.source
             run.save(update_fields=["fx_rate", "fx_source"])
 
-        sites = Site.objects.filter(enabled=True)
+        register_approved_lobo(options["site"])
+        sites = Site.objects.filter(enabled=True).exclude(
+            base_url=LOBO_BASE, health__last_run_at__gt=timezone.now() - JOB_INTERVAL,
+        )
         if options["site"]:
             sites = sites.filter(name__icontains=options["site"])
         sites = list(sites)
@@ -136,6 +142,9 @@ class Command(BaseCommand):
                     self.stdout.write(
                         self.style.NOTICE(f"[{site.name}] paused by an anomaly: retrying it on probation."))
                     snapshot = begin_retry(site)
+                if site.base_url == LOBO_BASE:
+                    # Reserve the interval even if robots or the network abort ingest.
+                    SiteHealth.objects.update_or_create(site=site, defaults={"last_run_at": timezone.now()})
                 try:
                     report = self._run_one(site, fx, fetcher)
                     if snapshot is not None and finish_retry(site, snapshot, report):
@@ -184,6 +193,8 @@ class Command(BaseCommand):
         holds). A proposal that passes the objective gates is applied (the site resumes on probation);
         any other waits for the owner (Issue #131)."""
         for site in sites:
+            if site.base_url == LOBO_BASE:
+                continue  # HTML repair cannot replace a script-backed catalog.
             broken = needs_repair(site)
             if not broken and not proactive_repair_due(site):
                 continue

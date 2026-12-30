@@ -74,7 +74,7 @@ def build_adapter(site, client):
 def _status_for(availability):
     """Map a card's availability badge to a Listing status.
 
-    Only Pixel exposes a badge: Vendido -> delisted, Reservado -> reserved.
+    Pixel and Lobo expose a badge: Vendido -> delisted, Reservado -> reserved.
     Tokko/RealHomes cards carry no badge (availability == "available"), so those
     listings only ever change status via the N-miss absence rule, never here.
     """
