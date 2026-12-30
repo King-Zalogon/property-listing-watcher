@@ -35,17 +35,19 @@ def _fake(monkeypatch, robots):
 
 
 def test_catalog_sample_is_pending_and_rate_limited(monkeypatch):
+    now = timezone.now()
+    monkeypatch.setattr(timezone, "now", lambda: now)
     calls = _fake(monkeypatch, "User-agent: *\nAllow: /")
     call_command("review_candidate", BASE + "/", stdout=StringIO())
     candidate = RosterCandidate.objects.get(url=BASE)
     assert calls == [BASE + "/robots.txt", CATALOG]
     assert candidate.listing_count == 9 and candidate.complete is False
     assert candidate.status == "needs_review" and not Site.objects.exists()
-    with pytest.raises(CommandError, match="24 hours"):
+    now += timedelta(seconds=3599)
+    with pytest.raises(CommandError, match="last hour"):
         call_command("review_candidate", "www.loboinmobiliaria.com")
     assert len(calls) == 2
-    candidate.checked_at = timezone.now() - timedelta(hours=25)
-    candidate.save()
+    now += timedelta(seconds=1)
     assert roster_sweep.queue({BASE, "https://www.loboinmobiliaria.com/"}) == []
     assert not roster_triage.approve_candidate(candidate)[0]
     call_command("review_candidate", BASE)
@@ -57,6 +59,8 @@ def test_robots_denial_prevents_catalog_and_decisions_survive(monkeypatch):
     call_command("review_candidate", BASE)
     candidate = RosterCandidate.objects.get(url=BASE)
     assert candidate.listing_count is None and "Robots" in candidate.reason
+    with pytest.raises(CommandError, match="last hour"):
+        call_command("review_candidate", BASE)
     candidate.status = "rejected"
     candidate.save()
     with pytest.raises(CommandError, match="decision"):
@@ -68,7 +72,7 @@ def test_lobo_registration_and_bulk_exclusion(tmp_path, monkeypatch):
     entry = roster_queue.review_entries()[BASE]
     assert entry["listing_url"] == CATALOG and entry["landing_url"] == BASE + "/"
     assert entry["agency_owned"] and entry["example_detail_url"] is None
-    assert entry["crawl_frequency"] == "daily or less"
+    assert entry["crawl_frequency"] == "hourly or less"
     assert roster_sweep.queue({BASE, "https://www.loboinmobiliaria.com/"}) == []
     path = tmp_path / "batch.yaml"
     path.write_text(f"- url: {BASE}\n")

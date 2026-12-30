@@ -457,11 +457,18 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
 
 ## 9. Troubleshooting
 
+A one-hour wait makes enabled cycle steps eligible again. It never starts a cycle.
+This includes backups, valuation, market estimates, FX history and UVA. The legacy
+`*_EVERY_DAYS` settings keep disabled steps off at zero. Positive waits are capped at
+one hour. The same limit applies to failed detail fetches, automatic site retries,
+configuration repair attempts and candidate checks. Manual pauses, dismissed
+proposals and robots restrictions still apply.
+
 **Read `python manage.py status` first.** Each site shows `enabled`, `paused`,
 `last_run`, `last_success`, and counts.
 
-- **Something wrote bad data and you want yesterday's database back** — every `cycle` makes one copy a day of
-  `db.sqlite3` before it writes anything, into `backups\` in the project folder (7 daily + 4 weekly copies
+- **Something wrote bad data and you want yesterday's database back** — every `cycle` makes at most one copy per hour of
+  `db.sqlite3` before it writes anything, into `backups\` in the project folder (7 recent + 4 weekly copies
   are kept; compressed; never committed). With no crawl running, in the project folder:
   ```powershell
   python manage.py backup_db --list
@@ -469,7 +476,7 @@ For unattended runs set `PW_NOTIFIER=email` so you actually receive alerts.
   ```
   The current database is kept next to it as `db.sqlite3.before-restore-<time>`, so a restore can be undone.
   `python manage.py backup_db` makes a copy right now; `PW_BACKUP_DIR` moves the folder (OneDrive, for example)
-  and `PW_BACKUP_EVERY_DAYS=0` turns the daily copy off.
+  and `PW_BACKUP_EVERY_DAYS=0` turns the cycle backup off.
 - **After a `git pull`** nothing else is needed: if the update changes the database, the next scheduled run makes
   a backup, applies the change and continues (a line `== migrate:` in `run_watch.log`). If something goes wrong it
   stops, and the message says how to restore that backup. To use the app before that run, or with

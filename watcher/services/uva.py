@@ -2,7 +2,7 @@
 
 One GET per refresh to the BCRA's public, keyless "Principales variables" API, from the day after the newest
 stored value (the last ``FIRST_DAYS`` days the first time). Never during a crawl: ``cycle`` runs it after the
-crawl, once a day at most (``UVA_EVERY_DAYS``). A stored day is never overwritten.
+crawl, at most once an hour (``UVA_EVERY_DAYS``). A stored day is never overwritten.
 """
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -58,16 +58,15 @@ def refresh(today=None, get_json=None):
 
 
 def due(now=None):
-    """True when the index was never refreshed, or not for ``UVA_EVERY_DAYS`` (0 disables it)."""
-    from django.utils import timezone
-
+    """Check the one-hour cycle limit. A zero day setting disables this step."""
+    from ..job_limits import cycle_step_due
     from ..models import SyncState
 
     every = settings.WATCHER.get("UVA_EVERY_DAYS", 1)
     if every <= 0:
         return False
     row = SyncState.objects.filter(key=KEY).first()
-    return row is None or row.updated_at < (now or timezone.now()) - timedelta(days=every)
+    return cycle_step_due(row.updated_at if row else None, every, now)
 
 
 def mark_refreshed():

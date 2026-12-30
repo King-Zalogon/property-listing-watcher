@@ -44,7 +44,9 @@ def test_due_for_retry_rules():
     now = timezone.now()
     assert due_for_retry(SiteHealth(paused=True, parse_anomaly=True, last_run_at=now - RETRY_AFTER - timedelta(minutes=1)))
     assert due_for_retry(SiteHealth(paused=True, parse_anomaly=True, last_run_at=None))
-    assert not due_for_retry(SiteHealth(paused=True, parse_anomaly=True, last_run_at=now - timedelta(hours=1)))
+    health = SiteHealth(paused=True, parse_anomaly=True, last_run_at=now)
+    assert not due_for_retry(health, now + timedelta(seconds=3599))
+    assert due_for_retry(health, now + timedelta(hours=1))
     assert not due_for_retry(SiteHealth(paused=True, parse_anomaly=False, last_run_at=None))   # paused by hand
     assert not due_for_retry(SiteHealth(paused=False, parse_anomaly=True, last_run_at=None))
     assert not due_for_retry(None)
@@ -95,7 +97,7 @@ def test_a_retry_that_crashes_puts_the_site_back_and_waits_before_trying_again(m
 
 
 def test_recent_and_hand_paused_sites_are_skipped(monkeypatch):
-    recent = _paused("Recent", ago=timedelta(hours=1))
+    recent = _paused("Recent", ago=timedelta(seconds=3599))
     manual = _paused("Manual", anomaly=False, ago=timedelta(days=30))
     seen = []
     _run(monkeypatch, lambda s, **kw: seen.append(s) or _ok(s))

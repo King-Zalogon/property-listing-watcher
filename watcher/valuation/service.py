@@ -54,18 +54,14 @@ def run_valuation(*, folds=4, alpha=model.ALPHA, dry_run=False):
 
 
 def valuation_due(now=None):
-    """True when no valuation ran within ``VALUATION_EVERY_DAYS`` (0 = only by hand). cycle retrains
-    then, so new listings are estimated (or flagged) without the owner running value_listings."""
-    from datetime import timedelta
-
+    """Check the one-hour cycle limit. A zero day setting disables this step."""
     from django.conf import settings
-    from django.utils import timezone
 
+    from ..job_limits import cycle_step_due
     from ..models import ValuationRun
 
     every = settings.WATCHER.get("VALUATION_EVERY_DAYS", 1)
     if every <= 0:
         return False
     latest = ValuationRun.objects.order_by("-created_at").values_list("created_at", flat=True).first()
-    # A little slack so a run at 13:00 is due again at the next day's 13:00 cycle.
-    return latest is None or latest < (now or timezone.now()) - timedelta(days=every) + timedelta(hours=1)
+    return cycle_step_due(latest, every, now)

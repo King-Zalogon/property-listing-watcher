@@ -363,7 +363,7 @@ def test_detail_refresh_lifecycle_and_discovery_priority(db):
     failed.save()
     assert "a14480" in crawl(html)[0]
     failed.refresh_from_db()
-    assert timedelta(days=6) < failed.retry_at - timezone.now() <= timedelta(days=7)
+    assert timedelta(minutes=59) < failed.retry_at - timezone.now() <= timedelta(hours=1)
 
     state.last_success = timezone.now() - timedelta(days=31)
     state.retry_at = timezone.now()
