@@ -354,6 +354,8 @@ def _structured_value(field: str, value):
 
 
 def _integer(value) -> int | None:
+    if str(value or "").strip().startswith("-"):
+        return None                           # Tokko's -1: under construction, not one year old
     m = re.search(r"\d{1,3}", str(value or ""))
     return int(m.group()) if m else None
 

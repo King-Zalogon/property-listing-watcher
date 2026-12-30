@@ -117,3 +117,11 @@ The command records a pending candidate and checks robots.txt and the declared c
 at most once per hour per local database, including failed attempts. Counts describe
 the first page only. No listings or active Site are saved. Before lifting the review flag,
 verify the sale scope, pagination, stable IDs, and the intended crawl schedule.
+
+For sites using Lobo's format, set `catalog_script: "propiedades.php"` on a review-only
+entry. The checker resolves the script path from the catalog HTML and requests only a
+matching same-origin HTTPS script through the usual robots and pacing checks. If absent,
+the normal HTML check applies. The script must contain a single `const PROPIEDADES` JSON
+assignment. No JavaScript runs. Only available sales count toward price and type coverage.
+The source's `codigo` identifies a publication and `id` builds its detail link.
+A malformed script is a failed sample. Nothing is enabled or imported by this check.

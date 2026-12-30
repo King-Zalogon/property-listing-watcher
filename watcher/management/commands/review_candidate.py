@@ -7,6 +7,7 @@ from django.utils import timezone
 from watcher.fetch.fetcher import RobotsDisallowed, SiteClient, build_fetcher
 from watcher.job_limits import JOB_INTERVAL
 from watcher.models import RosterCandidate, Site
+from watcher.onboarding.propiedades import review_script, script_url
 from watcher.onboarding.synth import synthesize
 from watcher.services import crawl_lock, preflight
 from watcher.services.agency_list import normalize_url
@@ -59,6 +60,10 @@ class Command(BaseCommand):
                 response = client.get(entry["listing_url"])
                 if response.status_code != 200:
                     candidate.reason = f"Catalog HTTP {response.status_code}. Not enabled."
+                elif entry.get("catalog_script") and (script := script_url(
+                    response.text, entry["listing_url"], entry["catalog_script"]
+                )):
+                    candidate.listing_count, candidate.reason = review_script(client, script, url)
                 else:
                     _, score = synthesize(response.text, index_url=urlsplit(entry["listing_url"]).path, base_url=url)
                     candidate.listing_count = score.cards
