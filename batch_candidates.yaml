@@ -118,7 +118,8 @@
   url: "https://loboinmobiliaria.com"
   landing_url: "https://loboinmobiliaria.com/"
   listing_url: "https://loboinmobiliaria.com/propiedades.html"
-  example_detail_url: null
+  example_detail_url: "https://loboinmobiliaria.com/propiedad.html?p=ph-ituzaingo"
+  catalog_script: "propiedades.php"
   agency_owned: true
   requested_action: "test and prepare for approval"
   crawl_frequency: "hourly or less"

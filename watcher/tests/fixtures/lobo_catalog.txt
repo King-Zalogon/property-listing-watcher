@@ -1,0 +1,119 @@
+const PROPIEDADES = [
+  {
+    "id": "ph-savio",
+    "codigo": "LOB-009",
+    "operacion": "VENTA",
+    "tipo": "PH",
+    "localidad": "Villa Maipú",
+    "ambientes": 1,
+    "precio": "USD 53.900",
+    "datos": [
+      "69,36 m² totales",
+      "40,73 m² cubiertos",
+      "6,79 m² semicubiertos",
+      "21,84 m² descubiertos"
+    ]
+  },
+  {
+    "id": "depto-villa-maipu",
+    "codigo": "LOB-007",
+    "operacion": "VENTA",
+    "tipo": "Departamento",
+    "localidad": "Villa Maipú",
+    "ambientes": 2,
+    "precio": "USD 65.000",
+    "datos": []
+  },
+  {
+    "id": "casa-italia",
+    "codigo": "LOB-006",
+    "operacion": "VENTA",
+    "tipo": "Casa",
+    "localidad": "José León Suárez",
+    "ambientes": 3,
+    "precio": "USD 69.000",
+    "datos": [
+      "120 m² cubiertos"
+    ]
+  },
+  {
+    "id": "ph-almafuerte",
+    "codigo": "LOB-001",
+    "operacion": "VENTA",
+    "tipo": "PH",
+    "localidad": "Villa Maipú",
+    "ambientes": 3,
+    "precio": "USD 89.000",
+    "datos": [
+      "132 m² totales",
+      "110 m² cubiertos"
+    ]
+  },
+  {
+    "id": "dos-ph-perdriel",
+    "codigo": "LOB-002",
+    "operacion": "VENTA",
+    "tipo": "PH",
+    "localidad": "Villa Maipú",
+    "ambientes": 3,
+    "precio": "USD 85.000",
+    "datos": [
+      "110 m² totales",
+      "100 m² cubiertos"
+    ]
+  },
+  {
+    "id": "ph-ituzaingo",
+    "codigo": "LOB-003",
+    "operacion": "VENTA",
+    "tipo": "PH",
+    "localidad": "Villa Maipú",
+    "ambientes": 4,
+    "precio": "USD 70.000",
+    "datos": [
+      "90 m² totales",
+      "90 m² cubiertos"
+    ]
+  },
+  {
+    "id": "ph-chivilcoy",
+    "codigo": "LOB-004",
+    "reservada": true,
+    "operacion": "VENTA",
+    "tipo": "PH",
+    "localidad": "Villa Ballester",
+    "ambientes": 3,
+    "precio": "USD 59.000",
+    "datos": [
+      "122 m² totales",
+      "66 m² cubiertos"
+    ]
+  },
+  {
+    "id": "local-albarellos",
+    "codigo": "LOB-005",
+    "operacion": "VENTA",
+    "tipo": "Local",
+    "localidad": "Villa Pueyrredón",
+    "ambientes": null,
+    "precio": "USD 49.000",
+    "datos": [
+      "30 m² totales",
+      "30 m² cubiertos"
+    ]
+  },
+  {
+    "id": "galpon-italia",
+    "codigo": "LOB-008",
+    "vendida": true,
+    "operacion": "VENTA",
+    "tipo": "Galpón",
+    "localidad": "José León Suárez",
+    "ambientes": 3,
+    "precio": "USD 59.000",
+    "datos": [
+      "Lote de 247 m²",
+      "Vivienda de 50 m²"
+    ]
+  }
+];
