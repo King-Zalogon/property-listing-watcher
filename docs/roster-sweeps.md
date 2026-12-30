@@ -104,7 +104,24 @@ under the sole enabled criteria (Villa Urquiza, sale, USD 45–85k, ≥35 m²) �
 criteria. They would start producing matches the moment criteria for those areas are enabled.
 The fixed cross-site dedup (Prompt #21) surfaced **4 new pending duplicate flags** for review.
 
-### Manual review only
+### Lobo Inmobiliaria (#462)
+
+The owner approved this site. On the first eligible watch after a pending review,
+the dedicated adapter registers it under the crawl lock and starts three probation
+runs. Wait an hour after the last sample or watch attempt. No new timer is installed.
+A rejected candidate or an existing disabled site stays untouched. On a fresh database
+without a review, explicitly register and run it with:
+
+```sh
+python manage.py run_watch --site "Lobo Inmobiliaria"
+```
+
+The catalog and its same-origin script must both load. Sold and reserved properties
+retain their statuses and are excluded from active matches. An invalid or empty
+catalog cannot trigger delisting. The registry entry stays reserved from bulk
+onboarding so the generic HTML detector cannot enable a duplicate.
+
+### Manual review before registration
 
 A `review_only: true` entry in `batch_candidates.yaml` is excluded from batch activation
 and automatic roster checks. For Lobo Inmobiliaria, run from the project directory:
