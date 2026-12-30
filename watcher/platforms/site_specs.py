@@ -629,8 +629,34 @@ _CAMPITELLI = {
     ),
 }
 
+# Interwin (Issue #72): a Next.js site whose result pages always carry the same first 24 units, so the list comes
+# from sitemap.xml (units only, no developments) and the facts from each unit's own page, 80 per run.
+_INTERWIN = {
+    "source_type": "structured",
+    "enumeration": {"mode": "sitemap", "operation": "sale", "sitemap_url": "/sitemap.xml",
+                    "id_regex": r"^/propiedades/(\d+)/?$"},
+    "json": {"flight_key": "property"},
+    # "Venta | Alquiler" is offered both ways and counts as a sale.
+    "require": {"operationType": r"(?i)\bventa\b", "postingType": r"(?i)^propiedad$"},
+    "fields": {
+        "publication_id": {"source": "json", "key": "id"},
+        "canonical_url": {"source": "json_template", "template": "/propiedades/{id}", "absolute_url": True},
+        "property_type": {"source": "json", "key": "realEstateType", "transform": "strip"},
+        "address_block": {"source": "json", "key": "address", "transform": "strip"},
+        "neighborhood": {"source": "json", "key": "fullLocation", "transform": "tokko_location"},
+        "price": {"source": "json", "key": "saleAmountUSD", "transform": "number"},
+        "currency": {"source": "const", "value": "USD"},
+        "covered_m2": {"source": "json", "key": "coveredArea", "transform": "number"},
+        "total_m2": {"source": "json", "key": "totalArea", "transform": "number"},
+        "rooms": {"source": "json", "key": "rooms", "transform": "positive_int"},
+        "main_photo_url": {"source": "json", "key": "files.0.url", "regex": r"(?i)^(https://\S+\.(?:jpe?g|png|webp))$"},
+    },
+    "notes": "Interwin: ids from sitemap.xml, facts from each unit's page (Next.js flight data), sales only.",
+}
+
 
 SITE_SPECS = {
+    "interwin.com.ar": _INTERWIN,
     "guimatpropiedades.com.ar": _GUIMAT,
     "vegavende.com": _VEGA_VENDE,
     "migliorisi.com.ar": _MIGLIORISI,
