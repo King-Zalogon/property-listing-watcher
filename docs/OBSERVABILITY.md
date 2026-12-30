@@ -63,8 +63,7 @@ and resume validation, generic adapters fill missing fields only. New detail tar
 precede retries. DetailRefresh stores normalized facts locally for 30 days and
 tracks missing targets, the last successful extraction and a fingerprint of the
 URL, extractor rules and version. Legacy markers without this fingerprint are due
-for validation. Empty and failed responses retry after 6 hours, doubling up to
-7 days. Changed extractors or URLs invalidate reuse. The historical observations
+for validation. Empty and failed responses retry on a subsequent run after one hour. Changed extractors or URLs invalidate reuse. The historical observations
 are preserved.
 
 The detail phase uses at most 60 wire attempts or the lower configured limit

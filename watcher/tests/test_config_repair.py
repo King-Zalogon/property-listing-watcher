@@ -101,9 +101,9 @@ def test_when_repair_is_attempted():
     site = _paused_site()
     now = timezone.now()
     assert config_repair.needs_repair(site, now)
-    SiteHealth.objects.filter(site=site).update(repair_checked_at=now - timedelta(days=1))
+    SiteHealth.objects.filter(site=site).update(repair_checked_at=now - timedelta(seconds=3599))
     assert not config_repair.needs_repair(site, now)                     # tried recently
-    SiteHealth.objects.filter(site=site).update(repair_checked_at=now - timedelta(days=4))
+    SiteHealth.objects.filter(site=site).update(repair_checked_at=now - timedelta(hours=1))
     assert config_repair.needs_repair(site, now)
     p = ConfigProposal.objects.create(site=site, spec={}, listings=1, with_price=1, known=0, found_again=0)
     assert not config_repair.needs_repair(site, now)                     # one is waiting

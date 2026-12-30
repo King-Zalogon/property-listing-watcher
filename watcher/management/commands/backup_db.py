@@ -1,4 +1,4 @@
-"""Copy the local database now (Issue #372); ``cycle`` does it once a day on its own.
+"""Copy the local database now (Issue #372); ``cycle`` does it at most once an hour on its own.
 
     python manage.py backup_db            # one compressed copy into backups/, then rotate
     python manage.py backup_db --list     # the copies kept, newest first

@@ -1,11 +1,11 @@
 """Check one registered review-only catalog sample without enabling or storing listings."""
-from datetime import timedelta
 from urllib.parse import urlsplit
 
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from watcher.fetch.fetcher import RobotsDisallowed, SiteClient, build_fetcher
+from watcher.job_limits import JOB_INTERVAL
 from watcher.models import RosterCandidate, Site
 from watcher.onboarding.synth import synthesize
 from watcher.services import crawl_lock, preflight
@@ -15,7 +15,7 @@ from watcher.services.site_identity import find_existing_site
 
 
 class Command(BaseCommand):
-    help = "Check a review-only catalog once per 24 hours at most. Never enable the site."
+    help = "Check a review-only catalog once per hour at most. Never enable the site."
 
     def add_arguments(self, parser):
         parser.add_argument("url")
@@ -43,8 +43,8 @@ class Command(BaseCommand):
         if candidate.decided_at or candidate.status != pending:
             raise CommandError("Existing decision preserved.")
         now = timezone.now()
-        if candidate.checked_at and now < candidate.checked_at + timedelta(days=1):
-            raise CommandError("Already checked in the last 24 hours.")
+        if candidate.checked_at and now < candidate.checked_at + JOB_INTERVAL:
+            raise CommandError("Already checked in the last hour.")
         # Reserve before any I/O so failures and interrupted runs also respect the interval.
         candidate.checked_at = now
         candidate.checks += 1

@@ -121,5 +121,5 @@
   example_detail_url: null
   agency_owned: true
   requested_action: "test and prepare for approval"
-  crawl_frequency: "daily or less"
+  crawl_frequency: "hourly or less"
   review_only: true

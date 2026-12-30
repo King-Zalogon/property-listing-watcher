@@ -21,6 +21,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from ..fetch.fetcher import SiteClient
+from ..job_limits import JOB_INTERVAL
 from ..models import ConfigProposal, ListingStatus, Platform, SiteConfig, SiteDrift, SiteHealth
 from ..onboarding.synth import synthesize_site
 from ..platforms.generic import GenericConfigAdapter
@@ -33,7 +34,7 @@ from .site_config import store_site_config
 from .site_trends import degraded_sites
 
 # A paused site whose repair found nothing is looked at again after this long.
-RETRY_AFTER = timedelta(days=3)
+RETRY_AFTER = JOB_INTERVAL
 # A dismissed proposal isn't offered again for this long.
 QUIET_AFTER_DISMISS = timedelta(days=14)
 # Share of the site's stored active listings a proposal must find again.
@@ -70,7 +71,7 @@ def _not_recently_handled(site, health, now):
     if site.config_proposals.filter(status=ConfigProposal.Status.DISMISSED,
                                     decided_at__gt=now - QUIET_AFTER_DISMISS).exists():
         return False
-    return health.repair_checked_at is None or health.repair_checked_at < now - RETRY_AFTER
+    return health.repair_checked_at is None or health.repair_checked_at <= now - RETRY_AFTER
 
 
 def proactive_repair_due(site, now=None):

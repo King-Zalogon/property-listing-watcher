@@ -157,6 +157,8 @@ WATCHER = {
     # Addresses geocoded with Georef after each cycle's crawl (Issue #224): a few per cycle keeps new
     # listings located; the first backfill is `manage.py geocode_listings`. 0 = off.
     "GEOCODE_PER_CYCLE": int(os.environ.get("PW_GEOCODE_PER_CYCLE", "30")),
+    # Legacy *_EVERY_DAYS controls below: positive waits are capped at one hour.
+    # A cycle must still start independently. Zero disables the step.
     # cycle refills the FX history (fx_backfill, 3 requests) when it is older than this; 0 = never (#244).
     "FX_BACKFILL_EVERY_DAYS": int(os.environ.get("PW_FX_BACKFILL_EVERY_DAYS", "7")),
     # cycle refreshes the UVA index (one request to the BCRA) when older than this; 0 = never (#237).

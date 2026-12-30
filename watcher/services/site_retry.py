@@ -7,14 +7,13 @@ probation: the quality gates are re-checked before anything is written and alert
 are held. A success resumes it; a failure (another anomaly, or an exception such as a DNS error)
 leaves it paused. A site paused by hand (no ``parse_anomaly``) is never retried.
 """
-from datetime import timedelta
-
 from django.utils import timezone
 
+from ..job_limits import JOB_INTERVAL
 from ..models import SiteHealth
 from .site_quality import PROBATION_RUNS
 
-RETRY_AFTER = timedelta(hours=6)
+RETRY_AFTER = JOB_INTERVAL
 
 
 def due_for_retry(health, now=None):
@@ -22,7 +21,7 @@ def due_for_retry(health, now=None):
     now = now or timezone.now()
     if health is None or not (health.paused and health.parse_anomaly):
         return False
-    return health.last_run_at is None or health.last_run_at < now - RETRY_AFTER
+    return health.last_run_at is None or health.last_run_at <= now - RETRY_AFTER
 
 
 def begin_retry(site):

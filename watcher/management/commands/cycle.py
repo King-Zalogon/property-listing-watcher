@@ -235,13 +235,13 @@ class Command(BaseCommand):
         return f"{update_all()} listing(s) updated"
 
     def _market_index(self):
-        """The weekly market index per barrio (Issue #234), rebuilt daily for the viewer's Mercado page."""
+        """The weekly market index per barrio (Issue #234), rebuilt when due for the viewer's Mercado page."""
         rows = market.rebuild()
         return f"{len(rows)} row(s) over {len({r.week_end for r in rows})} week(s)"
 
     def _valuation(self):
         """Retrain and re-estimate (Issue #233): new listings get an estimate or a "below expected"
-        flag without the owner running value_listings. Once a day at most (VALUATION_EVERY_DAYS)."""
+        flag without the owner running value_listings. At most once an hour (VALUATION_EVERY_DAYS)."""
         from watcher.valuation.service import run_valuation
 
         run, estimates = run_valuation()
@@ -251,7 +251,7 @@ class Command(BaseCommand):
             else f"{run.rows} units: {run.note or shown}"
 
     def _fx_history(self):
-        """Fill the dated FX table (Issue #244): the first time, then weekly for the days the laptop
+        """Fill the dated FX table (Issue #244): the first time, then when due for the days the laptop
         was off. Three requests to a public API, never to an agency site."""
         added = sum(n for *_, n in backfill())
         mark_backfilled()
@@ -267,7 +267,7 @@ class Command(BaseCommand):
         return f"{made.path.name} ({backup.human_size(made.size)}); {len(backup.backups())} kept"
 
     def _uva(self):
-        """The UVA index for the viewer's mortgage simulator (Issue #237): one request to the BCRA, once a day,
+        """UVA for the mortgage simulator (Issue #237): one request to the BCRA, at most once an hour,
         after the crawl and never during it. The UVA is optional (the card falls back to USD and pesos), so an
         unreachable source is a warning, not a failed cycle; it is not marked, so the next cycle asks again."""
         try:
